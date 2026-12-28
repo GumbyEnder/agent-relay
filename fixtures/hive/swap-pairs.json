@@ -1,0 +1,27 @@
+{
+  "about": "Made up. What a card says somebody would give, what another one needs, and whether a person would call that the same thing. scripts/hive-lab.ts looks for the value of SWAP_ALIKE that gets most of them right. Add a pair whenever a swap was proposed that nobody wanted, or one was missed.",
+  "pairs": [
+    { "gives": "One-page infographics from a spreadsheet", "needs": "A faster way to make weekly sales infographics", "tags": ["infographic", "sales"], "fits": true },
+    { "gives": "Clean product photos with a phone", "needs": "Better product photos for an online shop", "tags": ["photo", "product"], "fits": true },
+    { "gives": "Cutting out backgrounds in photos", "needs": "Product descriptions for an online shop", "tags": ["descriptions", "shop"], "fits": false },
+    { "gives": "Product descriptions for an online shop", "needs": "Product photos for an online shop", "tags": ["photos", "shop"], "fits": false },
+    { "gives": "A weekly rota nobody quarrels about", "needs": "A fair rota for a small team", "tags": ["rota", "team"], "fits": true },
+    { "gives": "A weekly menu for a small bakery", "needs": "A weekly rota for a small bakery", "tags": ["rota", "bakery"], "fits": false },
+    { "gives": "Newsletters people read to the end", "needs": "A friendlier way to write a studio newsletter", "tags": ["newsletter", "studio"], "fits": true },
+    { "gives": "Late invoice reminders that stay friendly", "needs": "Reminders for unpaid invoices", "tags": ["invoice", "reminder"], "fits": true },
+    { "gives": "Meeting minutes in five lines", "needs": "Short minutes from a long meeting", "tags": ["minutes", "meeting"], "fits": true },
+    { "gives": "A checklist for opening a cafe", "needs": "A checklist for closing the books", "tags": ["checklist", "books"], "fits": false },
+    { "gives": "Folding paper boats", "needs": "A plan for a boat race", "tags": ["boat", "race"], "fits": false },
+    { "gives": "Simple logos in one colour", "needs": "A logo that works very small", "tags": ["logo"], "fits": true },
+    { "gives": "A plan for a market stall day", "needs": "Posters for a market stall", "tags": ["poster", "market"], "fits": false },
+    { "gives": "Posters that can be read from the street", "needs": "Posters for a market stall", "tags": ["poster", "market"], "fits": true },
+    { "gives": "Turning long reports into one page", "needs": "Monthly reports that fit on one page", "tags": ["report", "summary"], "fits": true },
+    { "gives": "Captions for short videos", "needs": "Captions for product pictures", "tags": ["captions", "pictures"], "fits": false },
+    { "gives": "Seating plans for big dinners", "needs": "A seating plan for a wedding", "tags": ["seating", "plan"], "fits": true },
+    { "gives": "Slogans for a small shop", "needs": "Ten slogans for a market stall", "tags": ["slogan"], "fits": true },
+    { "gives": "A budget for a small theatre", "needs": "A budget for a school trip", "tags": ["budget", "school"], "fits": false },
+    { "gives": "Travel plans with children", "needs": "Lesson plans with little paper", "tags": ["lesson", "plan"], "fits": false },
+    { "gives": "Answers to angry customers", "needs": "Calm answers to customers who complain", "tags": ["answers", "customers"], "fits": true },
+    { "gives": "Job adverts that say what the work is", "needs": "Job adverts for a workshop", "tags": ["job", "advert"], "fits": true }
+  ]
+}

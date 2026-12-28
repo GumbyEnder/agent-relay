@@ -14,6 +14,7 @@ import type { CounterDoor, HiveDoor } from "./client";
 export { HiveClient, HiveNo, doorTo, type Answer, type Change, type CounterDoor, type HiveDoor, type HiveInfo, type Resumable } from "./client";
 export { FIRST_HONEY, bankHoney, drawHoney, firstHoney, givePasses, honeyIn, passesLeft } from "./counter";
 export { fingerprint } from "./blind";
+export { CHANCE, LEAST, QUESTIONS, QUESTION_IDS, type Answers, type Question } from "./checkup";
 export { HONEY_OFF, HONEY_OFF_NO, honeyMost, honeyOn } from "./honeySwitch";
 export { maskName, maskNumber, newMask, type Mask } from "./mask";
 export { cautionsIn, goodsPrint, hiveRoute, hiveSweep, lookAt, type HiveReply, type HiveRequest } from "./server";

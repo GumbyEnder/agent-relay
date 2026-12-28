@@ -82,7 +82,15 @@ ${["Bread that was dough at midnight.", "Two hands, one oven, no hurry.", "Come 
   return json({});
 }
 
-export async function standIn(): Promise<StandIn> {
+function picks(prompt: string, fits: (about: string, card: string) => number): string {
+  const about = /^Your person (?:needs|offers): (.*)$/m.exec(prompt)?.[1] ?? "";
+  // The words of a card stand above its "Card 1: …" line.
+  const cards = [...prompt.slice(prompt.indexOf("Hive")).matchAll(/([\s\S]*?)\nCard \d+: .*/g)].map((m) => m[1]!);
+  return json({ picks: cards.map((c, i) => ({ card: i + 1, fit: fits(about, c), why: "It is about the same thing." })).filter((p) => p.fit > 0).sort((a, b) => b.fit - a.fit).slice(0, 3) });
+}
+
+/** `fits`: how well each card fits what it is about, 0 to 100, for a test that needs a model with an opinion. Without it everything fits. */
+export async function standIn({ fits }: { fits?: (about: string, card: string) => number } = {}): Promise<StandIn> {
   const asked: Asked[] = [];
   const next = new Map<string, string[]>();
   const server = createServer(async (req, res) => {
@@ -92,7 +100,7 @@ export async function standIn(): Promise<StandIn> {
     const prompt = [...(body.messages ?? [])].reverse().find((m) => m.content?.startsWith("STEP:"))?.content ?? body.messages?.at(-1)?.content ?? "";
     const step = /^STEP: (\w+)/.exec(prompt)?.[1] ?? "?";
     asked.push({ step, prompt, system: body.messages?.[0]?.content ?? "" });
-    const content = next.get(step)?.shift() ?? answer(step, prompt);
+    const content = next.get(step)?.shift() ?? (step === "pick" && fits ? picks(prompt, fits) : answer(step, prompt));
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify({ id: "s", model: body.model, choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content } }], usage: { prompt_tokens: 400, completion_tokens: 80, total_tokens: 480 } }));
   });

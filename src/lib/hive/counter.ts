@@ -31,10 +31,12 @@ async function answered(fn: () => Promise<HiveReply>): Promise<HiveReply> {
 /**
  * Sign today's passes for an account: at most `LIMITS.passesPerDay` in a day. `for: "report"` in the body asks
  * for the other kind, one a day and two a week, which is only good for saying that something is wrong with a card.
+ * `for: "checkup"` is the third: one a week, for a check-up (checkup.ts).
  */
 export async function givePasses(sql: Sql, account: string, body: Record<string, unknown>): Promise<HiveReply> {
   if (body.for === "report") return giveReportPass(sql, account, body);
-  if (body.for !== undefined && body.for !== "pass") return reply(400, { ok: false, code: "bad_request", error: "Passes are for \"pass\" or for \"report\"." });
+  if (body.for === "checkup") return giveCheckupPass(sql, account, body);
+  if (body.for !== undefined && body.for !== "pass") return reply(400, { ok: false, code: "bad_request", error: "Passes are for \"pass\", for \"report\" or for \"checkup\"." });
   return answered(async () => {
     const asked = checkBlinded(body.blinded, LIMITS.passesAtOnce);
     if (!asked) return refuse(400, "bad_request", `Send up to ${LIMITS.passesAtOnce} wrapped numbers to be signed.`);
@@ -73,6 +75,26 @@ async function giveReportPass(sql: Sql, account: string, body: Record<string, un
       const made = await signAll(tx, "report", asked);
       if (!made) refuse(400, "bad_request", "That can't be signed. Ask for the keys again.");
       return reply(200, { ok: true, signed: made!.signed, left: LIMITS.reportPassesPerWeek - week });
+    });
+  });
+}
+
+async function giveCheckupPass(sql: Sql, account: string, body: Record<string, unknown>): Promise<HiveReply> {
+  return answered(async () => {
+    const asked = checkBlinded(body.blinded, LIMITS.checkupPassesPerWeek);
+    if (!asked) return refuse(400, "bad_request", "Send one wrapped number to be signed: there is one check-up a week.");
+    await publicKeys(sql);
+    return inOne(sql, async (tx) => {
+      await tx`
+        INSERT INTO hive_passes_given (account, kind, passes) VALUES (${account}, 'checkup', ${asked.length})
+        ON CONFLICT (account, day, kind) DO UPDATE SET passes = hive_passes_given.passes + EXCLUDED.passes`;
+      const week = Number((await tx<{ n: number }>`
+        SELECT COALESCE(sum(passes), 0) AS n FROM hive_passes_given
+        WHERE account = ${account} AND kind = 'checkup' AND day >= date_trunc('week', now() AT TIME ZONE 'UTC')::date`)[0]!.n);
+      if (week > LIMITS.checkupPassesPerWeek) refuse(429, "no_checkups_left", "There is one check-up a week. There is a new one on Monday.");
+      const made = await signAll(tx, "checkup", asked);
+      if (!made) refuse(400, "bad_request", "That can't be signed. Ask for the keys again.");
+      return reply(200, { ok: true, signed: made!.signed, left: LIMITS.checkupPassesPerWeek - week });
     });
   });
 }

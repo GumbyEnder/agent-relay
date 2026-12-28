@@ -14,7 +14,7 @@
  * goes up unless their words asked for it (HiveTurn.starts).
  */
 import type { Sql } from "@/lib/db";
-import { shorten } from "@/lib/hive/public";
+import { HONEY_OFF, honeyOn, shorten } from "@/lib/hive/public";
 import type * as Approvals from "./approvals";
 import type { Ask } from "./approvals";
 import type * as HivePerson from "./hivePerson";
@@ -235,7 +235,7 @@ export const HIVE_SENTENCE =
   "`what` is in general words: no names, no addresses, nothing private. Say in one or two plain sentences what the tool says " +
   "happened, never more: nothing was found, agreed, bought or sold unless it says so. When you put a waiting question to " +
   "them, say that it is about the Hive, give its title and every word that would leave exactly as the tool gave them, end " +
-  "with that question, and ask nothing else in the same reply.";
+  "with that question, and ask nothing else in the same reply. If you speak of its risk, say what could go wrong, in the tool's words, and not only a number.";
 export const HIVE_LOCKDOWN_SENTENCE =
   "\n\nTHE HIVE IS OFF. This message seems to be about the Hive, and Lockdown is on, so nothing of theirs goes there. If that is " +
   "what they meant, say so in one sentence and that they can change it with the privacy control at the top; then help with " +
@@ -294,6 +294,7 @@ export const USE_THE_HIVE_TOOL = {
         action: { type: "string", enum: ["find", "offer", "stop", "status", "answer"] },
         what: { type: "string", description: "For find and offer: what it is about, in general words, without names or anything private. For stop: which one, as they call it." },
         piece: { type: "boolean", description: "For find: true only when they want one finished piece made for them (a text, a table, a simple drawing) instead of a way to do it." },
+        in_return: { type: "string", description: "For offer: what they want back for it, only if they said so, in general words." },
         which: { type: "string", description: "For answer: the title of the question they answered." },
         yes_or_no: { type: "string", enum: ["yes", "no"], description: "For answer: what they said." },
       },
@@ -526,7 +527,8 @@ function questionBlock(asks: readonly Ask[]): string {
     a.why ? `Why: ${a.why}` : "",
     a.honey ? `Costs: ${a.honey} Honey Drops` : "",
     a.honeySays,
-    a.riskSays ? `Risk: ${a.risk} of 10, ${a.riskWord}: ${a.riskSays}` : "",
+    // The number alone told nobody what could go wrong, so that comes first.
+    a.riskSays ? `The risk: ${a.riskSays} (${a.risk} of 10, ${a.riskWord}).` : "",
     ...a.leaves.map((l) => (l.text.length > SHOWN_IN_TALK ? `${l.label}: too long to read out here; it is on the page ${PAGE}` : `${l.label}: “${l.text}”`)),
   ].filter(Boolean).join("\n")).join("\n\n"), { label: "questions waiting for the person" });
 }
@@ -541,25 +543,44 @@ function gotBlock(got: readonly GotIt[]): string {
     "When they ask about one of these, say that it is here, call it by its name, and put its link on a line of its own, copied exactly.\n";
 }
 
-export async function doTheHive(
-  sql: Sql, userId: string,
-  args: { action?: unknown; what?: unknown; piece?: unknown; which?: unknown; yes_or_no?: unknown },
-  /** `starts`: false when their words asked for nothing new there (theHiveOffer): the tool came along for an answer, for news, or because something of theirs is going on. */
-  turn: { message: string; lastReply?: string | null; lockdown?: boolean; starts?: boolean },
-  does: HiveDoes = hiveDoes,
-): Promise<HiveDone> {
+/** Not "no swap" and not "don't give it away for free". */
+const NOT_BEFORE = "(?<!\\b(?:not|no|never|without|nothing|don't|isn't|won't)\\b[^.?!,;]{0,40})";
+const FOR_A_SWAP = new RegExp(`${NOT_BEFORE}\\b(?:swap(?:s|ped|ping)?|barter|in (?:exchange|return)|exchange (?:it|this|my|our)|trade (?:it|this|my|our)|something (?:back|for it))\\b`);
+const FOR_FREE = new RegExp(`${NOT_BEFORE}\\b(?:free|for nothing|give (?:it|this|that|my [^.?!,;]{1,60}) away|give away)\\b`);
+const PAYS_HONEY = /\bhoney ?drops?\b|\b\d+ drops?\b(?! of\b)/;
+/** On what terms they offer it, by their own words: a model that left out "only for a swap" had it put up as given away. */
+export function termsSaid(message: string, inReturn = "", what = ""): { swap?: string | true; free?: boolean } {
+  const m = plain(message), theirs = kernel(m), itself = kernel(what), wants = shorten(inReturn, 160, false);
+  // What they want for it counts only when they said it.
+  const named = wants.length >= 4 && !PAYS_HONEY.test(plain(wants)) && [...kernel(wants)].some((w) => theirs.has(w) && !itself.has(w) && !/^(?:swap|exchange|return|barter|useful|other)$/.test(w));
+  const swap = FOR_A_SWAP.test(m) || named;
+  return swap ? { swap: named ? wants : true, ...(FOR_FREE.test(m) ? { free: true } : {}) } : {};
+}
+export async function doTheHive(sql: Sql, userId: string, args: HiveArgs, turn: HiveSaid, does: HiveDoes = hiveDoes): Promise<HiveDone> {
+  const done = await doIt(sql, userId, args, turn, does);
+  // "I'd pay 20 Honey Drops for it" went by without a word, though there are none now.
+  return honeyOn() || turn.lockdown || !PAYS_HONEY.test(plain(turn.message)) || done.message.includes(HONEY_OFF) ? done
+    : { ...done, message: `${done.message}\nThey spoke of Honey Drops. Say this to them too, in your own words: ${HONEY_OFF} So nobody pays or gets any.` };
+}
+type HiveArgs = { action?: unknown; what?: unknown; piece?: unknown; in_return?: unknown; which?: unknown; yes_or_no?: unknown };
+/** `starts`: false when their words asked for nothing new there (theHiveOffer): the tool came along for an answer, for news, or because something of theirs is going on. */
+type HiveSaid = { message: string; lastReply?: string | null; lockdown?: boolean; starts?: boolean };
+async function doIt(sql: Sql, userId: string, args: HiveArgs, turn: HiveSaid, does: HiveDoes): Promise<HiveDone> {
   if (turn.lockdown) return { message: "use_the_hive: Lockdown is on, so nothing goes to the Hive. Tell them so in one sentence.", errorCode: "lockdown" };
   const action = String(args.action ?? "");
   if (action === "find" || action === "offer") {
     // "Now do the mug too" is for BeeZilla to do. Nothing new goes to strangers because a model thought of it.
     if (turn.starts === false) return { message: `use_the_hive (${action}) did not start: they didn't tell you to take this to the Hive. Do what they ask yourself. Only if it can't be meant any other way, ask them in one sentence whether you should ask for it on the Hive.`, errorCode: "not_told" };
+    const terms = action === "offer" ? termsSaid(turn.message, String(args.in_return ?? ""), String(args.what ?? "")) : {};
+    // A price in Honey Drops, while there are none: it isn't put up for nothing instead.
+    if (action === "offer" && !honeyOn() && PAYS_HONEY.test(plain(turn.message)) && !terms.swap && !FOR_FREE.test(plain(turn.message))) return { message: `use_the_hive (offer) did not start, and nothing went up. Tell them: ${HONEY_OFF} Then ask whether you should offer it for free, or only for something in return, and for what.`, errorCode: "honey_off" };
     let words = shorten(args.what, 600, false) || shorten(turn.message, 600, false);
     // "Offer my newsletter recipe": that it is a recipe of theirs is in their own words, whatever the model made of them.
     if (action === "offer" && /\b(?:recipe|orchestration)\b/i.test(turn.message) && !/\b(?:recipe|orchestration)\b/i.test(words)) words += " (my recipe)";
-    const out = await does.askForGoal(sql, userId, { side: action === "find" ? "need" : "have", words, ...(action === "find" && onlyAsks(turn.message) ? { ask: true } : {}), ...(action === "find" && args.piece === true ? { kind: "work" as const } : {}) });
+    const out = await does.askForGoal(sql, userId, { side: action === "find" ? "need" : "have", words, ...terms, ...(action === "offer" ? { said: shorten(turn.message, 600, false) } : {}), ...(action === "find" && onlyAsks(turn.message) ? { ask: true } : {}), ...(action === "find" && args.piece === true ? { kind: "work" as const } : {}) });
     if (out.ok && out.waits) return { message: `use_the_hive (find): nothing went out yet. ${out.says} Answer their question yourself first. Then put this to them, about the Hive, with its title and its words exactly, and ask yes or no.\n${questionBlock([out.waits])}` };
     return out.ok
-      ? { message: `use_the_hive (${action}) started. Tell them, in your own words: ${out.says} Nothing has been found or agreed yet.` }
+      ? { message: `use_the_hive (${action}) started. Tell them, in your own words: ${out.says}${action !== "offer" || honeyOn() ? "" : terms.swap === true ? " It is only for a swap, not for free. If they tell you what they'd like for it, that helps." : terms.swap ? " It is for a swap." : " It is offered for free. If they'd rather have something for it, they can say so."} Nothing has been found or agreed yet.` }
       : { message: `use_the_hive (${action}) did not start: ${out.error} Tell them that, and nothing else happened.`, errorCode: out.code };
   }
   if (action === "stop") {
@@ -594,6 +615,8 @@ export async function doTheHive(
     const said = "ask" in which ? saidTo(which.ask, turn.message) : whatTheySaid(turn.message);
     if (!said && onlyWaits(turn.message)) return { message: `use_the_hive (answer): nothing was answered. They want to come back to it. Say in a few words that it can wait, and that the question stays on the page ${PAGE}. Don't ask it again now.`, errorCode: "later" };
     // Both have to have heard a yes: their words, and the model that read them.
+    // "Only for a swap", said to the question whether it may be given away: a no to that, and the way to the right question.
+    if (!said && "ask" in which && which.ask.category === "offer" && termsSaid(turn.message).swap) return { message: "use_the_hive (answer): nothing was answered, and nothing goes up. They want it only for a swap, and this question may have said something else. Tell them that nothing went up, and ask them to say it like this, with the name of it: “Offer my … on the Hive, only for a swap.” Then you ask them again, with those terms.", errorCode: "other_terms" };
     if (!said || (said === "yes" && args.yes_or_no !== undefined && args.yes_or_no !== "yes")) return { message: "use_the_hive (answer): nothing was answered, because their message is not a clear yes or no to this question as it stands. If they said something else about it (another price, another one, a condition), answer that; else ask them which it is.", errorCode: "not_clear" };
     if ("none" in which) {
       if (!which.asks.length) return { message: "use_the_hive (answer): no question is waiting any more. Tell them so.", errorCode: "nothing_waiting" };

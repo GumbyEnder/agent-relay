@@ -198,6 +198,8 @@ export const LIMITS = {
   reportsToHide: 5,
   /** Days a report counts. */
   reportDays: 3,
+  /** A check-up has a pass of its own too (checkup.ts): one a week, so that an account counts once. */
+  checkupPassesPerWeek: 1,
 } as const;
 
 /** The Hive's share of a sale, in hundredths of a percent: the same 20% the recipe market takes. */
@@ -228,7 +230,7 @@ export function notesToPayWith(amount: number): number[] {
 /** A pass or a note of Honey Drops: a number the Hive signed without seeing it (blind.ts). */
 export interface Token { key: string; message: string; signature: string }
 /** What a signature is good for: looking around, cards and talks; saying something is wrong with a card; or Honey Drops. */
-export type TokenKind = "pass" | "report" | "honey";
+export type TokenKind = "pass" | "report" | "checkup" | "honey";
 export interface PublicKey { id: string; for: TokenKind; worth: number; key: string; until: string }
 
 // ── checking what comes in ───────────────────────────────────────────────

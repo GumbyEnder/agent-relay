@@ -16,6 +16,7 @@ import { getSql, type Sql } from "@/lib/db";
 import { hiveSweep } from "@/lib/hive/public";
 import { advocateRound, worthARound } from "./advocate";
 import { giveIfGenerous, onWake } from "./advocateShare";
+import { ownerStarts } from "./hiveCheckup";
 import { hiveAddress } from "./hiveSide";
 
 const env = (k: string) => (process.env[k] ?? "").trim();
@@ -140,6 +141,8 @@ export function startAdvocate(): void {
   ending = false;
   const every = Math.max(1, Number(env("BZ_ADVOCATE_EVERY_SECONDS")) || 60) * 1000;
   const run = (only: string | null = null) => outsideAnyTurn(() => { void (only ? workOnce(only) : workMinute()).catch((e) => console.warn("[advocate] could not work:", e instanceof Error ? e.message : e)); });
+  // Once a start: the site owner's own switch (hiveCheckup.ts).
+  outsideAnyTurn(() => { void getSql().then((sql) => ownerStarts(sql)).catch((e) => console.warn("[advocate] the owner's switch:", e instanceof Error ? e.message : e)); });
   timer = setInterval(() => run(), every);
   timer.unref?.();
   // Someone just said yes, or asked for something: don't make them wait for the next minute.

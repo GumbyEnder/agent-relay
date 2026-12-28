@@ -31,6 +31,9 @@ const goalView = (g: Goal, talks: OwnTalk[], opens?: Opens) => ({
   id: g.id, side: g.side, kind: g.kind, topic: g.topic, title: g.title, body: g.body, tags: g.tags, why: g.why, fromYou: g.fromYou,
   limits: { honey: honeyOn() ? g.limits.honey : null, free: g.limits.free, swap: g.limits.swap }, state: g.state === "idea" ? "asking" : g.state,
   up: !!g.card, seen: !!g.limits.only, talks: talks.filter((t) => t.goalId === g.id).length, outcome: g.outcome, ask: g.state === "asking" ? g.approvalId : null, createdAt: g.createdAt, updatedAt: g.updatedAt,
+  // For a finished piece while nobody can pay: why nothing comes. And for something they offer: how many have it by now.
+  giving: g.side === "need" && g.kind === "work" && !honeyOn() ? (g.limits.swaps?.told ? "nothing" as const : g.limits.swaps?.no ? "no" as const : null) : null,
+  taken: g.side === "have" ? talks.filter((t) => t.goalId === g.id && t.talk?.deal?.state === "kept" && "goods" in t.talk.deal.offer[t.you]).length : 0,
   ...got(g, talks, opens),
 });
 const who = (from: Message["from"], you: TalkSide): "you" | "them" | "hive" => (from === "hive" ? "hive" : from === you ? "you" : "them");
@@ -60,6 +63,18 @@ function dealSays(d: DealView, you: TalkSide, proposed: boolean): string {
   if (d.state === "kept") return `Done. ${terms}`;
   if (d.state === "returned") return "It was given back.";
   return "It was called off.";
+}
+
+/**
+ * Goals and talks whose question they have answered, while BeeZilla hasn't gone on with the answer yet. Right after a yes both the page and Talk
+ * said that the question was still waiting, because only the next round moves the state on.
+ */
+async function answeredSince(sql: Sql, userId: string, all: Array<{ id: string; state: string; approvalId: string | null }>): Promise<(x: { id: string }) => "yes" | "no" | null> {
+  const asking = all.filter((x) => x.state === "asking" && x.approvalId);
+  const rows = asking.length ? await sql<{ id: string; status: string }>`SELECT id, status FROM buzzy_approvals WHERE user_id = ${userId} AND id = ANY(${asking.map((x) => x.approvalId!)}) AND status IN ('approved', 'done', 'declined')` : [];
+  const said = new Map(rows.map((r) => [r.id, r.status === "declined" ? "no" as const : "yes" as const]));
+  const by = new Map(asking.map((x) => [x.id, said.get(x.approvalId!) ?? null]));
+  return (x) => by.get(x.id) ?? null;
 }
 
 async function overview(sql: Sql, userId: string): Promise<Reply> {
@@ -92,12 +107,14 @@ async function overview(sql: Sql, userId: string): Promise<Reply> {
   const skills = await sql<{ n: number }>`SELECT count(*) AS n FROM buzzy_skills WHERE user_id = ${userId}`;
   const opens: Opens = new Map((await sql<{ id: string; kind: string; fingerprint: string | null }>`SELECT id, kind, fingerprint FROM buzzy_skills WHERE user_id = ${userId} AND source = 'hive'`).map((s) => [s.id, opensAt(userId, s)]));
   const titles = new Map(goals.map((g) => [g.id, g.title]));
+  const answered = await answeredSince(sql, userId, [...goals, ...talks]);
   return reply(200, {
     ok: true, on: !off, off, says, hive,
     // Switched off there is no wallet to show there, only what is still on its way home.
     honey: { wallet: honeyOn() ? purse.wallet : null, held: purse.held, promised: await promisedHoney(sql, userId), ...(honeyOn() ? {} : { off: HONEY_OFF }), earned: Number(totals[0]?.earned ?? 0), spent: Number(totals[0]?.spent ?? 0) },
-    goals: goals.map((g) => goalView(g, talks, opens)),
-    talks: talks.slice(0, 60).map((t) => talkView(t, titles.get(t.goalId) ?? t.card.title)), skills: Number(skills[0]?.n ?? 0),
+    // An answered one doesn't wait for them any more: after a yes it is going on, after a no it has ended or the talk goes on without it.
+    goals: goals.map((g) => { const v = goalView(g, talks, opens), a = answered(g); return a ? { ...v, state: a === "yes" ? "on" as const : "stopped" as const, ask: null, answered: a, ...(a === "no" ? { outcome: "You said no, so nothing goes out for it." } : {}) } : { ...v, answered: a }; }),
+    talks: talks.slice(0, 60).map((t) => { const v = talkView(t, titles.get(t.goalId) ?? t.card.title), a = answered(t); return { ...v, ...(a ? { state: "talking" as const } : {}), answered: a }; }), skills: Number(skills[0]?.n ?? 0),
   });
 }
 
@@ -203,7 +220,7 @@ export const hivePersonRoute: PersonRoute = async (sql, userId, method, rest, bo
 // ── for BeeZilla in a conversation (hiveTools.ts) ────────────────────────
 
 /** `ask`: they only asked a question, so they read the words before any of it goes out. `waits`: that question to them. */
-export async function askForGoal(sql: Sql, userId: string, q: { side: "need" | "have"; words: string; kind?: "work"; ask?: boolean }): Promise<{ ok: true; says: string; waits?: Ask } | { ok: false; code: string; error: string }> {
+export async function askForGoal(sql: Sql, userId: string, q: { side: "need" | "have"; words: string; kind?: "work"; ask?: boolean; swap?: string | true; free?: boolean; said?: string }): Promise<{ ok: true; says: string; waits?: Ask } | { ok: false; code: string; error: string }> {
   const out = await startGoal(sql, userId, q);
   if (!out.ok) return out;
   const waits = q.side === "need" && out.ask ? (await waitingAsks(sql, userId)).find((a) => a.id === out.ask) : undefined;
@@ -303,10 +320,17 @@ export interface NoteLine { title: string; now: string; link?: { label: string; 
 /** This long after something came, BeeZilla still has it in mind by itself. Asked in so many words it knows for longer (NEWS_DAYS). */
 const NOTE_DAYS = 7;
 const NOTE_LINES = 6;
+/** Why a finished piece doesn't come, and what would help. */
+const NOTHING_TO_GIVE = "Hardly anybody there makes a finished piece for nothing, and I have nothing of yours to give for it. Tell me something you're good at, or make a recipe on your Idea Board, and I ask for a swap.";
+const takenBy = (n: number): string => (n === 1 ? "Someone there took it" : `${n} there took it`);
 /** What they look for and offer, what waits for them and what came lately: one query on their own rows, and none of them for somebody who does nothing there. */
 export async function noteForTalk(sql: Sql, userId: string): Promise<NoteLine[]> {
-  const rows = await sql<{ side: string; kind: string; title: string; state: string; seen: boolean; asks: string | null; dealt: boolean; paused: boolean; sid: string | null; stitle: string; skind: string; print: string | null }>`
-    SELECT g.side, g.kind, g.title, g.state, g.limits->>'only' IS NOT NULL AS seen, s.id AS sid, s.title AS stitle, s.kind AS skind, s.fingerprint AS print,
+  const rows = await sql<{ side: string; kind: string; title: string; state: string; seen: boolean; asks: string | null; dealt: boolean; paused: boolean; told: boolean; yes: boolean; no: boolean; taken: number; sid: string | null; stitle: string; skind: string; print: string | null }>`
+    SELECT g.side, g.kind, g.title, g.state, g.limits->>'only' IS NOT NULL AS seen, g.limits->'swaps'->>'told' IS NOT NULL AS told,
+      EXISTS (SELECT 1 FROM buzzy_approvals a WHERE a.user_id = g.user_id AND a.status IN ('approved', 'done') AND ((g.state = 'asking' AND a.id = g.approval_id)
+        OR a.id IN (SELECT t.approval_id FROM buzzy_advocate_talks t WHERE t.user_id = g.user_id AND t.goal_id = g.id AND t.state = 'asking'))) AS yes,
+      EXISTS (SELECT 1 FROM buzzy_approvals a WHERE a.user_id = g.user_id AND a.status = 'declined' AND g.state = 'asking' AND a.id = g.approval_id) AS no,
+      (SELECT count(*) FROM buzzy_advocate_talks t WHERE t.user_id = g.user_id AND t.goal_id = g.id AND g.side = 'have' AND t.talk->'deal'->>'state' = 'kept' AND t.updated_at > now() - make_interval(days => ${NOTE_DAYS})) AS taken, s.id AS sid, s.title AS stitle, s.kind AS skind, s.fingerprint AS print,
       (SELECT a.title FROM buzzy_approvals a WHERE a.user_id = g.user_id AND a.status = 'waiting' AND a.data->>'goal' = g.id ORDER BY a.created_at LIMIT 1) AS asks,
       EXISTS (SELECT 1 FROM buzzy_advocate p WHERE p.user_id = g.user_id AND p.paused) AS paused,
       EXISTS (SELECT 1 FROM buzzy_advocate_talks t WHERE t.user_id = g.user_id AND t.goal_id = g.id AND t.state = 'dealt') AS dealt
@@ -324,20 +348,23 @@ export async function noteForTalk(sql: Sql, userId: string): Promise<NoteLine[]>
     if (x.state !== "asking" && x.state !== "on") return lines;
     // An idea nobody has answered isn't being offered, and paused means that nothing is looked for. Both were said in a test.
     const may = x.side === "need" ? "look for this" : x.kind === "work" ? "make this for somebody there" : "offer this";
-    if (x.state === "asking") return [...lines, { title: x.title, now: `nothing has gone out for this: BeeZilla would like to ${may}, and waits for their yes or no`, ...(x.asks ? { asks: x.asks } : {}) }];
+    if (x.state === "asking" && x.no) return lines;
+    if (x.state === "asking" && !x.yes) return [...lines, { title: x.title, now: `nothing has gone out for this: BeeZilla would like to ${may}, and waits for their yes or no`, ...(x.asks ? { asks: x.asks } : {}) }];
     if (x.paused && !x.dealt && !x.asks) return [...lines, { title: x.title, now: `BeeZilla would ${may} for them, but it is paused, so nothing happens with it now` }];
     const what = x.side === "need" ? (x.seen ? "BeeZilla asks about this card for them" : x.kind === "work" ? "BeeZilla looks for somebody who makes this for them" : "BeeZilla looks for this for them")
       : x.kind === "work" ? "somebody on the Hive asks for this piece, and their BeeZilla would make it" : "BeeZilla offers this for them";
-    lines.push({ title: x.title, ...(x.asks ? { asks: x.asks } : {}), now: what + (x.asks ? "; a question about it waits for their yes or no" : x.dealt ? "; agreed, and being handed over now" : x.side === "need" ? "; nothing has come yet" : "") });
+    lines.push({ title: x.title, ...(x.asks ? { asks: x.asks } : {}), now: what + (x.asks ? "; a question about it waits for their yes or no" : x.dealt ? "; agreed, and being handed over now" : x.yes ? "; they said yes just now, and it is being passed on" : x.told && x.kind === "work" && !honeyOn() ? "; nothing has come yet, because hardly anybody makes a finished piece for nothing and BeeZilla has nothing of theirs to give for it: something they're good at, or a recipe on their Idea Board, would do"
+      : x.side === "need" ? "; nothing has come yet" : "") + (Number(x.taken) ? `; ${takenBy(Number(x.taken)).toLowerCase()} in the last days` : "") });
     return lines;
   }).slice(0, NOTE_LINES);
 }
 export async function stopForTalk(sql: Sql, userId: string, id: string): Promise<boolean> {
   return (await stopGoal(sql, userId, id))?.state === "stopped";
 }
+type Answered = { answered: "yes" | "no" | null };
 /** What it is doing on the Hive, in sentences BeeZilla can say. Words of strangers are only in `got`: a card the person asked about is only named as that. */
 export async function hiveStatusForTalk(sql: Sql, userId: string): Promise<{ says: string; lines: string[]; got: GotIt[] }> {
-  const o = (await overview(sql, userId)).body as { says: string; off: Off; goals: ReturnType<typeof goalView>[]; talks: ReturnType<typeof talkView>[]; honey: { wallet: number | null; earned: number } };
+  const o = (await overview(sql, userId)).body as { says: string; off: Off; goals: Array<ReturnType<typeof goalView> & Answered>; talks: Array<ReturnType<typeof talkView> & Answered>; honey: { wallet: number | null; earned: number } };
   const called = (g: ReturnType<typeof goalView>) => (g.side === "have" && g.kind === "work" ? "a piece of work for someone on the Hive" : g.seen ? "something you saw on the Hive" : `“${g.title}”`);
   // The card is a stranger's here, and the person never saw it "on the Hive": they were asked if they want to make a piece for it.
   const piece = (g: ReturnType<typeof goalView>, talks: Array<{ state: string }>): string => (g.state === "asking" ? "Someone on the Hive asks for a piece of work you're good at. I make it once you say yes."
@@ -350,12 +377,16 @@ export async function hiveStatusForTalk(sql: Sql, userId: string): Promise<{ say
     const n = talks.filter((t) => t.state === "talking").length;
     const now = g.state === "asking" ? " I start once you say yes."
       : talks.some((t) => t.state === "dealt") ? (g.side === "need" ? " You said yes to one, and it is being handed over now. That can take a few minutes." : " Someone is taking it right now.")
+      : g.answered === "yes" ? " You said yes, and I'm starting on it now."
+      : talks.some((t) => t.answered === "yes") ? " You said yes to one, and I'm passing that on now."
       : talks.some((t) => t.state === "asking") ? (g.side === "need" ? " I found something, and my question about it waits for you." : " Someone offers a swap, and my question about it waits for you.")
       : o.off === "paused" ? " I'm paused, so nothing happens with it now."
       : n ? ` I'm talking about it with ${n === 1 ? "one other BeeZilla" : `${n} other BeeZillas`}.`
+      : g.giving === "nothing" ? ` ${NOTHING_TO_GIVE}`
+      : g.giving === "no" ? " Hardly anybody there makes a finished piece for nothing, and you said no to giving something of yours for it, so it may not come."
       : g.seen && talks.length && talks.every((t) => t.outcome === WAS_FULL) ? " So many are writing to them that nobody has read mine yet. I try again in some hours."
-      : g.side === "need" ? " Nobody has offered the right thing yet." : " Nobody is asking about it right now.";
-    return `${g.side === "need" ? (g.kind === "work" ? "Looking for someone to make" : "Looking for") : "Offering"} ${called(g)}.${now}`;
+      : g.side === "need" ? " Nobody has offered the right thing yet." : g.taken ? " Nobody else is asking about it right now." : " Nobody is asking about it right now.";
+    return `${g.side === "need" ? (g.kind === "work" ? "Looking for someone to make" : "Looking for") : "Offering"} ${called(g)}.${g.taken ? ` ${takenBy(g.taken)}.` : ""}${now}`;
   });
   const ended = await lastTrades(sql, userId, (id) => { const g = o.goals.find((x) => x.id === id); return g ? called(g) : "something"; });
   lines.push(...ended.lines);

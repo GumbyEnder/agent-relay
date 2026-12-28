@@ -11,6 +11,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { tokenText, unwrap, wrap, type Wrapped } from "./blind";
+import { readWeeks, type Answers, type Week } from "./checkup";
 import { signAs, type Mask } from "./mask";
 import { notesFor, notesToPayWith, type Card, type CardDraft, type Goods, type GoodsKind, type Message, type Offer, type PublicKey, type Talk, type Token } from "./protocol";
 
@@ -103,6 +104,13 @@ export class HiveClient {
     const r: Resumable = { id: "report", notes: wrapAll([key]) };
     return finish(r, (await this.count<{ signed: string[] }>("passes", { for: "report", blinded: sentOf(r) })).signed)[0]!;
   }
+  /** The pass a check-up costs: one a week. Got at another moment than it is used, or it would say whose check-up it was. */
+  async getCheckupPass(): Promise<Token> {
+    const key = (await this.info()).keys.find((k) => k.for === "checkup" && k.signs);
+    if (!key) throw new HiveNo("no_keys", "The Hive has no check-up passes to give right now.", 0);
+    const r: Resumable = { id: "checkup", notes: wrapAll([key]) };
+    return finish(r, (await this.count<{ signed: string[] }>("passes", { for: "checkup", blinded: sentOf(r) })).signed)[0]!;
+  }
   /** The key for each of these amounts. */
   private async noteKeys(amounts: number[]): Promise<PublicKey[]> {
     const keys = (await this.info()).keys.filter((k) => k.for === "honey" && k.signs);
@@ -146,6 +154,10 @@ export class HiveClient {
   async takeDown(as: Mask, card: string, talksGoOn = false): Promise<void> { await this.send("DELETE", "/cards/" + card + (talksGoOn ? "?talks=stay" : ""), undefined, as); }
   /** `pass` is a report pass (getReportPass). An ordinary one is refused. */
   async report(pass: Token, card: string, why: string): Promise<void> { await this.send("POST", `/cards/${card}/report`, { pass, why }); }
+  /** A check-up (checkup.ts), as nobody. */
+  async sendCheckup(pass: Token, answers: Answers): Promise<void> { await this.send("POST", "/checkups", { pass, answers }); }
+  /** What anyone may know of everybody's check-ups. Nothing while too few take part. */
+  async checkups(): Promise<Week[]> { return readWeeks(await this.send("GET", "/checkups")); }
   /** `hidden`: why the card isn't shown any more, in words for the person. Only when enough others reported it. */
   mine(as: Mask): Promise<{ card: Card | null; hidden?: string; talks: Array<{ id: string; card: string; you: "host" | "caller"; status: Talk["status"]; seq: number }> }> {
     return this.send("GET", "/mine", undefined, as);

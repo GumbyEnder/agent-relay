@@ -208,6 +208,27 @@ const shown = (n) => !!n && n.getClientRects().length > 0;
   const w = await open({ checked: true }, "https://app.example/buzzy/privacy#safety");
   check("the last one is there when the page opens, and #safety goes to it", w.text("#paSafeSays").includes("Last checked") && w.doc.scrolledTo === w.$("#safety"));
 }
+// ── the Hive check-up ───────────────────────────────────────────────────
+{
+  const w = await open();
+  check("the check-up says what would leave before anybody turns it on", w.$$("#paLeaves > li").length === 2 && w.text("#paShareScores") === "Turn on" && w.text("#paSharing").startsWith("Off.") && w.$$("#paScores > li").length === 0);
+  w.press(w.$("#paScore")); await w.pass(0);
+  check("looking at one's own scores shares nothing", w.puts().join() === "POST advocate/checkup" && w.$$("#paScores > li").length === 2 && w.text("#paSharing").startsWith("Off."), w.puts());
+  w.press(w.$("#paShareScores")); await w.pass(0);
+  check("one press turns sharing on, and says so", w.puts().at(-1) === 'PUT advocate/checkup {"on":true}' && w.text("#paSharing").startsWith("On.") && w.text("#paShareScores") === "Turn off", w.puts());
+  w.press(w.$("#paShareScores")); await w.pass(0);
+  check("and one press turns it off again", w.puts().at(-1) === 'PUT advocate/checkup {"on":false}' && w.text("#paSharing").startsWith("Off."), w.puts());
+  w.server.refuse = { status: 500, body: {} };
+  w.press(w.$("#paShareScores")); await w.pass(0);
+  check("when it can't be saved, it stays as it was and says so", w.text("#paSharing").startsWith("Off.") && w.$("#paScoreNote").classList.contains("bad"));
+  w.press(w.$("#paQuestionsBtn"));
+  check("every question and its answers can be read", shown(w.$("#paQuestions")) && w.text("#paQuestions").includes("Is the set-up safe?") && w.text("#paQuestions").includes("something to fix / something to look at / yes"));
+}
+{
+  const w = await open({}, "https://app.example/buzzy/privacy#checkup");
+  check("#checkup goes to it", w.doc.scrolledTo === w.$("#checkup"));
+}
+
 // ── what it did ──────────────────────────────────────────────────────────
 {
   const w = await open({ lately: 8 });

@@ -176,6 +176,10 @@ export async function buildExportBundle(sql: Sql, userId: string): Promise<Expor
       FROM buzzy_advocate a CROSS JOIN LATERAL jsonb_array_elements(a.safety->'findings') WITH ORDINALITY AS f(v, n)
       WHERE a.user_id = $1 AND jsonb_typeof(a.safety->'findings') = 'array' AND f.n > $2::bigint ORDER BY f.n LIMIT $3`, ["0"], ["id"], PAGE_ROWS, true),
     (f) => ({ checked: f.at, level: f.level, what: f.title, text: f.says }), true);
+    // The Hive check-up (0113): its switch, what the last one found, and the answers that left last.
+    yield* csv("hive_checkup.csv", rows(`SELECT user_id AS id, checkup->>'on' AS shares, checkup->'last'->>'at' AS at, (checkup->'last'->'parts')::text AS found, checkup->'sent'->>'day' AS day, (checkup->'sent'->'answers')::text AS answers
+      FROM buzzy_advocate WHERE user_id = $1 AND user_id > $2 AND checkup IS NOT NULL ORDER BY user_id LIMIT $3`, [""], ["id"], 1, true),
+    (c) => ({ shares_scores: c.shares === "true" ? "yes" : "no", checked: c.at ?? "", found: c.found ?? "", shared_on: c.day ?? "", shared_answers: c.answers ?? "" }), true);
 
     // CR-67 (#745): what their turns spent, newest first — numbers only: this table has no column
     // that could hold a message. An older database without the table exports no file at all,
