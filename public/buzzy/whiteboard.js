@@ -3249,17 +3249,25 @@
 
     // Ghost-click guard (#19963, P1): a tap on a card shows this bar synchronously from the
     // card's pointerdown handler, and positionSelbar() moves it under the finger — so the
-    // tap's own synthesized click (detail >= 1) lands on the bar and presses whatever button
-    // sits under it (QA 2026-12-27: 360 deleted the note, 390 made an area, 430 opened Sell).
+    // tap's own synthesized click lands on the bar and presses whatever button sits under it
+    // (QA 2026-12-27: 360 deleted the note, 390 made an area, 430 opened Sell).
     // A press that began before the bar's last appearance never aimed at a bar button:
-    // swallow its click in the capture phase, before any button handler runs. Compared
-    // against THIS bar element so a second mounted board can never swallow this one's clicks.
-    // Keyboard activation carries detail 0 and has no press — never swallowed.
+    // swallow its click in the capture phase, before any button handler runs. The click's
+    // detail is NOT a reliable signal — live retest 2026-12-28 (390/430 touch) showed the
+    // tap's click arriving pointerType "touch", firesTouchEvents true, detail 0, so the
+    // old detail > 0 test alone let it through and it pressed Sell. Swallow any click whose
+    // press began before the bar's last appearance, whatever the detail, as long as the
+    // click itself is a mouse or touch click. Compared against THIS bar element so a second
+    // mounted board can never swallow this one's clicks.
+    // Keyboard activation carries detail 0 AND an empty pointerType — never swallowed. An
+    // intentional touch on a bar button presses after the bar is shown
+    // (ghostPressAt >= selbarShownAt), so it survives too.
     var selbarShownAt = 0; // performance.now() of this bar's last hidden -> shown transition
     var ghostPressAt = -1; // performance.now() of the press in flight, -1 when none
     document.addEventListener("pointerdown", function () { ghostPressAt = performance.now(); }, true);
     document.addEventListener("click", function (e) {
-      if (e.detail > 0 && ghostPressAt >= 0 && ghostPressAt < selbarShownAt &&
+      if ((e.detail > 0 || e.pointerType === "touch") &&
+          ghostPressAt >= 0 && ghostPressAt < selbarShownAt &&
           e.target && e.target.closest && e.target.closest(".wb-selbar") === selbar) {
         e.stopPropagation();
         e.preventDefault();

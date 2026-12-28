@@ -20,7 +20,13 @@
 //   4. PASS =*** tap's click did NOT land DELIVERED in the selection bar — a swallowed
 //      one (defaultPrevented, the #19963 capture-phase guard) is the fix working and is
 //      reported as such. Note still selected, note still on the board. FAIL = delivered
-//      ghost click, with the bar-vs-tap geometry.
+//      ghost click, with the bar-vs-tap geometry. A detail-0 touch click (the 390/430
+//      live shape, buzzygrok 2026-12-28) counts as a ghost too — pointerType tells it
+//      apart from the detail-0 keyboard click that must survive.
+//   4b. Synthetic detail-0 touch click on the Sell button (Playwright's tap carries
+//      detail >= 1, so the real tap cannot exercise that path): must be swallowed with
+//      the sell panel closed and no area created. Then an intentional touch on the Area
+//      button (press AFTER the bar is shown): must be delivered — exactly 1 area.
 //   5. Keyboard phase (360px): tap the note, focus the Area button, press Enter — a
 //      detail-0 activation must survive the guard and create an area.
 import { chromium } from "playwright";
@@ -50,9 +56,11 @@ const INSTRUMENT = `(() => {
       window.__ev.push({
         t: type, tgt: label(e), x: Math.round(e.clientX || 0), y: Math.round(e.clientY || 0),
         ts: Math.round(performance.now()),
-        // clicks carry detail + defaultPrevented so a swallowed ghost (the #19963 guard)
-        // is distinguishable from a delivered one
-        ...(type === "click" ? { d: e.detail, p: e.defaultPrevented } : {}),
+        // clicks carry detail + pointerType + defaultPrevented so a swallowed ghost (the
+        // #19963 guard) is distinguishable from a delivered one, and so a detail-0 touch
+        // click (the 390/430 live shape, buzzygrok 2026-12-28) is told apart from the
+        // detail-0 KEYBOARD click that must never be swallowed (pointerType "")
+        ...(type === "click" ? { d: e.detail, pt: e.pointerType || "", p: e.defaultPrevented } : {}),
       });
     }, true);
   }
@@ -141,11 +149,51 @@ async function runOnce(browser, width, run) {
   });
   await page.screenshot({ path: `${SHOT_DIR}${width}-run${run}-after.png` });
 
-  // The ghost: the tap's own click landing DELIVERED in the selection bar (detail >= 1,
-  // not preventDefault'ed). A swallowed one is the #19963 capture-phase guard working.
+  // The 390/430 live failure shape (buzzygrok 2026-12-28): the tap's click can arrive
+  // pointerType "touch", firesTouchEvents true, detail 0. Playwright's synthesized tap
+  // carries detail >= 1, so the real tap above cannot exercise that path — synthesize
+  // the exact event shape against the Sell button. The guard must swallow it in the
+  // capture phase (defaultPrevented) WITHOUT pressing Sell: panel stays closed, no area.
+  const synth = await page.evaluate(() => {
+    const bar = document.querySelector(".wb-selbar");
+    const sell = bar && bar.querySelector(".wb-selsell-btn");
+    const out = { sellPresent: !!sell, touchSwallowed: null, sellOpen: null, areasAfter: null };
+    if (!bar || bar.hidden || !sell) return out;
+    const ev = new PointerEvent("click", { bubbles: true, cancelable: true, pointerType: "touch", detail: 0 });
+    sell.dispatchEvent(ev);
+    out.touchSwallowed = ev.defaultPrevented;
+    const panel = document.querySelector(".wb-sellpanel");
+    out.sellOpen = !!(panel && !panel.hidden);
+    out.areasAfter = document.querySelectorAll(".wb-card.wb-k-area").length;
+    return out;
+  });
+
+  // An intentional touch on a bar button must survive the guard: that press begins AFTER
+  // the bar is shown (ghostPressAt >= selbarShownAt), so the click is delivered and the
+  // area appears. (Keyboard activation — detail 0, empty pointerType — is keyboardCheck
+  // below, which must keep passing.)
+  let areaTouch = { skipped: true, areas: null };
+  const areaBtn = page.locator(".wb-selbar .wb-area-btn").first();
+  if (await areaBtn.count()) {
+    const abox = await areaBtn.boundingBox();
+    if (abox) {
+      await page.touchscreen.tap(Math.round(abox.x + abox.width / 2), Math.round(abox.y + abox.height / 2));
+      await page.waitForTimeout(600);
+      areaTouch = await page.evaluate(() => ({
+        skipped: false,
+        areas: document.querySelectorAll(".wb-card.wb-k-area").length,
+      }));
+    }
+  }
+
+  // The ghost: the tap's own click landing DELIVERED in the selection bar (a real
+  // mouse/touch click — detail >= 1, or detail 0 with pointerType "touch" — not
+  // preventDefault'ed). A swallowed one is the #19963 capture-phase guard working.
+  // The detail-0 KEYBOARD click (pointerType "") is never a ghost and never swallowed.
   const pointerDown = after.ev.find((e) => e.t === "pointerdown");
   const inBarClick = (e) =>
-    e.t === "click" && e.tgt.startsWith("SELBAR") && e.d > 0 && pointerDown && e.ts - pointerDown.ts < 1500;
+    e.t === "click" && e.tgt.startsWith("SELBAR") && (e.d > 0 || e.pt === "touch") &&
+    pointerDown && e.ts - pointerDown.ts < 1500;
   const ghostClick = after.ev.find((e) => inBarClick(e) && !e.p) || null;
   const swallowedClick = after.ev.find((e) => inBarClick(e) && e.p) || null;
   const tappedNote = pointerDown && pointerDown.tgt.startsWith("CARD:note");
@@ -160,9 +208,13 @@ async function runOnce(browser, width, run) {
     noteSelected: after.selectedIsNote,
     ghost: ghostClick,
     swallowed: swallowedClick,
+    synth,
+    areaTouch,
     events: after.ev,
     pageErrors: errors,
-    pass: !ghostClick && after.selectedIsNote && after.noteCount === 1 && errors.length === 0,
+    pass: !ghostClick && after.selectedIsNote && after.noteCount === 1 && errors.length === 0 &&
+      synth.touchSwallowed === true && synth.sellOpen === false && synth.areasAfter === 0 &&
+      (areaTouch.skipped || areaTouch.areas === 1),
   };
   await ctx.close();
   return result;
@@ -226,6 +278,8 @@ for (const width of WIDTHS) {
       `selected=${r.noteSelected} notes=${r.noteCountAfter} areas=${r.areaCountAfter} ` +
       `ghost=${r.ghost ? r.ghost.tgt + " @" + r.ghost.x + "," + r.ghost.y : "none"} ` +
       `swallowed=${r.swallowed ? r.swallowed.tgt : "none"} ` +
+      `synthDetail0=${r.synth.touchSwallowed === true ? "swallowed" : (r.synth.touchSwallowed === false ? "DELIVERED" : "n/a")}` +
+      ` areaTouch=${r.areaTouch.skipped ? "skip" : r.areaTouch.areas + " area(s)"} ` +
       `errors=${r.pageErrors.length} => ${r.pass ? "PASS" : "FAIL"}`
     );
     if (!r.pass) {
