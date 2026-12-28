@@ -481,10 +481,13 @@ await testLater("what comes from the shelf is checked like something said just n
   __resetBeatVoiceForTests();
   await beatSet(box, voice().say, { shelf: good.shelf });
   const key = (end: string) => [...good.rows.keys()].find((k) => k.endsWith(end))!;
-  const { pcm } = good.rows.get(key("|in two three four"))!;
+  const { pcm } = good.rows.get(key("|in two three four"))!, line = good.rows.get(key(box.lead))!;
   for (const [end, bad] of [
     ["|in two three four", { pcm, words: "in two three" }], ["|in two three four", { pcm, words: "" }], ["|in two three four", { pcm: new Int16Array(0), words: "in two three four" }],
     ["|in two three four", { pcm: pcm.slice(0, pcm.length >> 1), words: "in two three four" }], [box.lead, { pcm: new Int16Array(TAKE_RATE), words: box.lead }], [box.end, { pcm, words: "Goodbye." }],
+    // The right words, and only the first of them can be heard; or a silence of ten seconds in the middle.
+    [box.lead, { pcm: line.pcm.slice(0, TAKE_RATE), words: box.lead }],
+    [box.lead, { pcm: Int16Array.from([...line.pcm, ...new Int16Array(10 * TAKE_RATE), ...line.pcm.slice(0, TAKE_RATE)]), words: box.lead }],
   ] as Array<[string, Recording]>) {
     __resetBeatVoiceForTests();
     const { rows, shelf } = shelfOf(new Map(good.rows)), v = voice();
@@ -502,6 +505,16 @@ await testLater("only a good take goes on the shelf, counting to sixty doesn't, 
   const mute = voice(), silent = (async (...x: Parameters<Say>) => ({ ...(await mute.say(...x)), transcript: "", text: "" })) as Say;
   await beatSet(box, silent, { shelf: a.shelf });
   assert.deepEqual([...a.rows.keys()], []);
+  // The right words by its own account, and it broke off after the first: heard once, not kept. The rest of that set is.
+  __resetBeatVoiceForTests();
+  const cut = voice(), short = (async (messages, opts, handlers) => cut.say(messages, opts, String(messages.at(-2)!.content) !== box.lead ? handlers : {
+    ...handlers, onAudio: ((n) => (b64: string, format: string) => { if (n++ < 5) handlers?.onAudio?.(b64, format as "pcm16"); })(0),
+  })) as Say;
+  await beatSet(box, short, { shelf: a.shelf });
+  assert.deepEqual([...a.rows.keys()].map((k) => k.split("|").slice(2).join("|")).sort(), ["hold two three four", "in two three four", `line|${box.end}`, "out two three four"]);
+  const next = voice();
+  await beatSet(box, next.say, { shelf: a.shelf });
+  assert.deepEqual([next.asked, a.rows.size], [[box.lead], 5], "the next session has it said again, and that one is kept");
   for (const shelf of [
     { get: async () => { throw new Error("no database"); }, put: async () => { throw new Error("no database"); } },
     { get: () => new Promise<null>(() => {}), put: () => new Promise<void>(() => {}) },

@@ -6,8 +6,12 @@
  *   npx tsx scripts/test-voice-shelf.ts
  */
 import assert from "node:assert/strict";
-import { voiceShelf } from "../src/lib/buzzy/voiceShelf";
-import { getSql } from "../src/lib/db";
+
+// It fills the shelf up, so never a real one: db.ts takes the database in memory when no address is set.
+delete process.env.DATABASE_URL;
+const { voiceShelf } = await import("../src/lib/buzzy/voiceShelf");
+const { dbSource, getSql } = await import("../src/lib/db");
+assert.equal(dbSource, "pglite");
 
 const key = "model|alloy|in two three four", pcm = Int16Array.from({ length: 24_001 }, (_, i) => ((i * 7919) % 65536) - 32768);
 assert.equal(await voiceShelf.get(key), null);

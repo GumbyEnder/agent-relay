@@ -7,6 +7,7 @@
  * No key and no network: the transcriber is made up, and answers when the check says so.
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 process.env.BZ_CHAT_KEY = "synthetic";
 process.env.BZ_CHAT_BASE_URL = "https://fixture.invalid";
@@ -41,3 +42,8 @@ assert.equal(asked.length, 1);
 asked[0]!("A long story.");
 assert.equal((await words).text, "A long story.");
 console.log("PASS a long clip is asked about once");
+
+// Where it is used: the clip somebody waits for, never the guesses in the middle of a word (?partial=1), which come several at a time.
+const route = readFileSync(new URL("../src/lib/buzzy/chat.nitro.ts", import.meta.url), "utf8");
+assert.match(route, /path === "\/api\/buzzy\/transcribe"[\s\S]{0,5000}const r = await \(partial \? transcribeAudio : transcribeFirst\)\(audio, format, vocab\);/);
+console.log("PASS a guess is asked about once, the clip they wait for twice");

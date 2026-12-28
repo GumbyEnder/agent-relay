@@ -39,10 +39,12 @@
                            // count coming back through the speakers has less
     room: 900,             // …and after this much, in one go, the count makes room for it
     breath: 900,           // while it counts: a longer sound without any voice in it is a breath, and nobody is asked
+    tone: 60,              // while it counts: a sound with this much voice in it is a word
     soon: [200, 320],      // while it counts, a word is asked about when this much of it is said…
     over: 80,              // …and again after this much quiet, without waiting to see whether more comes
     hush: 160,             // a "stop" heard that early is believed after this much quiet…
-    rest: 320,             // …when no more than this was said after the piece that was asked about
+    rest: 320,             // …when no more than this was said after the piece that was asked about, the end of the same word…
+    crumb: 120,            // …and after a gap no more than this: that is its "p", and anything longer another word
     few: 1500,             // nobody needs longer than this to say it…
     guesses: 7,            // …or more guesses than this
     spare: 150,            // guesses for one count, so a room full of voices costs a cent at most
@@ -177,9 +179,10 @@
             voiced: 0, theirs: 0, most: 0, cut: 0,
             parts: [], now: "", text: "", version: 0, asked: -1, answered: -1, nowAt: -1, probed: false,
             // while it counts: all that was said (nothing is ever taken off), and since the last gap; how loud it was a moment
-            // ago, and whether it is a word at all; how often it was guessed, how much was said when "stop" was heard,
-            // whether that has been settled, and how much was said when the count ended with it
-            all: run, part: run, last: 0, word: false, guesses: 0, mid: 0, stopAt: -1, known: false, done: -1 };
+            // ago, and whether it is a word at all; how often it was guessed, how many answers heard "stop", and in how much
+            // of it; how much had been said before the last gap; whether that "stop" has been settled, and how much was said
+            // when the count ended with it
+            all: run, part: run, last: 0, word: false, guesses: 0, mid: 0, stops: 0, stopAt: -1, before: -1, known: false, done: -1 };
       host.began();
       ring = []; ringMs = 0;
     }
@@ -210,13 +213,18 @@
       u.guesses++; spare--;
       host.transcribe(clipped(), u.rate, true).then(function (t) {
         if (now !== era || !STOP.test(words(t).join(" "))) return;
-        mine.stopAt = Math.max(mine.stopAt, had);
+        mine.stops++; mine.stopAt = Math.max(mine.stopAt, had);
         guessed(mine);
       }, function () { /* the same words are asked for at their pause */ });
     }
-    /** Is that "stop" all they said? "Stop saying hold" goes on, and is somebody's wish for the count. */
+    /**
+     * Is that "stop" all they said? "Stop saying hold" goes on, and is somebody's wish for the count. And is it one? Air has no
+     * voice in it, a whisper neither, and transcribers make words out of breath now and then: then two answers have to say so.
+     */
     function guessed(it) {
-      if (!on || !counting || it.known || it.over || it.stopAt < 0 || it.quiet < T.hush || it.all - it.stopAt > T.rest) return;
+      if (!on || !counting || it.known || it.over || it.stopAt < 0 || it.quiet < T.hush) return;
+      if (it.all - it.stopAt > T.rest || (it.before >= it.stopAt && it.all - it.before > T.crumb)) return;
+      if (it.voiced < T.tone && it.stops < 2) return;
       it.known = true;
       host.counted("Stop.", true);
       if (counting) return;
@@ -227,9 +235,10 @@
     function listen(ms, rms, loud, gap) {
       // A breath is one long rush. A word has a voice in it, or a sound four times as loud as the moment before: the "t" of
       // "stop", whose vowel can be too short to tell that it is one.
-      if (u.voiced >= 60 || (loud && u.last && rms > 4 * u.last)) u.word = true;
+      if (u.voiced >= T.tone || (loud && u.last && rms > 4 * u.last)) u.word = true;
       u.last = Math.max(rms, 1e-4);
       if (loud) {
+        if (gap >= T.over) u.before = u.all;
         if (gap >= T.hush) u.part = u.mid = 0;
         u.all += ms; u.part += ms;
         if (u.word && u.part >= T.soon[u.mid]) { u.mid++; guess(); }

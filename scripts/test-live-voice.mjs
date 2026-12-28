@@ -385,6 +385,22 @@ await test("“stop saying hold” and “stop. What time is it?”: its first w
   assert.equal(d.stopped(), true);
   await d.speak(800); await d.quiet(320); await d.asked.at(-1)[2]("Stop. What time is it?"); await d.quiet(1000);
   assert.equal(d.log.at(-1), "send:Stop. What time is it?");
+  // One short word more, after a gap: “stop”, “saying”. The answers about “stop” alone come late, as they do.
+  for (const [first, gap, more] of [[400, 80, 280], [400, 120, 160], [280, 80, 240], [480, 160, 320]]) {
+    const e = counted();
+    await e.quiet(1000); await e.speak(first); await e.quiet(gap);
+    const early = e.asked.length;
+    await e.speak(more); await e.quiet(200);
+    assert.ok(early >= 2, `${early}`);
+    for (const a of e.asked.slice(0, early)) await a[2]("Stop.");
+    assert.equal(e.stopped(), false, `${first} ms, a gap of ${gap}, ${more} ms more: ${e.log}`);
+    await e.quiet(120); await e.asked.at(-1)[2]("Stop saying?"); await e.quiet(1000);
+    assert.deepEqual([e.stopped(), e.log.at(-1)], [false, "send:Stop saying?"], `${e.log}`);
+  }
+  // The “p” at its end comes after a gap as well, and is no word.
+  const p = counted();
+  await p.quiet(1000); await p.speak(400); await p.quiet(80); await p.asked.at(-1)[2]("Stop."); await p.speak(80); await p.quiet(160);
+  assert.equal(p.stopped(), true, `${p.log}`);
 });
 
 await test("a clipped or whispered “stop” is a word too: a rush, a gap, and a sound four times as loud", async () => {
@@ -392,7 +408,9 @@ await test("a clipped or whispered “stop” is a word too: a rush, a gap, and 
   await c.quiet(1000); await c.breath(160, 0.08); await c.quiet(40); await c.breath(160, 0.3); await c.quiet(80);
   assert.ok(c.asked.filter(([soon]) => soon).length >= 2, `${c.asked.length}`);
   await c.quiet(80); await c.asked[0][2]("Stop.");
-  assert.equal(c.stopped(), true);
+  assert.equal(c.stopped(), false, "no voice in it: it may be a sharp breath, and one answer is not enough");
+  await c.asked[1][2]("Stop.");
+  assert.equal(c.stopped(), true, "two are");
 });
 
 await test("“okay… stop”: an answer about both words counts, also when “okay” has been dealt with meanwhile", async () => {

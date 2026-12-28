@@ -170,7 +170,7 @@ function line(text: string, say: Say, voice: string | undefined, shelf: Shelf | 
   const right = (words: string): boolean => !words || plain(words) === plain(text);
   return keep(key, async () => {
     const old = await fromShelf(shelf, key), ready = old?.words && right(old.words) ? alone(old.pcm) : null;
-    if (ready) return ready;
+    if (ready && lasts(ready.pcm, text)) return ready;
     let heard = await spoken(say, READER, text, voice, onAudio);
     if (!right(heard.words)) {
       // Heard already, as it was said: once is no harm, but it is not kept for the next time.
@@ -180,9 +180,18 @@ function line(text: string, say: Say, voice: string | undefined, shelf: Shelf | 
     }
     const cut = alone(heard.pcm);
     if (!cut) throw new Error("the line came back silent");
-    if (heard.words && right(heard.words)) toShelf(shelf, key, heard);
+    if (!lasts(cut.pcm, text)) once(key);
+    else if (heard.words && right(heard.words)) toShelf(shelf, key, heard);
     return cut;
   });
+}
+/**
+ * What is kept opens every session from then on, so it has to last as long as these words do: a line that breaks off, or goes
+ * silent in the middle, is heard once at most. (BeeZilla takes about half a second for a word, its pauses counted.)
+ */
+function lasts(pcm: Int16Array, text: string): boolean {
+  const each = pcm.length / TAKE_RATE / plain(text).split(" ").length;
+  return each >= 0.2 && each <= 1.2;
 }
 /** A line without the silence around it, and how loud it is. Null when there is nothing in it. */
 function alone(all: Int16Array): { pcm: Int16Array; db: number } | null {
