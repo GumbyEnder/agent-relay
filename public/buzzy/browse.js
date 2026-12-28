@@ -944,7 +944,8 @@
         '<button type="button" class="ob-go" data-open="' + esc(c.id) + '" aria-label="' + esc("Open " + rowTitle) + '">Open</button>' +
         // In the BeeZilla app on a computer, the chat is also a file (localFolder.ts): show it there.
         '<button type="button" class="ob-go ob-folder" data-folder="' + esc(c.id) + '" aria-label="' + esc("Show in folder: " + rowTitle) + '"' +
-        (h.folderHere ? "" : " hidden") + ">Show in folder</button></div></div>";
+        (h.folderHere ? "" : " hidden") + ">Show in folder</button>" +
+        '<button type="button" class="bz-hist-del danger" data-del="' + esc(c.id) + '" aria-label="' + esc("Delete conversation: " + rowTitle) + '">Delete</button></div></div>';
     }).join("") +
       // The list stops at 60 (pinned first, then the most recent); say so, so the rest are not simply gone.
       (shown.length > 60 ? '<p class="ob-empty">' + (shown.some(function (s) { return s.pinned; })
@@ -1032,6 +1033,62 @@
         }
         repaint(status === 401 ? "You are signed out. Sign in again to pin conversations."
           : "Could not " + (want ? "pin" : "unpin") + " that conversation. Try again.");
+      });
+  }
+
+  // Delete a conversation for good: two presses, the first arms the button (the shape the
+  // recipes' Delete uses). The job, its documents and anything the conversation made
+  // survive; only the conversation and what exists only inside it go. Talk is told when
+  // the one in front of you goes, so the chat never stays open on a dead session.
+  function deleteConversation(h, id, btn) {
+    if (!h.loaded) return;
+    if (btn.getAttribute("data-sure") !== "1") {
+      btn.setAttribute("data-sure", "1");
+      btn.textContent = "Delete for good?";
+      return;
+    }
+    var s = h.sessions.filter(function (x) { return x.id === id; })[0];
+    if (!s) return;
+    var my = h.seq;
+    btn.disabled = true;
+    var stillHere = function () { return hist === h && my === h.seq && h.loaded; };
+    var repaint = function (note) {
+      var y = window.scrollY;
+      paintHistList(h, note);
+      try { window.scrollTo(0, y); } catch { /* best effort */ }
+    };
+    fetch("/api/buzzy/sessions/" + encodeURIComponent(id), {
+      method: "DELETE",
+      credentials: "same-origin",
+    })
+      .then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (j) {
+          if (!r.ok) { var e = new Error("delete"); e.status = r.status; throw e; }
+          return j;
+        });
+      })
+      .then(function () {
+        if (!stillHere()) return;
+        h.sessions = h.sessions.filter(function (x) { return x.id !== id; });
+        paintHistCats(h);
+        repaint("Conversation deleted.");
+        if (window.bzSessionDeleted) window.bzSessionDeleted(id);
+      }, function (e) {
+        if (!stillHere()) return;
+        var status = e && e.status;
+        if (status === 404) {
+          // Gone already (another tab, another computer): it leaves the list.
+          h.sessions = h.sessions.filter(function (x) { return x.id !== id; });
+          paintHistCats(h);
+          repaint("That conversation is no longer there.");
+          if (window.bzSessionDeleted) window.bzSessionDeleted(id);
+          return;
+        }
+        btn.disabled = false;
+        btn.removeAttribute("data-sure");
+        btn.textContent = "Delete";
+        repaint(status === 401 ? "You are signed out. Sign in again to delete conversations."
+          : "Could not delete that conversation. Try again.");
       });
   }
 
@@ -1184,6 +1241,8 @@
       h.listEl.addEventListener("click", function (e) {
         var pin = e.target.closest ? e.target.closest("[data-pin]") : null;
         if (pin) { pinSession(h, pin.getAttribute("data-pin")); return; }
+        var del = e.target.closest ? e.target.closest("[data-del]") : null;
+        if (del) { deleteConversation(h, del.getAttribute("data-del"), del); return; }
         var fb = e.target.closest ? e.target.closest("[data-folder]") : null;
         if (fb) { showChatInFolder(fb); return; }
         var b = e.target.closest ? e.target.closest("[data-open]") : null;
