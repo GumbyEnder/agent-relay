@@ -3247,6 +3247,25 @@
     root.appendChild(body);
     host.appendChild(root);
 
+    // Ghost-click guard (#19963, P1): a tap on a card shows this bar synchronously from the
+    // card's pointerdown handler, and positionSelbar() moves it under the finger — so the
+    // tap's own synthesized click (detail >= 1) lands on the bar and presses whatever button
+    // sits under it (QA 2026-12-27: 360 deleted the note, 390 made an area, 430 opened Sell).
+    // A press that began before the bar's last appearance never aimed at a bar button:
+    // swallow its click in the capture phase, before any button handler runs. Compared
+    // against THIS bar element so a second mounted board can never swallow this one's clicks.
+    // Keyboard activation carries detail 0 and has no press — never swallowed.
+    var selbarShownAt = 0; // performance.now() of this bar's last hidden -> shown transition
+    var ghostPressAt = -1; // performance.now() of the press in flight, -1 when none
+    document.addEventListener("pointerdown", function () { ghostPressAt = performance.now(); }, true);
+    document.addEventListener("click", function (e) {
+      if (e.detail > 0 && ghostPressAt >= 0 && ghostPressAt < selbarShownAt &&
+          e.target && e.target.closest && e.target.closest(".wb-selbar") === selbar) {
+        e.stopPropagation();
+        e.preventDefault();
+      }
+    }, true);
+
     foldBtn.addEventListener("click", function () { if (opts.onFold) opts.onFold(); });
 
     var toastTimer = 0;
@@ -4405,7 +4424,11 @@
       var n = Object.keys(selected).length;
       // A chat or an animation alone has its own controls; near by, the bar would sit over them.
       var lone = n === 1 ? cardById(Object.keys(selected)[0]) : null;
+      var selbarWasHidden = selbar.hidden;
       selbar.hidden = n === 0 || !!(near && lone && (kindOf(lone) === "ask" || kindOf(lone) === "frames"));
+      // Stamp the appearance: the capture-phase guard above swallows any press that began
+      // before this moment (#19963) — the tap that showed the bar cannot have aimed at it.
+      if (selbarWasHidden && !selbar.hidden) selbarShownAt = performance.now();
       selMore.hidden = near && n < 2;
       canvas.classList.toggle("wb-solo", n === 1);
       if (n === 0) { namer.hidden = true; recipeBtn.hidden = false; }
