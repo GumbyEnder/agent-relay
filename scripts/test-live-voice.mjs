@@ -385,22 +385,33 @@ await test("“stop saying hold” and “stop. What time is it?”: its first w
   assert.equal(d.stopped(), true);
   await d.speak(800); await d.quiet(320); await d.asked.at(-1)[2]("Stop. What time is it?"); await d.quiet(1000);
   assert.equal(d.log.at(-1), "send:Stop. What time is it?");
-  // One short word more, after a gap: “stop”, “saying”. The answers about “stop” alone come late, as they do.
-  for (const [first, gap, more] of [[400, 80, 280], [400, 120, 160], [280, 80, 240], [480, 160, 320]]) {
+  // One short word more: “stop saying”, “stop, no”. A voice begins again, after a gap or after the “p” alone. The answers about
+  // “stop” come late, as they do.
+  for (const [first, between, more] of [[400, ["quiet", 80], 280], [400, ["quiet", 120], 160], [280, ["quiet", 80], 240], [480, ["quiet", 160], 320], [400, ["quiet", 40], 200], [280, ["breath", 80], 200], [240, ["breath", 40], 160]]) {
     const e = counted();
-    await e.quiet(1000); await e.speak(first); await e.quiet(gap);
+    await e.quiet(1000); await e.speak(first); await e[between[0]](between[1]);
     const early = e.asked.length;
     await e.speak(more); await e.quiet(200);
-    assert.ok(early >= 2, `${early}`);
+    assert.ok(early >= 1, `${early}`);
     for (const a of e.asked.slice(0, early)) await a[2]("Stop.");
-    assert.equal(e.stopped(), false, `${first} ms, a gap of ${gap}, ${more} ms more: ${e.log}`);
+    assert.equal(e.stopped(), false, `${first} ms, ${between}, ${more} ms more: ${e.log}`);
     await e.quiet(120); await e.asked.at(-1)[2]("Stop saying?"); await e.quiet(1000);
     assert.deepEqual([e.stopped(), e.log.at(-1)], [false, "send:Stop saying?"], `${e.log}`);
   }
-  // The “p” at its end comes after a gap as well, and is no word.
-  const p = counted();
-  await p.quiet(1000); await p.speak(400); await p.quiet(80); await p.asked.at(-1)[2]("Stop."); await p.speak(80); await p.quiet(160);
-  assert.equal(p.stopped(), true, `${p.log}`);
+});
+
+await test("a “stop” as it is said: air, a gap, its one vowel, a gap, its “p”, and a breath out after it. Whichever answer comes first counts", async () => {
+  const say = async (c) => { await c.quiet(1000); await c.breath(160); await c.quiet(40); await c.speak(200); await c.quiet(80); await c.breath(80); };
+  const n = await (async () => { const c = counted(); await say(c); await c.quiet(160); return c.asked.length; })();
+  assert.ok(n >= 3, `${n}`);
+  for (let i = 0; i < n; i++) {
+    const c = counted();
+    await say(c); await c.quiet(160); await c.asked[i][2]("Stop.");
+    assert.equal(c.stopped(), true, `answer ${i} of ${n}: ${c.log}`);
+  }
+  const c = counted();
+  await say(c); await c.quiet(80); await c.breath(200); await c.quiet(160); await c.asked[1][2]("Stop.");
+  assert.equal(c.stopped(), true, `a breath out after it: ${c.log}`);
 });
 
 await test("a clipped or whispered “stop” is a word too: a rush, a gap, and a sound four times as loud", async () => {

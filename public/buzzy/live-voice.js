@@ -43,8 +43,7 @@
     soon: [200, 320],      // while it counts, a word is asked about when this much of it is said…
     over: 80,              // …and again after this much quiet, without waiting to see whether more comes
     hush: 160,             // a "stop" heard that early is believed after this much quiet…
-    rest: 320,             // …when no more than this was said after the piece that was asked about, the end of the same word…
-    crumb: 120,            // …and after a gap no more than this: that is its "p", and anything longer another word
+    rest: 320,             // …when no more than this was said after the piece that was asked about, the end of the same word
     few: 1500,             // nobody needs longer than this to say it…
     guesses: 7,            // …or more guesses than this
     spare: 150,            // guesses for one count, so a room full of voices costs a cent at most
@@ -179,10 +178,11 @@
             voiced: 0, theirs: 0, most: 0, cut: 0,
             parts: [], now: "", text: "", version: 0, asked: -1, answered: -1, nowAt: -1, probed: false,
             // while it counts: all that was said (nothing is ever taken off), and since the last gap; how loud it was a moment
-            // ago, and whether it is a word at all; how often it was guessed, how many answers heard "stop", and in how much
-            // of it; how much had been said before the last gap; whether that "stop" has been settled, and how much was said
-            // when the count ended with it
-            all: run, part: run, last: 0, word: false, guesses: 0, mid: 0, stops: 0, stopAt: -1, before: -1, known: false, done: -1 };
+            // ago and at its loudest since that gap, and whether it is a word at all; whether a vowel is heard now, and how many
+            // have begun; how often it was guessed, how many answers heard "stop", and in how much of it, with how many vowels
+            // begun; whether that has been settled, and how much was said when the count ended with it
+            all: run, part: run, last: 0, peak: 0, word: false, vowel: false, vowels: 0, guesses: 0, mid: 0,
+            stops: 0, stopAt: -1, stopVowels: 0, known: false, done: -1 };
       host.began();
       ring = []; ringMs = 0;
     }
@@ -209,21 +209,23 @@
     // "slower" too, waits for its pause as ever. Never while a reply is spoken over the count: that may be its own words.
     function guess() {
       if (!spare || u.over || u.all > T.few || u.guesses >= T.guesses || (along && u.most < 100)) return;
-      var mine = u, had = u.all, now = era;
+      var mine = u, had = u.all, vowels = Math.max(1, u.vowels), now = era;   // ("st" has none yet: its vowel still comes)
       u.guesses++; spare--;
       host.transcribe(clipped(), u.rate, true).then(function (t) {
         if (now !== era || !STOP.test(words(t).join(" "))) return;
-        mine.stops++; mine.stopAt = Math.max(mine.stopAt, had);
+        mine.stops++;
+        if (had > mine.stopAt) { mine.stopAt = had; mine.stopVowels = vowels; }
         guessed(mine);
       }, function () { /* the same words are asked for at their pause */ });
     }
     /**
-     * Is that "stop" all they said? "Stop saying hold" goes on, and is somebody's wish for the count. And is it one? Air has no
-     * voice in it, a whisper neither, and transcribers make words out of breath now and then: then two answers have to say so.
+     * Is that "stop" all they said? The word has one vowel. When another one begins after it, that is another word, however short,
+     * and "stop saying hold" is somebody's wish for the count. Its "p", or a breath after it, has none. And is it a word at all?
+     * Transcribers make some out of breath now and then: without any voice in it, as in a whisper, two answers have to say so.
      */
     function guessed(it) {
       if (!on || !counting || it.known || it.over || it.stopAt < 0 || it.quiet < T.hush) return;
-      if (it.all - it.stopAt > T.rest || (it.before >= it.stopAt && it.all - it.before > T.crumb)) return;
+      if (it.all - it.stopAt > T.rest || it.vowels > it.stopVowels) return;
       if (it.voiced < T.tone && it.stops < 2) return;
       it.known = true;
       host.counted("Stop.", true);
@@ -231,15 +233,18 @@
       it.done = it.speech;
       if (playing || held) stopReply();
     }
-    /** One more frame of what they say while it counts, and how long it was quiet before: is it time for a guess? */
-    function listen(ms, rms, loud, gap) {
+    /** One more frame of what they say while it counts, how long it was quiet before, and how much of a voice is in it: is it time for a guess? */
+    function listen(ms, rms, loud, gap, voice) {
       // A breath is one long rush. A word has a voice in it, or a sound four times as loud as the moment before: the "t" of
       // "stop", whose vowel can be too short to tell that it is one.
       if (u.voiced >= T.tone || (loud && u.last && rms > 4 * u.last)) u.word = true;
       u.last = Math.max(rms, 1e-4);
+      if (loud && gap >= T.hush) u.part = u.mid = u.peak = 0;
+      u.peak = Math.max(u.peak, rms);
+      // A vowel begins with a clear voice, a third as loud as the loudest moment or more, and lasts until the voice is gone. (In the
+      // middle of one "stop", as BeeZilla's voice says it, the measure falls to 0.37; the creak at its end is a sixth as loud.)
+      if (u.vowel ? voice < 0.3 || rms < u.peak / 4 : voice >= VOICED && rms > u.peak / 3) { u.vowel = !u.vowel; if (u.vowel) u.vowels++; }
       if (loud) {
-        if (gap >= T.over) u.before = u.all;
-        if (gap >= T.hush) u.part = u.mid = 0;
         u.all += ms; u.part += ms;
         if (u.word && u.part >= T.soon[u.mid]) { u.mid++; guess(); }
       } else if (u.word && gap < T.over && u.quiet >= T.over && u.all >= T.speech) guess();
@@ -392,16 +397,16 @@
       }
 
       u.chunks.push(samples); u.ms += ms;
-      var gap = u.quiet;
+      var gap = u.quiet, voice = counting && loud ? voiced(samples, rate) : 0;
       if (loud) {
         u.speech += ms;
         if (u.quiet >= 250) u.theirs = 0;   // crumbs of an echo, one after each count, are not a sentence
-        if (counting && voiced(samples, rate) >= VOICED) { u.voiced += ms; if (!(host.sounding && host.sounding())) u.most = Math.max(u.most, u.theirs += ms); }
+        if (voice >= VOICED) { u.voiced += ms; if (!(host.sounding && host.sounding())) u.most = Math.max(u.most, u.theirs += ms); }
         u.loudest = Math.max(u.loudest, rms);
         if (u.asked === u.version) { u.version++; u.known = false; }   // carried on: the words asked for are not all of them
         u.quiet = 0;
       } else u.quiet += ms;
-      if (counting) { listen(ms, rms, loud, gap); guessed(u); }
+      if (counting) { listen(ms, rms, loud, gap, voice); guessed(u); }
 
       if (counting) {
         // The beat is never held. A reply spoken over it is turned down, then silent; whether that ends it is for their
