@@ -233,8 +233,11 @@
       it.done = it.speech;
       if (playing || held) stopReply();
     }
-    /** One more frame of what they say while it counts, how long it was quiet before, and how much of a voice is in it: is it time for a guess? */
-    function listen(ms, rms, loud, gap, voice) {
+    /**
+     * One more frame of what they say while it counts: is it time for a guess? `gap`: how long it was quiet before; `voice`: how much
+     * of one is in it; `own`: a count can be heard right now.
+     */
+    function listen(ms, rms, loud, gap, voice, own) {
       // A breath is one long rush. A word has a voice in it, or a sound four times as loud as the moment before: the "t" of
       // "stop", whose vowel can be too short to tell that it is one.
       if (u.voiced >= T.tone || (loud && u.last && rms > 4 * u.last)) u.word = true;
@@ -242,8 +245,9 @@
       if (loud && gap >= T.hush) u.part = u.mid = u.peak = 0;
       u.peak = Math.max(u.peak, rms);
       // A vowel begins with a clear voice, a third as loud as the loudest moment or more, and lasts until the voice is gone. (In the
-      // middle of one "stop", as BeeZilla's voice says it, the measure falls to 0.37; the creak at its end is a sixth as loud.)
-      if (u.vowel ? voice < 0.3 || rms < u.peak / 4 : voice >= VOICED && rms > u.peak / 3) { u.vowel = !u.vowel; if (u.vowel) u.vowels++; }
+      // middle of one "stop", as BeeZilla's voice says it, the measure falls to 0.37; the creak at its end is a sixth as loud.) While a
+      // count can be heard it has to be nearly as loud: what the speakers give back of it is no word of theirs.
+      if (u.vowel ? voice < 0.3 || rms < u.peak / 4 : voice >= VOICED && rms > u.peak * (own ? 0.7 : 0.33)) { u.vowel = !u.vowel; if (u.vowel) u.vowels++; }
       if (loud) {
         u.all += ms; u.part += ms;
         if (u.word && u.part >= T.soon[u.mid]) { u.mid++; guess(); }
@@ -397,16 +401,16 @@
       }
 
       u.chunks.push(samples); u.ms += ms;
-      var gap = u.quiet, voice = counting && loud ? voiced(samples, rate) : 0;
+      var gap = u.quiet, voice = counting && loud ? voiced(samples, rate) : 0, own = counting && !!(host.sounding && host.sounding());
       if (loud) {
         u.speech += ms;
         if (u.quiet >= 250) u.theirs = 0;   // crumbs of an echo, one after each count, are not a sentence
-        if (voice >= VOICED) { u.voiced += ms; if (!(host.sounding && host.sounding())) u.most = Math.max(u.most, u.theirs += ms); }
+        if (voice >= VOICED) { u.voiced += ms; if (!own) u.most = Math.max(u.most, u.theirs += ms); }
         u.loudest = Math.max(u.loudest, rms);
         if (u.asked === u.version) { u.version++; u.known = false; }   // carried on: the words asked for are not all of them
         u.quiet = 0;
       } else u.quiet += ms;
-      if (counting) { listen(ms, rms, loud, gap, voice); guessed(u); }
+      if (counting) { listen(ms, rms, loud, gap, voice, own); guessed(u); }
 
       if (counting) {
         // The beat is never held. A reply spoken over it is turned down, then silent; whether that ends it is for their

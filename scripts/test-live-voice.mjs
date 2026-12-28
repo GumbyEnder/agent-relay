@@ -412,6 +412,14 @@ await test("a “stop” as it is said: air, a gap, its one vowel, a gap, its �
   const c = counted();
   await say(c); await c.quiet(80); await c.breath(200); await c.quiet(160); await c.asked[1][2]("Stop.");
   assert.equal(c.stopped(), true, `a breath out after it: ${c.log}`);
+  // The next counts come back through the speakers before the answer does. They are no word of theirs; a word as loud as the “stop” is.
+  for (const [level, ends] of [[0.06, true], [0.15, false]]) {
+    const d = counted();
+    await say(d); await d.quiet(80); const early = d.asked.length;
+    d.own(true); await d.speak(200, level); d.own(false); await d.quiet(160);
+    for (const a of d.asked.slice(0, early)) await a[2]("Stop.");
+    assert.equal(d.stopped(), ends, `${level}: ${d.log}`);
+  }
 });
 
 await test("a clipped or whispered “stop” is a word too: a rush, a gap, and a sound four times as loud", async () => {
