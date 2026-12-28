@@ -194,3 +194,40 @@ the assertions bite (a forbidden tool and a planted-content case fail while the
 arithmetic case passes), that the gate holds at 33%, and that no password
 reaches the output. It prints `ok — 36 checks`. It proves **nothing** about a
 real-model pass rate.
+
+## Scheduling the nightly
+
+`scripts/eval-nightly.mjs` (`npm run eval:nightly`) is the **job**, not the
+scheduler. Nothing in this repo installs a cron entry, a systemd timer or a
+GitHub Actions `schedule:` — turning the job into a nightly is an
+approval-lane decision, and whoever approves it keys on this contract:
+
+| Surface | Contract |
+| ------- | -------- |
+| Exit code | `0` sign-off holds · `2` **HOLD DEPLOY** · `1` the job could not run · `3` the secrets audit tripped (nothing was posted) |
+| HOLD marker | `.data/eval-nightly/HOLD` — its presence means the last nightly held; the next passing run removes it. `LAST.json` beside it describes the last fully audited run |
+| Console | the runner's `[bz-eval]` one-line summary, plus `*** HOLD DEPLOY ***` + reasons on a hold |
+| Bus line | the same summary, POSTed to the Agent Bus `/send` with the HMAC signature. **Dry-run by default**: without `--bus-url` the job prints the exact body it would post and touches no network |
+| Credentials | environment only — `BZ_TEST_PASSWORD`/`BZ_EVAL_PASSWORD` reach the runner, `AGENT_CHAT_SECRET` signs the bus post. Never flag values; every emitted string is scanned against them and a hit exits `3` without posting |
+
+A scheduler only has to run the job where those env vars exist and read the
+exit code (and the marker, if it prefers files to codes). Example nightly
+invocation once approved — caps and floors are the defaults from the table
+above:
+
+```sh
+BZ_TEST_PASSWORD=*** BZ_EVAL_BASE_URL=https://… \
+AGENT_CHAT_SECRET=*** \
+  node scripts/eval-nightly.mjs --bus-url https://bus.example.internal
+```
+
+A hold should surface to whoever owns deploys (the marker file and the
+`*** HOLD DEPLOY ***` line are the two hooks); a `1` or `3` means the nightly
+itself failed and no verdict exists — treat that as "unknown", never as "pass".
+
+The job's guard logic is proven hermetically by `npm run
+test:eval-nightly` (`scripts/test-eval-nightly.mjs`, runs in CI): stand-in
+runners and a local stand-in bus cover the four exit codes, the marker
+set/clear, the signed bus body (dry-run), and the secrets audit biting on a
+planted fake password. Like the runner smoke, it proves **nothing** about a
+real-model pass rate.
