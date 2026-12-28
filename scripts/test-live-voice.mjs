@@ -437,6 +437,31 @@ await test("a guess about the last count, or about another conversation, does no
   assert.equal(c.stopped(), false);
 });
 
+await test("the whole of a “stop” that has been done already comes back late, or not at all: no message, and nobody is asked to say it again", async () => {
+  for (const answer of ["Stop.", "Okay, stop.", "", new Error("offline")]) {
+    const c = counted();
+    // (The page's own rule: what comes more than four seconds after the count has stopped is a message.)
+    const until = c.host.counted; let quiet = 0;
+    c.host.counted = (text, early) => (c.stopped() && quiet > 4000 ? "ask" : until(text, early));
+    await c.quiet(1000); await c.speak(480); await c.quiet(320);
+    await c.asked[0][2]("Stop.");
+    assert.equal(c.stopped(), true);
+    await c.quiet(quiet = 6000); await c.asked.at(-1)[2](answer); await c.quiet(2000);
+    assert.ok(!c.log.some((l) => /^(?:send|say)/.test(l)), `${answer}: ${c.log}`);
+    assert.equal(c.live.state().hearing, false);
+  }
+  // Said on in the same breath, it is a message as ever.
+  const d = counted();
+  await d.quiet(1000); await d.speak(480); await d.quiet(200); await d.asked[0][2]("Stop."); await d.speak(900); await d.quiet(320);
+  await d.asked.at(-1)[2]("Stop. What time is it?"); await d.quiet(1000);
+  assert.deepEqual([d.stopped(), d.log.at(-1)], [true, "send:Stop. What time is it?"]);
+  // Nobody heard what came after it: then they are asked.
+  const e = counted();
+  await e.quiet(1000); await e.speak(480); await e.quiet(200); await e.asked[0][2]("Stop."); await e.speak(900); await e.quiet(320);
+  await e.asked.at(-1)[2](new Error("offline"));
+  assert.deepEqual([e.stopped(), e.log.at(-1)], [true, "say:I didn't catch that. Say it again?"]);
+});
+
 await test("a guess is believed for “stop” and for nothing else", async () => {
   for (const t of ["Start.", "Slower.", "Wait.", "Two.", "I'm dizzy.", "Don't stop.", "Stopwatch.", "The bus stop.", "When does it stop?", "", new Error("offline")]) {
     const c = counted();

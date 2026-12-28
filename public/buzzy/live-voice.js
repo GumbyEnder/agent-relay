@@ -177,9 +177,9 @@
             voiced: 0, theirs: 0, most: 0, cut: 0,
             parts: [], now: "", text: "", version: 0, asked: -1, answered: -1, nowAt: -1, probed: false,
             // while it counts: all that was said (nothing is ever taken off), and since the last gap; how loud it was a moment
-            // ago, and whether it is a word at all; how often it was guessed, how much was said when "stop" was heard, and
-            // whether that has been settled
-            all: run, part: run, last: 0, word: false, guesses: 0, mid: 0, stopAt: -1, known: false };
+            // ago, and whether it is a word at all; how often it was guessed, how much was said when "stop" was heard,
+            // whether that has been settled, and how much was said when the count ended with it
+            all: run, part: run, last: 0, word: false, guesses: 0, mid: 0, stopAt: -1, known: false, done: -1 };
       host.began();
       ring = []; ringMs = 0;
     }
@@ -219,7 +219,9 @@
       if (!on || !counting || it.known || it.over || it.stopAt < 0 || it.quiet < T.hush || it.all - it.stopAt > T.rest) return;
       it.known = true;
       host.counted("Stop.", true);
-      if (!counting && (playing || held)) stopReply();
+      if (counting) return;
+      it.done = it.speech;
+      if (playing || held) stopReply();
     }
     /** One more frame of what they say while it counts, and how long it was quiet before: is it time for a guess? */
     function listen(ms, rms, loud, gap) {
@@ -260,8 +262,9 @@
         if (!on || u !== mine || u.cut !== had.cut) return;
         failures++;
         // A lost connection doesn't end a count: it needs none.
-        var meant = !counting || u.most >= T.voice;
+        var meant = !counting || u.most >= T.voice, done = u.done >= 0 && u.speech - u.done <= T.rest;
         drop();
+        if (done) return;
         if (counting) { if (meant) host.say("I didn't catch that. Say it again?"); return; }
         if (failures >= 3) end("BeeZilla can't hear you right now. Live voice is off; typing still works.");
         else host.say("I didn't catch that. Say it again?");
@@ -289,6 +292,7 @@
       if (!allIn()) { paint(); return; }   // still talking: a caption, not the turn yet
       if (!u.text) { noise(); return; }
       u.known = true;
+      if (u.done >= 0 && STOP.test(words(u.text).join(" "))) { drop(); return; }   // done long ago, by a guess: no message, however late this comes
       if (u.over && (isEcho(u.text, host.said()) || (u.speech < T.hold && isEchoBit(u.text, host.said())))) { overMin = Math.min(OVER_REPLY_MAX, overMin * 1.6); drop(); return; }
       if ((playing || busy) && isGoOn(u.text) && !(playing && host.asking())) { drop(); return; }
       if (counting || since < T.after) {
