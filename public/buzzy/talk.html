@@ -9889,11 +9889,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             '<button type="button" class="sc-open">Open</button>' +
             '<button type="button" class="sc-rename">Rename</button>' +
             '<button type="button" class="sc-summarize">Summarize</button>' +
+            '<button type="button" class="sc-delete">Delete</button>' +
             "</div>";
           fillTalkFaces(card);
           card.querySelector(".sc-open").addEventListener("click", function () { openSession(s); });
           card.querySelector(".sc-rename").addEventListener("click", function () { renameSession(s, card); });
           card.querySelector(".sc-summarize").addEventListener("click", function () { summarizeSession(s); });
+          card.querySelector(".sc-delete").addEventListener("click", function () { deleteSessionCard(s, card); });
           list.appendChild(card);
         });
       } catch (e) {
@@ -9903,6 +9905,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // Hooks for the browse half (browse.js): open a chat from a search result, and
     // put a suggested prompt into the Talk bar without sending it.
     window.bzOpenSession = function (sess, stillWanted) { openSession(sess, stillWanted); };
+    // browse.js deletes conversations from its History pane too: when the one in front
+    // of you goes, the chat must not stay open on a dead session (its next message would
+    // have no conversation to land in).
+    window.bzSessionDeleted = function (id) {
+      if (chatState.sessionId === id) startNewChat();
+    };
     // For sub-boards.js: a sub-board's job is sent with the same choices as anything typed here,
     // and its one-line result joins the conversation on screen.
     window.bzTurnSettings = function () {
@@ -10045,6 +10053,42 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }).catch(function (e) {
         if (e && e.message === "signed_out") return;
         alert("Couldn't rename the session. Try again in a moment.");
+      });
+    }
+    // Delete a conversation for good: two presses, like the recipes' Delete — the first
+    // arms the button, the second does it. The job, its documents and anything the
+    // conversation made survive; only the conversation and what exists only inside it
+    // go (deleteSession in sessionList.ts).
+    function deleteSessionCard(s, card) {
+      const btn = card.querySelector(".sc-delete");
+      if (!btn) return;
+      if (btn.getAttribute("data-sure") !== "1") {
+        btn.setAttribute("data-sure", "1");
+        btn.textContent = "Delete for good?";
+        return;
+      }
+      btn.disabled = true;
+      fetch(SESSIONS_BASE + "/" + encodeURIComponent(s.id), {
+        method: "DELETE",
+        credentials: "same-origin",
+      }).then(function (r) {
+        if (r.status === 401) { window.location.href = "/buzzy/landing"; throw new Error("signed_out"); }
+        if (!r.ok) throw new Error("delete failed");
+        return r.json();
+      }).then(function () {
+        // The list is re-read, so the empty state and the ordering stay honest.
+        if (chatState.sessionId === s.id) {
+          // What was deleted was the conversation in front of you: land on a fresh one.
+          startNewChat().then(function () { loadSessions(); });
+        } else {
+          loadSessions();
+        }
+      }).catch(function (e) {
+        if (e && e.message === "signed_out") return;
+        btn.disabled = false;
+        btn.removeAttribute("data-sure");
+        btn.textContent = "Delete";
+        alert("Couldn't delete the conversation. Try again in a moment.");
       });
     }
     function summarizeSession(s) {
