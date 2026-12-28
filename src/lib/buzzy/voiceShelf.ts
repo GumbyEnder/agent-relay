@@ -5,8 +5,10 @@
 import { getSql } from "@/lib/db";
 import type { Shelf } from "./beatVoice";
 
-/** Far more than people ask for. Beyond it a take is kept in memory only, as before. */
-const MOST = 300;
+/** Two dozen patterns and voices: more than people ask for. Beyond it a take is kept in memory only, as before. */
+const MOST = 120;
+/** A take lasts four to six seconds, 250 KB. Now and then the voice goes on in silence for twenty: that one isn't worth a megabyte. */
+const LONGEST = 10 * 24_000;
 
 export const voiceShelf: Shelf = {
   async get(key) {
@@ -18,6 +20,7 @@ export const voiceShelf: Shelf = {
     return { words: row.words, pcm: new Int16Array(bytes.buffer, 0, bytes.length >> 1) };
   },
   async put(key, { pcm, words }) {
+    if (pcm.length > LONGEST) return;
     const sql = await getSql();
     const bytes = Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength);
     await sql`

@@ -414,6 +414,12 @@ await test("“okay… stop”: an answer about both words counts, also when “
   assert.equal(d.live.state().hearing, false, "let go");
   await d.asked.at(-1)[2]("Okay, stop.");
   assert.equal(d.stopped(), true, `${d.log}`);
+  // “Wait… stop”: “wait” is known, and still waiting for its end, when “stop” comes.
+  const e = counted();
+  await e.quiet(1000); await e.speak(400); await e.quiet(320);
+  await e.asked.find(([soon]) => !soon)[2]("Wait,"); await e.speak(360); await e.quiet(80);
+  await e.asked.at(-1)[2]("Wait, stop."); await e.quiet(80);
+  assert.equal(e.stopped(), true, `${e.log}`);
 });
 
 await test("a guess about the last count, or about another conversation, does nothing to this one", async () => {

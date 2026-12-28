@@ -68,7 +68,7 @@
   var HUSH = /^(?:(?:okay |ok |please )?(?:stop(?: talking| it)?|wait(?: wait)?|hold on|hang on|quiet|shh+|shush|pause|enough|that's enough|one (?:sec|second|moment|minute))(?: please| beezilla)?)$/;
   function isHush(text) { return HUSH.test(words(text).join(" ")); }
   // The one word that can't wait for its pause: nothing but "stop".
-  var STOP = /^(?:(?:ok|okay|no|now|and|please|beezilla) )*stop(?: (?:it|now|please|stop|beezilla))*$/;
+  var STOP = /^(?:(?:ok|okay|alright|no|now|and|please|wait|hey|oh|um|uh|beezilla) )*stop(?: (?:it|now|please|stop|thanks|thank you|beezilla))*$/;
 
   // How long a pause has to last before it ends the turn. A transcriber puts a full stop
   // after nearly anything, so the last word decides first.
@@ -201,7 +201,7 @@
       return clip;
     }
     // "Stop" while it counts. Waiting for the pause after it, and only then for the transcriber, lets two more counts be
-    // said (1.8 s on beezilla.net, 26 December 2026; the transcriber takes 1 to 2.7 s for one word). So a word is asked
+    // said (1.8 s on beezilla.net, 26 December 2026; the transcriber takes 0.8 to 2.7 s for one word). So a word is asked
     // about while it is being said and again as it ends, and the first answer that is a plain "stop" counts. All the rest,
     // "slower" too, waits for its pause as ever. Never while a reply is spoken over the count: that may be its own words.
     function guess() {
@@ -385,7 +385,7 @@
         if (u.quiet >= 250) u.theirs = 0;   // crumbs of an echo, one after each count, are not a sentence
         if (counting && voiced(samples, rate) >= VOICED) { u.voiced += ms; if (!(host.sounding && host.sounding())) u.most = Math.max(u.most, u.theirs += ms); }
         u.loudest = Math.max(u.loudest, rms);
-        if (u.asked === u.version) u.version++;   // carried on: the words asked for are not all of them
+        if (u.asked === u.version) { u.version++; u.known = false; }   // carried on: the words asked for are not all of them
         u.quiet = 0;
       } else u.quiet += ms;
       if (counting) { listen(ms, rms, loud, gap); guessed(u); }

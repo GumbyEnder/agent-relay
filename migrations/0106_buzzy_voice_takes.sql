@@ -6,7 +6,7 @@
 --
 -- Nothing of a person is in here, so no row belongs to one: only the words of breathing patterns and BeeZilla's own
 -- fixed lines, by the model and the voice that said them. About 250 KB a row, five rows for a pattern in one voice; the
--- code stops at 300 rows (src/lib/buzzy/voiceShelf.ts). Emptying the table is safe: the voice is asked again.
+-- code stops at 120 rows (src/lib/buzzy/voiceShelf.ts). Emptying the table is safe: the voice is asked again.
 
 CREATE TABLE IF NOT EXISTS buzzy_voice_takes (
   -- model | voice | the words

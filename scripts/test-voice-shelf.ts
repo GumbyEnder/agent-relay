@@ -21,10 +21,14 @@ assert.deepEqual(await voiceShelf.get(key), { pcm, words: "in two three four" })
 console.log("PASS a better take replaces the old one");
 
 const sql = await getSql();
-await sql`INSERT INTO buzzy_voice_takes (key, words, pcm) SELECT 'filler ' || n, '', ''::bytea FROM generate_series(1, 299) n`;
+await sql`INSERT INTO buzzy_voice_takes (key, words, pcm) SELECT 'filler ' || n, '', ''::bytea FROM generate_series(1, 119) n`;
 await voiceShelf.put("one too many", { pcm, words: "x" });
 assert.equal(await voiceShelf.get("one too many"), null);
 await voiceShelf.put(key, { pcm: pcm.slice(0, 9), words: "in" });
 assert.equal((await voiceShelf.get(key))!.pcm.length, 9);
 console.log("PASS a full shelf takes nothing new, and what is on it can still be replaced");
+
+await voiceShelf.put(key, { pcm: new Int16Array(11 * 24_000), words: "in, and ten seconds of silence" });
+assert.equal((await voiceShelf.get(key))!.words, "in");
+console.log("PASS a take with a long silence in it stays in memory only");
 process.exit(0);
