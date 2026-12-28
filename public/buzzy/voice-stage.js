@@ -72,7 +72,7 @@
   // it has heard show here until they become a message.
   var LIVE_HINTS = {
     listening: "Live. Just talk.", hearing: "Listening…", thinking: "Thinking…",
-    speaking: "BeeZilla is talking. Talk over it any time.", held: "Go ahead.", muted: "Muted.",
+    speaking: "BeeZilla is talking. Talk over it any time.", counting: "BeeZilla is counting. Say stop, slower or faster any time.", held: "Go ahead.", muted: "Muted.",
   };
   var restingPlaceholder = null;
   function paintWords() {
@@ -88,6 +88,7 @@
     if (restingPlaceholder === null) restingPlaceholder = input.getAttribute("placeholder") || "";
     var words = v.note ? v.note
       : v.live ? (v.liveCaption ? "“" + v.liveCaption + "”" : LIVE_HINTS[v.liveState] || "")
+      : v.beat ? "BeeZilla is counting. Press " + (v.mic ? "Pause" : "Stop") + " to end it."
       : v.speaking ? "BeeZilla is talking. Press Pause to stop it."
         : v.sending ? "Thinking…"
           : v.paused ? "Paused. Press Continue when you're ready."

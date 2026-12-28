@@ -12,7 +12,7 @@
 //   C. Esc in an empty new chat takes it away; "a step" turns one into a step; C, the same letter
 //      again, ⌘/Ctrl-click and a double-click on the dot each make a chat
 //   D. Shift + scroll sideways; arrows move the board with nothing selected; right-drag moves it;
-//      the right-click menus; copy and paste; Alt/Option + drag; group and ungroup; front and back;
+//      a card's menu behind its dots, the board's in the zoom bar; copy and paste; Alt/Option + drag; group and ungroup; front and back;
 //      Enter edits; Undo and Redo buttons; Shift+2 and Shift+0
 //   E. Animate: Before (the selected picture) and After; + adds a step; the pad shows the frame
 //      before under the sheet; a drawn frame is made from its drawing and the frame before it (and
@@ -322,9 +322,12 @@ check("a right-button drag moves the board, and opens no menu", v1.x === v0.x + 
 const sm = await emptySpot();
 await page.mouse.click(sm[0], sm[1], { button: "right" });
 await page.waitForTimeout(250);
+check("a right-click opens no menu (owner, 2026-12-25; more in probe-board-right-button.mjs)", !(await page.locator(".wb-menu").isVisible()));
+await page.locator(".wb-zmore").click();
+await page.waitForTimeout(250);
 const emptyMenu = await page.locator(".wb-menu-item > span:first-child").allInnerTexts();
 check("the menu says where it is, with an X", (await page.locator(".wb-menu-title").innerText()).toLowerCase() === "the board" && (await page.locator(".wb-menu-x").count()) === 1);
-check("a right-click on empty board: Chat here, Note here, Text here, Paste, Select all, Fit everything", emptyMenu.join("|") === "Chat here|Note here|Text here|Paste|Select all|Fit everything", emptyMenu.join("|"));
+check("the dots in the zoom bar: Paste, Select all, Fit everything", emptyMenu.join("|") === "Paste|Select all|Fit everything", emptyMenu.join("|"));
 await shot("04-menu-empty-board");
 await page.keyboard.press("Escape");
 await page.waitForTimeout(150);
@@ -333,10 +336,12 @@ check("Esc closes the menu", !(await page.locator(".wb-menu").isVisible()));
 await press("Alt+1");
 await page.waitForTimeout(500);
 const pbx = await picNode.boundingBox();
-await page.mouse.click(pbx.x + pbx.width / 2, pbx.y + pbx.height / 2, { button: "right" });
+await page.mouse.move(pbx.x + pbx.width / 2, pbx.y + 10);
+await page.waitForTimeout(150);
+await picNode.locator(":scope > .wb-cardmenu").click();
 await page.waitForTimeout(250);
 const cardMenu = await page.locator(".wb-menu-item > span:first-child").allInnerTexts();
-check("a right-click on a picture: Ask about this, Edit, Animate it, Download, Copy, Cut, Duplicate, front, back, group, Remove",
+check("the dots on a picture: Ask about this, Edit, Animate it, Download, Copy, Cut, Duplicate, front, back, group, Remove",
   ["Ask about this", "Animate it", "Download", "Copy", "Cut", "Duplicate", "Bring to front", "Send to back", "Group in an area", "Remove"].every((x) => cardMenu.includes(x)), cardMenu.join("|"));
 await shot("05-menu-card");
 const away = await emptySpot();               // found afresh: the menu is open over the board now

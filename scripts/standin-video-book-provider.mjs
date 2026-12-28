@@ -46,6 +46,10 @@ function note(entry) {
 const textOf = (m) => (typeof m?.content === "string" ? m.content : Array.isArray(m?.content) ? m.content.map((p) => (typeof p === "string" ? p : p?.text || "")).join(" ") : "");
 const imagesIn = (m) => (Array.isArray(m?.content) ? m.content.filter((p) => p && p.type === "image_url").length : 0);
 
+const seenOnce = new Set();
+/** True the first time a name is asked for. */
+function firstTime(name) { if (seenOnce.has(name)) return false; seenOnce.add(name); return true; }
+
 let pictureCount = 0;
 function picture(seed) {
   const png = new PNG({ width: W, height: H });
@@ -125,6 +129,25 @@ const PLAN = {
   questions: [{ ask: "Who is it for?", why: "I'm going with: adults", options: ["Adults", "Children"] }],
   research: ["Babylonian exile clothing 6th century BC"],
 };
+// Two people in one scene, for the rules about faces: the planner stays on Dora, then on empty places.
+const KITE_PLAN = {
+  brief: { title: "The Kite on the Hill", subtitle: "", audience: "everyone", purpose: "", minutes: 1, language: "English", source: { kind: "original", name: "" } },
+  pillars: { brand: "", palette: ["red", "green"], look: "realistic cinematic photographs", feel: "warm", emotion: "joy", writing: "plain words", music: "acoustic guitar", era: "today, a green hill", rules: [] },
+  cast: [
+    { id: "dora", name: "Dora", kind: "person", look: "a girl of about 12, red coat, brown braid", head: "freckles, brown eyes", speaks: false, gender: "female", age: "12" },
+    { id: "milo", name: "Milo", kind: "person", look: "a boy of about 10, green jacket, short black hair", head: "round face", speaks: false, gender: "male", age: "10" },
+  ],
+  scenes: [{ title: "The kite", summary: "Dora and Milo fly a kite.", emotion: "joy", cast: ["dora", "milo"] }],
+  questions: [], research: [],
+};
+const KITE_BEATS = [
+  { say: "On the green hill above the town, Dora holds the string and Milo holds the big red kite.", who: "narrator", picture: "The hill above the town, the two children small on it.", cast: ["dora", "milo"], shot: "wide", focus: "the hill", move: "pull" },
+  { say: "The wind comes up the slope and combs the grass flat all the way to the old stone wall.", who: "narrator", picture: "Wind in the grass by the wall.", cast: [], shot: "wide", focus: "the grass", move: "pan" },
+  { say: "Dora watches the clouds and counts under her breath, waiting for the one good moment to run.", who: "narrator", picture: "Dora looks up at the clouds.", cast: ["dora"], shot: "face", focus: "Dora", move: "push" },
+  { say: "Dora feels the string go tight in her hand, and she laughs out loud before she can stop.", who: "narrator", picture: "Dora laughs as the string goes tight.", cast: ["dora"], shot: "face", focus: "Dora's face", move: "push" },
+  { say: "The string hums, thin as a hair, and somewhere far up the kite pulls like a living thing.", who: "narrator", picture: "The string against the sky.", cast: [], shot: "detail", focus: "the string", move: "pan" },
+  { say: "Far below, the town is all roofs and chimneys, and nobody there has looked up yet today.", who: "narrator", picture: "The roofs of the town.", cast: [], shot: "wide", focus: "the roofs", move: "pan" },
+];
 const romanScenes = [
   ["Rome Divided", "Debt and inequality set the Roman Republic against itself."],
   ["The Gracchi", "Land reform breaks a political taboo."],
@@ -183,10 +206,10 @@ function chatAnswer(body) {
     ] }) };
   }
   if (/You size up a request for a video book/.test(sys)) return { kind: "quick", text: JSON.stringify(QUICK) };
-  if (/You plan a video book for BeeZilla/.test(sys)) return { kind: "plan", text: JSON.stringify(/Roman Republic/i.test(user) ? romanPlan : PLAN) };
+  if (/You plan a video book for BeeZilla/.test(sys)) return { kind: "plan", text: JSON.stringify(/Dora and her kite/i.test(user) ? KITE_PLAN : /Roman Republic/i.test(user) ? romanPlan : PLAN) };
   if (/You write one scene of a video book/.test(sys)) {
     const n = /Scene (\d+) of/.exec(user);
-    return { kind: "scene", text: JSON.stringify({ beats: /End of the Roman Republic/i.test(user) ? romanBeats(user) : beats(n ? Number(n[1]) : 1) }) };
+    return { kind: "scene", text: JSON.stringify({ beats: /The Kite on the Hill/i.test(user) ? KITE_BEATS : /End of the Roman Republic/i.test(user) ? romanBeats(user) : beats(n ? Number(n[1]) : 1) }) };
   }
   if (/You apply a person's note to their video book/.test(sys)) {
     if (/(?:Make the narrator a woman[’']s voice|would rather hear a female narrator)/i.test(user)) return { kind: "fold", text: JSON.stringify({
@@ -201,8 +224,20 @@ function chatAnswer(body) {
   }
   if (/plan web research for a video book/.test(sys)) return { kind: "research-plan", text: JSON.stringify({ queries: Array.from({ length: 60 }, (_, i) => "Synthetic location and clothing detail " + i) }) };
   if (/turn search results into notes|keep BeeZilla's notes/.test(sys)) return { kind: "notes", text: JSON.stringify({ notes: ["Exiles wore wool tunics and cloaks.", "The river Kebar was a canal near Nippur."] }) };
+  if (/Do their words ask for a NEW one to be made now\?/.test(sys)) return { kind: "classify", text: /now make the audiobook|turn this into an audiobook|make me another audiobook/i.test(user) ? "yes" : "no" };
   if (/Someone asked for a video\. Is it a short clip/.test(sys)) return { kind: "classify", text: /squirrel|dog|cat|running|jumping/i.test(user) ? "clip" : "book" };
   if (/You are BeeZilla's eyes/.test(user + sys)) {
+    const q = user + sys, say = (o) => ({ kind: "look", text: `A picture.\nANSWER TO THE QUESTION: ${JSON.stringify(o)}` });
+    // Dora's first sheet comes back as a drawing, and the first close picture of Milo has a third arm:
+    // each is made once more and is fine then.
+    const sheet = /Check this reference sheet of (.+?) for a film/.exec(q)?.[1];
+    if (sheet) return say(sheet === "Dora" && firstTime("sheet Dora") ? { kind: "drawing", head: true, faults: [] } : { kind: "photo", head: true, faults: [] });
+    if (/Check this picture for a film/.test(q)) {
+      const of = /box around (.+?)\}/.exec(q)?.[1] ?? "", names = [...q.matchAll(/(?:in it: |; )([A-Z][\w' ]+?) \(/g)].map((m) => m[1]);
+      const who = names.find((n) => of.includes(n)) ?? names[0] ?? "someone";
+      const box = { x: 0.66, y: 0.32, w: 0.12, h: 0.2 };
+      return say({ faces: [{ who, ...box }], main: box, kind: "photo", faults: of === "Milo's face" && firstTime("shot Milo") ? ["a third arm on Milo"] : ["none"] });
+    }
     return { kind: "look", text: 'A picture of a person by a river.\nANSWER TO THE QUESTION: {"x": 0.66, "y": 0.32, "w": 0.12, "h": 0.2}' };
   }
   const ask = msgs.filter((m) => m.role === "user").map(textOf).pop() || "";
@@ -214,6 +249,10 @@ function sendJson(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
+let clipCount = 0;
+let refusals = 0;   // POST /refuse-pictures {"n": 3}: the next pictures are turned away with 402
+let unusable = { after: 0, n: 0 };   // POST /unusable-pictures {"after": 1, "n": 2}: then two scene pictures come back as words, no picture
+const clipAsked = new Map();
 const server = createServer((req, res) => {
   let raw = "";
   req.on("data", (c) => { raw += c; });
@@ -225,6 +264,20 @@ const server = createServer((req, res) => {
     if (req.method === "GET" && /\/probe-config$/.test(url)) return sendJson(res, 200, { videoBookStandin: true, delayMs: DELAY });
     let body = {};
     try { body = raw ? JSON.parse(raw) : {}; } catch { body = {}; }
+    if (req.method === "POST" && /\/refuse-pictures$/.test(url)) { refusals = Number(body.n) || 0; return sendJson(res, 200, { ok: true }); }
+    if (req.method === "POST" && /\/unusable-pictures$/.test(url)) { unusable = { after: Number(body.after) || 0, n: Number(body.n) || 0 }; return sendJson(res, 200, { ok: true }); }
+    if (refusals > 0 && req.method === "POST" && Array.isArray(body.modalities) && body.modalities.includes("image")) { refusals--; note({ kind: "refused-image" }); return sendJson(res, 402, { error: { message: "no credit" } }); }
+    // The maker of real video (clip.ts, the openrouter shape): a job, ready when it is asked about a second time.
+    const clip = /\/videos(?:\/([\w-]+)(\/content)?)?$/.exec(url);
+    if (clip && req.method === "POST") {
+      if (/FAILCLIP/.test(body.prompt || "")) { note({ kind: "clip", refused: true }); return sendJson(res, 403, { error: { message: "not this one" } }); }
+      const id = "job-" + (++clipCount);
+      clipAsked.set(id, 0);
+      note({ kind: "clip", id, seconds: body.duration, aspect: body.aspect_ratio, audio: body.generate_audio, firstFrame: (body.frame_images || []).length === 1 && /^data:image\//.test(body.frame_images[0].image_url.url), prompt: String(body.prompt || "").slice(0, 700) });
+      return sendJson(res, 200, { id, status: "pending" });
+    }
+    if (clip && clip[2]) { res.writeHead(200, { "content-type": "video/mp4" }); return res.end(Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypmp42"), Buffer.alloc(3000, clip[1].length), Buffer.from(clip[1])])); }
+    if (clip && clip[1]) { const seen = (clipAsked.get(clip[1]) ?? 0) + 1; clipAsked.set(clip[1], seen); return sendJson(res, 200, seen > 1 ? { id: clip[1], status: "completed" } : { id: clip[1], status: "in_progress" }); }
     if (req.method === "POST" && /\/music$/.test(url)) {
       const seconds = Math.max(3, Math.min(30, Number(body.seconds) || 10));
       note({ kind: "music", instrumental: body.instrumental === true, seconds: Number(body.seconds) || 0, prompt: String(body.prompt || "").slice(0, 200) });
@@ -241,6 +294,7 @@ const server = createServer((req, res) => {
         const prompt = msgs.map(textOf).join(" ");
         const sheetFor = (/^(?:Character|Reference) sheet for ([^,.\n]+)/.exec(prompt.trim()) || [])[1] || "";
         note({ kind: "image", n: pictureCount, refs, imageConfig: body.image_config || null, sheet: Boolean(sheetFor), sheetFor, scene: (/Scene: ([^.\n]+)/.exec(prompt) || [])[1] || "", prompt: prompt.slice(0, 300) });
+        if (!sheetFor && unusable.n > 0 && unusable.after-- <= 0) { unusable.n--; return sendJson(res, 200, { choices: [{ message: { role: "assistant", content: "I can't draw that." }, finish_reason: "stop" }] }); }
         const imageNumber = pictureCount;
         if (LARGE_PICTURE_PROBE) await new Promise(resolve => setTimeout(resolve, 20_000));
         return sendJson(res, 200, { choices: [{ message: { role: "assistant", content: "",
@@ -251,7 +305,9 @@ const server = createServer((req, res) => {
       if (modalities.includes("audio")) {
         const requested = textOf(msgs.filter((m) => m.role === "assistant").pop() || {});
         const extraWords = extraVoiceWords(requested);
-        const spoken = extraWords ? requested + " These are extra words." : requested;
+        // As the live voice does: a few words that end in a comma are the start of a sentence, and it goes on.
+        const goesOn = /^\S+(?:\s+\S+){0,3},$/.test(requested.trim());
+        const spoken = extraWords ? requested + " These are extra words." : goesOn ? requested + " do not urge me to leave you." : requested;
         const system = textOf(msgs.find((m) => m.role === "system") || {});
         note({ kind: "audio", voice: body.audio?.voice || "", words: spoken.split(/\s+/).filter(Boolean).length, direction: (/Performance: ([^.]*)/.exec(system) || [])[1] || "", ...(VOICE_EXTRA !== "off" ? { extraWords } : {}) });
         const pcm = tone(Math.max(0.8, spoken.split(/\s+/).filter(Boolean).length * 0.4), 24000, body.audio?.voice === "marin" ? 275 : 196);

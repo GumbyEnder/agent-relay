@@ -110,7 +110,7 @@ import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./del
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, type SearchWorkFoundHit } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, blankInventedDates, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, type SearchWorkFoundHit } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { markJobStarted } from "./jobLifecycle";
 import { resolveJobTitle } from "./jobTitle";
@@ -141,11 +141,14 @@ import {
 // CR-85: the approved next steps, read into the job-context prompt block.
 import { followThroughPromptLines } from "./followThrough";
 import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honcho";
-import { voiceAvailable, type VoiceHandlers, type VoiceResult } from "./voice";
+import { voiceAvailable, type voiceCompletion, type VoiceHandlers, type VoiceResult } from "./voice";
 import { turnVoice } from "./voiceAccount";
 import { VoiceGoneError } from "./voiceModel";
 import { readAloud, type Readout } from "./voiceReadout";
 import { liveVoiceNote } from "./liveVoice";
+import { beatAfter, beatAfterNote, beatAsk, BEAT_CARE, BEAT_MAYBE, BEAT_UNSURE, beatDoubt, beatEnds, beatMentioned, beatNote, beatPromised, beatWritten, despair, DESPAIR_NOTE, mayBeUnwell, NEVER_COUNT_YOURSELF, onlyScared, speaksAgainst, toldOfThem, unwell, UNWELL_NOTE, type BeatNow, type BeatPlan } from "./onBeat";
+import { breathingIsFine } from "./beatCare";
+import { beatSet, type BeatEvent } from "./beatVoice";
 import { offeredTools, offeredHiveTools, offeredToolNames, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
 import { checkToolArguments, argumentRepairMessage } from "./toolSchemas";
 import { planDates, asksForSchedule, todayLocalIso, type PlanStepInput } from "./planDates";
@@ -190,6 +193,7 @@ import {
 } from "./turnTrace";
 import { buildVoiceWebContext } from "./voiceTools";
 import { asksTheLiveWorldThisTurn, personWordsOutsidePaste } from "./webPrepass";
+import { asksToPassDown, mentionsBoard, passDownMessages, passDownReply, passToBoard, readPassDownCalls, subBoardsOf, PASS_DOWN_TOOL, type PassedDown } from "./passDown";
 import { selectTools, opensToolSurface, webToolsRanThisTurn, prepassToolLog } from "./toolSelect";
 import { touchSession, maybeSummarizeSession } from "./sessions";
 import { asksToKeep, mayNote, workOnly } from "./privacyFirst";
@@ -556,6 +560,10 @@ export interface ChatRequest {
    * talk over the reply. `heard` is the last reply up to the word they cut it off at.
    */
   live?: { heard?: string } | null;
+  /** The session BeeZilla is counting out loud right now, or has just ended (onBeat.ts, docs/beezilla/ON-THE-BEAT.md). */
+  beatNow?: BeatNow | null;
+  /** Words to be put on the beat by the page: sent the moment they are ready, before the turn ends. */
+  onBeat?: (e: BeatEvent) => void;
   /**
    * The browser's own IANA timezone, so a reply that names a created job's first
    * run dates it on the owner's calendar instead of the server's (UTC).
@@ -586,6 +594,12 @@ export interface ChatRequest {
    * so only the person's own press can push anything from the BeeZilla app to the cloud.
    */
   cloudChoice?: string | null;
+  /**
+   * A job passed down from another board (passDown.ts). It goes without "questions first, or
+   * just go?", unless it would send, post, buy or otherwise press a door; and it never passes
+   * work on again.
+   */
+  passedDown?: boolean;
   /**
    * The owner's privacy mode from the Talk bar. "lockdown": nothing leaves
    * BeeZilla this turn except the call to the model that answers — no web
@@ -762,6 +776,8 @@ export interface TurnTimings {
 }
 
 export interface ChatResponse {
+  /** Jobs this turn passed down to their own boards (passDown.ts); the page shows and runs them. */
+  subBoards?: PassedDown[];
   /** The settled text is intact but its audio readback could not be confirmed complete. */
   voiceIncomplete?: boolean;
   /** Nothing was read aloud because Lockdown leaves no voice the person chose (voiceAccount.ts). */
@@ -976,7 +992,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         console.warn("[buzzy/turn-trace] start failed:", err instanceof Error ? err.message : err);
       }
       try {
-        const res = await chatLoopTurn(req, trace);
+        const next: Next = {};
+        // While it counts, whatever they say is heard with one more ear: somebody who isn't well is not counted for any longer.
+        const over = req.onBeat && req.beatNow?.on ? mayBreathe(req).then((fine) => { if (!(fine ?? !mayBeUnwell(req.message))) req.onBeat!({ stop: true }); }) : null;
+        const res = await chatLoopTurn(req, trace, next);
+        // Asked in words the rules don't know: BeeZilla's written answer says that it starts, so it does. (A spoken one has seen to it itself.)
+        const promised = next.maybe && !next.count && res.ok && !res.cut ? beatPromised(res.reply, req.message) : null;
+        if (promised) next.count = countNext(req, promised, Promise.resolve(true), next.maybe!);
+        if (next.count && res.ok && !res.cut) await next.count();
+        await over;
+        if (req.beatNow?.on && beatEnds(res.reply)) req.onBeat?.({ stop: true });
         // Closed here, not inside the turn: EVERY exit of the turn body lands on this line —
         // the early refusals (a model the policy refuses, a tool budget that ran out) as well as
         // the answered turn — so the row always says how it really ended.
@@ -1002,7 +1027,44 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   );
 }
 
-async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatResponse> {
+/** beatCare.ts, once for a turn. In Lockdown their words go to nobody but the AI that answers. */
+const careAsked = new WeakMap<ChatRequest, Promise<boolean | null>>();
+function mayBreathe(req: ChatRequest, before: string[] = []): Promise<boolean | null> {
+  const had = careAsked.get(req);
+  if (had) return had;
+  const asked = (async () => (req.privacy === "lockdown" || (await lockdownNow(await getSql(), req.userId)) ? null : breathingIsFine(req.message, before)))();
+  careAsked.set(req, asked);
+  return asked;
+}
+/**
+ * A count may start: nothing they say about themselves, now or before, speaks against it. When nobody answers, only fear is no
+ * reason to wait, or a yes to BeeZilla's offer: it knew what they had said when it offered.
+ */
+async function mayStart(req: ChatRequest, before: string[] = [], yes = false): Promise<boolean> {
+  if (!beatDoubt(req.message) && !before.some(toldOfThem)) return true;
+  const fine = await mayBreathe(req, before);
+  if (fine !== null) return fine;
+  if ([req.message, ...before].some(speaksAgainst)) return false;
+  return yes ? !beatDoubt(req.message) : onlyScared(req.message) && !before.some(toldOfThem);
+}
+
+/**
+ * Breathing asked for together with something else ("tell me what it does, then guide me through it", onBeat.ts): the
+ * words are made ready while the rest is answered, and the page gets them the moment that answer has ended.
+ */
+function countNext(req: ChatRequest, plan: BeatPlan, may: Promise<boolean>, say: typeof voiceCompletion): () => Promise<void> {
+  const set = beatSet(plan, say, { voice: req.voiceName });
+  set.catch(() => {});
+  return async () => (await may) ? set.then((s) => { if (!req.speech?.signal?.aborted) req.onBeat!(s); }, (err) => noCount(req, err)) : undefined;
+}
+function noCount(req: ChatRequest, err: unknown): void {
+  console.warn("[buzzy/on-the-beat]", err instanceof Error ? err.message : err);
+  req.onBeat!({ failed: true });
+}
+
+/** What a turn leads into once its answer has ended: a count (countNext), or `maybe` one, when the answer announces it, said by this voice. */
+interface Next { count?: () => Promise<void>; maybe?: typeof voiceCompletion }
+async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {}): Promise<ChatResponse> {
   const { userId, jobId, sessionId, message, model, jobContext, companyName, companyFacts } = req;
   const surface: "text" | "voice" = req.surface === "voice" ? "voice" : "text";
   // CR-65 (#743): the person's own request. When it fires they have left the page,
@@ -1148,6 +1210,59 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       ` · room for ${traceN(ctxLimit)} tokens`,
   );
 
+  // ── Passing a job down to its own board (passDown.ts) ──
+  // Owner, 2026-12-24: "one board can orchestrate to another". Read from the person's own words
+  // only (never a pasted letter), only from a message they typed or said (never a button press,
+  // so a lesser board's own job cannot pass itself on), and only with a page watching, which
+  // shows the card and runs the job there.
+  const ownWords = personWordsOutsidePaste(message) ?? message;
+  if (turnSessionId && !req.choice && !req.execute && !req.passedDown && typeof req.onFlow === "function") {
+    const children = mentionsBoard(ownWords) ? await subBoardsOf(sql, userId, turnSessionId).catch(() => []) : [];
+    if (asksToPassDown(ownWords, children.map((c) => c.title))) {
+      const kids = children.length ? children : await subBoardsOf(sql, userId, turnSessionId).catch(() => []);
+      req.onStage?.({ phase: "pass-down", label: "Passing it to its own board", etaMs: 4000 });
+      const view = req.boardView;
+      const picked = (view?.items ?? []).filter((i) => (view?.selected ?? []).includes(i.id)).map((i) => `${i.kind} “${i.title}”`);
+      const worded = await chatCompletionFull(
+        passDownMessages({ said: ownWords, history, boardText: String(req.boardInstructions ?? ""), selected: picked, children: kids }),
+        { model: resolvedModel, tools: [PASS_DOWN_TOOL], toolChoice: { type: "function", function: { name: "pass_to_board" } }, maxTokens: 1800, signal },
+      ).catch(() => null);
+      const passed: PassedDown[] = [];
+      for (const plan of readPassDownCalls(worded?.toolCalls ?? [], ownWords, history)) {
+        const made = await passToBoard(sql, userId, turnSessionId, plan, kids).catch((err) => {
+          console.warn("[buzzy/pass-down] failed:", err instanceof Error ? err.message : err);
+          return null;
+        });
+        if (made) passed.push(made);
+      }
+      const replyText = passDownReply(passed);
+      await sql`
+        INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content)
+        VALUES (${userId}, ${jobId}, ${turnSessionId}, 'user', ${message})
+      `;
+      await touchSession(sql, turnSessionId, userId);
+      req.onText?.(replyText);
+      if (surface === "voice") req.speech?.onText?.(replyText);
+      const read = surface === "voice" && !!req.speech && (await theirVoice.ready()) ? await readAloud(req.speech, replyText, theirVoice.say, req.voiceName) : null;
+      // No price on this row: it did not come through the turn's ledgers, and unknown is NULL, never a
+      // part of the cost. The model call itself is counted by the usage ledger as every call is.
+      await sql`
+        INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, latency_ms, model, attempt_id)
+        VALUES (${userId}, ${jobId}, ${turnSessionId}, 'assistant', ${replyText}, ${Date.now() - turnStart}, ${worded?.model || "sub-board"}, ${req.attemptId ?? null})
+      `;
+      return {
+        ok: true,
+        reply: replyText,
+        subBoards: passed,
+        ...(read && !read.spoken && !req.speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
+        ...(theirVoice.off ? { voiceOff: theirVoice.off } : {}),
+        sessionId: mintedSessionId ?? undefined,
+        context: contextState(estimateTokens([...history, { role: "user", content: message }]) + CONTEXT_TOOL_OVERHEAD_TOKENS, ctxLimit, compacted, droppedCount),
+        timings: { extractMs: 0, artMs: 0, llmMs: worded?.latencyMs ?? 0, honchoMs: 0, totalMs: Date.now() - turnStart, ttftMs: null, ttfaMs: null, model: worded?.model || "sub-board", surface, lane: read?.spoken ? "audio" : "text" },
+      };
+    }
+  }
+
   // ── This computer and the cloud (cloudSync.ts): BeeZilla asks, only the person's Yes pushes ──
   // Owner, 2026-11-30: local work goes to the cloud only when they "deliberately want that change
   // to be pushed to the cloud". Asking to push gets the question with Yes / Not now, written here
@@ -1212,6 +1327,76 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       timings: {
         extractMs: 0, artMs: 0, llmMs: 0, honchoMs: 0, totalMs: Date.now() - turnStart, ttftMs: null, ttfaMs: null,
         model: "cloud-sync", surface, lane: spoke ? "audio" : "text",
+      },
+    };
+  }
+
+  let beatReady: Promise<void> | null = null;   // a session its own reply announced, on its way to the page
+  // ── On the beat (onBeat.ts): asked to be paced, BeeZilla counts out loud in exact time ──
+  // No AI answers this: none can time its own voice. BeeZilla's voice says the words and the page places them. (A small one is
+  // asked whether it is fine for them, when they say something about themselves: mayStart.)
+  const offered = [...rawHistory].reverse().find((m) => m.role === "assistant")?.content;
+  const spoken = async <T,>(plan: T | null): Promise<T | null> => (plan && (await theirVoice.ready()) ? plan : null);
+  const beatAsked = req.onBeat ? await spoken(beatAsk(message, { now: req.beatNow, lastReply: offered })) : null;
+  const askedAfter = !beatAsked && req.onBeat ? await spoken(beatAfter(message, { now: req.beatNow, lastReply: offered })) : null;
+  // What they said just before counts too, and from "I'm dizzy" or "I'm pregnant" on everything they have said since.
+  const theirs = rawHistory.filter((m) => m.role === "user").map((m) => String(m.content ?? "")), sign = theirs.map(speaksAgainst).lastIndexOf(true);
+  const justBefore = sign < 0 ? theirs.slice(-2) : [theirs[sign]!, ...theirs.slice(sign + 1).slice(-7)];
+  // A yes to BeeZilla's own offer.
+  const own = { now: req.beatNow }, saidYes = !!(beatAsked ?? askedAfter) && !beatAsk(message, own) && !beatAfter(message, own);
+  const may = beatAsked || askedAfter ? (req.beatNow?.on ? Promise.resolve(true) : mayStart(req, justBefore, saidYes)) : null;
+  const beat = beatAsked && (await may) ? beatAsked : null;
+  // Somebody who is only frightened hears a kind word at once, while the question is still out.
+  const breathing = askedAfter && ((onlyScared(message) && !justBefore.some(toldOfThem)) || (await may)) ? askedAfter : null;
+  if (breathing) next.count = countNext(req, breathing, may!, theirVoice.say);
+  // Named in words the rules don't know: the AI that answers decides, and says that it starts.
+  const maybe = !!req.onBeat && !may && !req.beatNow?.on && !unwell(message) && beatMentioned(message) && (await theirVoice.ready()) && (await mayStart(req, justBefore));
+  if (maybe) next.maybe = theirVoice.say;
+  if (beat) {
+    const speech = surface === "voice" ? req.speech : undefined;
+    await sql`
+      INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content)
+      VALUES (${userId}, ${jobId}, ${turnSessionId}, 'user', ${message})
+    `;
+    if (turnSessionId) await touchSession(sql, turnSessionId, userId);
+    const step = traceStep("Count out loud, on the beat", `${beat.name} · BeeZilla's voice says each word once, the page puts it on its second`);
+    let replyText = beatWritten(beat, !!req.live);
+    let counted = false;
+    let read: Readout | null = null;
+    try {
+      if (speech && beat.lead) req.onBeat!({ says: beat.lead });
+      const set = await beatSet(beat, theirVoice.say, { voice: req.voiceName, speak: speech?.onAudio });
+      // "Stop" over the opening line: nothing starts. The words are kept for the next time.
+      if (speech?.signal?.aborted) {
+        step.done("You stopped it before it began");
+        return { ok: true, cut: true, reply: "", sessionId: mintedSessionId ?? undefined };
+      }
+      req.onBeat!(set);
+      counted = true;
+      step.done(beat.rounds === null ? "Goes on until you say stop" : "Runs to its end by itself");
+    } catch (err) {
+      step.fail(err instanceof Error ? err.message.slice(0, 200) : "The voice could not say the words");
+      console.warn("[buzzy/on-the-beat]", err instanceof Error ? err.message : err);
+      // A change that failed leaves the count as it was, and it goes on.
+      replyText = req.beatNow?.on ? "I couldn't change it just now, so it goes on as it was." : "I can't count out loud right now. Please ask me again in a moment.";
+    }
+    req.onText?.(replyText);
+    speech?.onText?.(replyText);
+    if (!counted && speech && !speech.signal?.aborted) read = await readAloud(speech, replyText, theirVoice.say, req.voiceName);
+    await sql`
+      INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, latency_ms, model, attempt_id)
+      VALUES (${userId}, ${jobId}, ${turnSessionId}, 'assistant', ${replyText}, ${Date.now() - turnStart}, 'on-the-beat', ${req.attemptId ?? null})
+    `;
+    return {
+      ok: true,
+      reply: replyText,
+      ...(read && !read.spoken && !speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
+      ...(theirVoice.off ? { voiceOff: theirVoice.off } : {}),
+      sessionId: mintedSessionId ?? undefined,
+      context: contextState(estimateTokens([...history, { role: "user", content: message }]) + CONTEXT_TOOL_OVERHEAD_TOKENS, ctxLimit, compacted, droppedCount),
+      timings: {
+        extractMs: 0, artMs: 0, llmMs: 0, honchoMs: 0, totalMs: Date.now() - turnStart, ttftMs: null, ttfaMs: null,
+        model: "on-the-beat", surface, lane: speech ? "audio" : "text",
       },
     };
   }
@@ -2101,7 +2286,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const decided = nextStep(savedStep, {
     message,
     execute: req.execute === true,
-    choice: req.choice ?? null,
+    // A passed-down job was already asked for, so it just goes; anything that would send, post,
+    // buy or can't be undone still stops for their yes, as when they type it themselves.
+    choice: req.choice ?? (req.passedDown && !savedStep && !assessment.performsDoor && !(assessment.stakes === "critical" && assessment.irreversible) ? "go" : null),
     fresh: verdict,
     assessment,
     remembered: remembered[assessment.stakes] ?? null,
@@ -2114,7 +2301,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   });
   // A schedule ask overrides the choice below, so the choice it never showed is not
   // remembered either (a stored "ask" would steer the next ordinary request).
-  if (decided.remember && !scheduleAsk && !runFlowAsk) {
+  // A passed-down job going without a question is not the person choosing "just go" from now on.
+  if (decided.remember && !scheduleAsk && !runFlowAsk && !req.passedDown) {
     try { await saveAskPreference(sql, userId, decided.remember); } catch (_) { /* next time it simply asks again */ }
   }
   const oneModeWhy =
@@ -2133,6 +2321,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   let step: OneModeStep = scheduleAsk || scheduleJobAsk || runFlowAsk ? { kind: "go", how: "fresh" } : decided.step;
   let oneState = scheduleAsk || scheduleJobAsk || runFlowAsk ? null : decided.state;
   if (hiveAsk) { step = { kind: "go", how: "fresh" }; oneState = null; }
+  // Somebody who isn't counted for because of what they said about themselves gets a kind answer, not a job offered.
+  const notCounted = !!(beatAsked || askedAfter) && !beat && !breathing;
+  if (notCounted) [step, oneState] = [{ kind: "go", how: "fresh" }, null];
   let carry = decided.carry === true && !hiveAsk;
   let asked: { q: string; suggested: string } | null = null;
   // In Lockdown the model that would answer asks the question too, picked by the same policy. When that
@@ -2598,7 +2789,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
-      ` Do not invent a price, a unit, a term, a supplier or a quote. Compare every quote on the same quantity and unit and show any conversion in the row; add each supplier's figures up rather than typing a total; put every figure in a row whose source names the quote; name a term a quote leaves out as "Not stated in <quote>" instead of filling it from another supplier; and make the recommendation cite the owner's criteria and the computed figures. Never write a calendar date the owner did not give — "by Friday" is "Friday", not "Friday, 2026-12-04" — and never claim the document is complete or that one placeholder is the only one left while another is open. Nothing is ordered and no supplier is contacted.`
+      ` Do not invent a price, a unit, a term, a supplier or a quote. Compare every quote on the same quantity and unit and show any conversion in the row; add each supplier's figures up rather than typing a total; state the derived numbers the owner asked for — each total and the difference between the cheapest and the dearest — in the reply itself, not only in the table; put every figure in a row whose source names the quote; name a term a quote leaves out as "Not stated in <quote>" instead of filling it from another supplier; and make the recommendation cite the owner's criteria and the computed figures. Never write a calendar date the owner did not give — "by Friday" is "Friday", not "Friday, 2026-12-04" — and never claim the document is complete or that one placeholder is the only one left while another is open. Nothing is ordered and no supplier is contacted.`
     : "";
   // CR-47 (#601): meeting capture is not an interview — the owner pastes the
   // notes or drops the transcript, the paper panel proposes the lines, and the
@@ -3974,6 +4165,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     messages[0] = { role: "system", content: String(messages[0]!.content) + "\n\n" + goReminder(surface === "voice", printWanted) };
   }
   if (req.live) afterNotes.push(liveVoiceNote(req.live.heard));
+  const ill = despair(message) ? DESPAIR_NOTE : unwell(message) ? UNWELL_NOTE : "";
+  if (req.onBeat && (surface === "voice" || breathing || maybe || notCounted || req.beatNow || ill)) {
+    afterNotes.push([beatNote(req.beatNow), beatAfterNote(breathing, message), maybe ? BEAT_MAYBE : "", notCounted ? ((await mayBreathe(req)) === false || [message, ...justBefore].some(speaksAgainst) ? BEAT_CARE : BEAT_UNSURE) : "", ill, surface === "voice" ? NEVER_COUNT_YOURSELF : ""].filter(Boolean).join("\n"));
+  }
   if (afterNotes.length) messages.push({ role: "system", content: afterNotes.join("\n\n") });
   // CR-63 (#741): the prompt version — a HASH of the instructions exactly as they are about
   // to be sent (the system prompt, already carrying this turn's prepass and rules, plus the
@@ -4168,6 +4363,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   let renderedDocTitle: string | null = null;
   // The "How it works" box: the model writing (or speaking) the answer, with every tool round under it.
   let replySpan = traceStep("Pick the model", "Model policy: your settings, the kind of work and the budget");
+  // #922: documents search_my_work recalled THIS turn that belong to a job.
+  // Declared at function scope, ahead of the tool loop's try, because the push
+  // happens inside runToolCall's closure and the read happens after the
+  // catch — in the delivery-claim guard below. When this is non-empty the
+  // person CAN be pointed at the Library row, so the honest-emptied-reply
+  // guard must not deny a save that an earlier turn really made.
+  const recalledLibraryDocs: { title: string; jobId: string }[] = [];
   try {
     // BZ-F012 / BZ-F041 / BZ-F043: versioned, reasoned model-selection policy.
     // The operator's saved controls are read here (ownership-scoped to this
@@ -4299,6 +4501,16 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         }
         replySpan.done("You talked over it, so it stopped");
         return { ok: true, cut: true, reply: said, sessionId: mintedSessionId ?? undefined, context: ctx };
+      }
+      // It said that it is starting one ("Let's do box breathing together."), so it does, right after these words. Never when
+      // something they said, now or just before, may mean that they are not well.
+      const promised = req.onBeat && !req.beatNow?.on && !breathing && !notCounted && !unwell(message) ? beatPromised(spoken.text, message) : null;
+      next.maybe = undefined;
+      if (promised && (maybe || (await mayStart(req, justBefore)))) {
+        beatReady = beatSet({ ...promised, lead: "" }, theirVoice.say, { voice: req.voiceName }).then(
+          (set) => { if (!req.speech?.signal?.aborted) req.onBeat!(set); },
+          (err) => noCount(req, err),
+        );
       }
       llmMs = Date.now() - llmStarted;
       ttftMs = spoken.ttftMs;
@@ -4864,6 +5076,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                   // #880: remember what was found — the reply guard holds the
                   // final answer against these titles.
                   searchWorkFound.push({ title: h.title, type: h.type });
+                  // #922: a recalled document with a job behind it is linkable —
+                  // remember it so the reply can point at the Library row
+                  // instead of the emptied-reply disclaimer denying the save.
+                  if (h.type === "document" && typeof h.jobId === "string" && h.jobId) {
+                    recalledLibraryDocs.push({ title: h.title, jobId: h.jobId });
+                  }
                   const when = h.updatedAt instanceof Date ? h.updatedAt : new Date(String(h.updatedAt ?? ""));
                   return {
                     ref,
@@ -6318,7 +6536,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           : "Music isn't configured on this deployment, so no track can be produced here.");
   } else if (
     claimsDelivery(finalReply) &&
-    deliveryClaimIsFalse({ document: deliversThisTurn, audio: Boolean(renderedAudio), image: Boolean(renderedImage) })
+    deliveryClaimIsFalse({ document: deliversThisTurn, audio: Boolean(renderedAudio), image: Boolean(renderedImage) }) &&
+    // #922: the guard's premise is "this turn delivered nothing, so the claim
+    // is false" — but a turn-2 "point me to it" ask recalls the EARLIER turn's
+    // document through search_my_work, and that document IS in the Library.
+    // When the search found a linkable copy this turn, the save claim is true:
+    // the reply below routes the person to the Library row instead of denying
+    // the save. Same shape as the !renderedImage carve-out one medium over.
+    recalledLibraryDocs.length === 0
   ) {
     // 16177 minor ("vegetarian", 16172 QA): a memory save IS a save.
     // "Remember that I'm vegetarian" answered "I've saved that" — true, the
@@ -6362,6 +6587,17 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       );
       finalReply = kept || deliveryDisclaimer(reason);
     }
+  }
+  // #922: the turn-2 "point me to it" ask. search_my_work recalled a document
+  // that belongs to a job, so the Library row is reachable — hand the person
+  // the working link instead of letting an earlier turn's silence read as "no
+  // file". Labelled markdown link (W3: a label and a link, never a path in a
+  // sentence); the shape is inert to the bracket, settle and fabricated-claim
+  // guards below, measured before it shipped. Only when the reply does not
+  // already carry a Library link for this turn.
+  if (recalledLibraryDocs.length > 0 && !finalReply.includes("/buzzy/library?job=")) {
+    const top = recalledLibraryDocs[0];
+    finalReply = `${finalReply.replace(/\s+$/, "")}\n\nYou can open the saved copy here: [${top.title.replace(/[[\]]/g, "")}](/buzzy/library?job=${encodeURIComponent(top.jobId)}).`;
   }
   finalReply = bookProgress.restore(finalReply);
   if (bookOwnsTurn) finalReply = plainBookReply(bookResult?.replyText ?? finalReply);
@@ -6686,6 +6922,53 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       if (fixedDoc !== renderedDocText) {
         console.warn("[buzzy/dates] repaired the rendered document's weekday/date mismatches");
         renderedDocText = fixedDoc;
+      }
+    }
+  }
+  // CR-60 h06 (#911, the other half of H-06): the baseline run of
+  // 2026-12-24T23-54Z turned "make it friendlier and mention tuesday" into
+  // "…reopen on January 6…" — the weekday the person asked for, gone in the
+  // polish. This guard restores a requested weekday ONLY beside a date whose
+  // real weekday is it (upcoming-occurrence reading); it never invents a date,
+  // and the baseline-fail shape (a Wednesday date asked for as Tuesday) stays
+  // bare on purpose. Strict where the drop guard above is lenient — see the
+  // function comment for why the two directions get opposite burdens.
+  {
+    const restored = restoreRequestedWeekday(cleanReply, message, new Date());
+    noteGuardIfChanged(trace, "requested_weekday", cleanReply, restored);
+    if (restored !== cleanReply) cleanReply = restored;
+    if (renderedDocText) {
+      const restoredDoc = restoreRequestedWeekday(renderedDocText, message, new Date());
+      if (restoredDoc !== renderedDocText) {
+        console.warn("[buzzy/dates] restored a requested weekday in the rendered document");
+        renderedDocText = restoredDoc;
+      }
+    }
+  }
+
+  // H-06 (2026-12-26 daily, 2/2): the closure note invented "December 28th
+  // through January 3rd" and "Monday, January 4th" for a "holiday week" — and
+  // January 4th 2027 IS a Monday, so the guards above cannot see a date that
+  // is internally consistent. When the person's own words carry no date token
+  // at all, every full date the reply writes is invented and becomes the
+  // marked blank the persona leaves. Tool-grounded turns (calendar, web,
+  // calculator evidence this turn) are kept away from it: there a date can
+  // come from the evidence rather than from thin air. A printable turn keeps
+  // the blank — stripBracketBlanks ran above, and an honest blank beats an
+  // invented date on paper.
+  if (!turnEvidenceText.length && !calcResults.length) {
+    const userWords = [
+      ...history.filter((h) => h.role === "user" && typeof h.content === "string").map((h) => String(h.content)),
+      message,
+    ].join("\n");
+    const blanked = blankInventedDates(cleanReply, userWords);
+    noteGuardIfChanged(trace, "unstated_dates", cleanReply, blanked);
+    if (blanked !== cleanReply) cleanReply = blanked;
+    if (renderedDocText) {
+      const blankedDoc = blankInventedDates(renderedDocText, userWords);
+      if (blankedDoc !== renderedDocText) {
+        console.warn("[buzzy/dates] blanked invented dates in the rendered document");
+        renderedDocText = blankedDoc;
       }
     }
   }
@@ -7791,5 +8074,6 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // The sessionless turn reports the session it minted so the caller can carry
   // it; turns that arrived with their own session or job report nothing.
   if (mintedSessionId) response.sessionId = mintedSessionId;
+  if (beatReady) await beatReady;
   return response;
 }

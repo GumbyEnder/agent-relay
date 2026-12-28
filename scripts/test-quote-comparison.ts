@@ -20,6 +20,11 @@ import { STARTERS, getStarter, starterRulesBlock, discoveryFor } from "../src/li
 import { TYPE_PLAYBOOKS, playbookChecks } from "../src/lib/buzzy/playbooks";
 import { FORBIDDEN } from "../src/lib/recipe-checks/rules";
 import { reviewDraft } from "../src/lib/buzzy/artifact";
+import { readFileSync } from "node:fs";
+import { asksForComparison, numericAmountsIn } from "../src/lib/buzzy/calc";
+import { urlsIn } from "../src/lib/buzzy/replyGuards";
+import { asksTheLiveWorldThisTurn, needsWebPrepass } from "../src/lib/buzzy/webPrepass";
+import { selfContainedComparison, withdrawWebTools } from "../src/lib/buzzy/chatToolFollowup";
 
 const j = (v: unknown) => JSON.stringify(v);
 const assert = {
@@ -778,6 +783,96 @@ ok("every starter still has discovery and checks", () => {
     assert.ok(s.requiredChecks.length > 0, `${s.id} lost its checks`);
   }
   assert.ok(STARTERS.some((s) => s.id === "quote-comparison"));
+});
+
+// ---- #921 (H-02, Daily E2E 2026-12-25) -----------------------------------
+// A quote comparison whose every figure is already in the message must not
+// send the pre-pass to the web, and the reply must state the derived numbers
+// (deltas, totals) it computed — not only the raw inputs it echoed.
+
+const H02_MESSAGE =
+  "Acme quoted $8,400 for the steel plate job, Boreal quoted $6,588 for the same job, and Cinder quoted $8,720. Which vendor is cheaper and by how much?";
+
+function textPrepass(message: string): boolean {
+  return needsWebPrepass({
+    surface: "text",
+    lockdown: false,
+    orchestrating: false,
+    message,
+    wantsLibraryFile: false,
+  });
+}
+
+function names(tools: Array<{ function?: { name?: string } }>): string[] {
+  return tools.map((t) => t.function?.name ?? "");
+}
+
+ok("#921: the self-contained comparison qualifies on every term", () => {
+  assert.ok(asksForComparison(H02_MESSAGE), "the message is a comparison ask");
+  assert.ok(numericAmountsIn(H02_MESSAGE) >= 2, "the message carries the figures");
+  assert.ok(!asksTheLiveWorldThisTurn(H02_MESSAGE), "nothing asks about the live world");
+  assert.equal(urlsIn(H02_MESSAGE).length, 0, "no URL is named");
+});
+
+ok("#921: the pre-pass keeps the web off such a turn", () => {
+  assert.equal(
+    textPrepass(H02_MESSAGE),
+    false,
+    "needsWebPrepass must stay off for a fully self-contained comparison",
+  );
+});
+
+ok("#921: the tool loop hands the model the web-withdrawn list", () => {
+  assert.ok(selfContainedComparison(true, H02_MESSAGE), "the turn qualifies for withdrawal");
+  const round1 = withdrawWebTools([
+    { function: { name: "web_search" } },
+    { function: { name: "read_web_page" } },
+    { function: { name: "lookup_market_rate" } },
+    { function: { name: "fetch_website" } },
+    { function: { name: "calculate" } },
+    { function: { name: "search_knowledge" } },
+  ]);
+  assert.ok(!names(round1).includes("web_search"), "no web_search on round 1");
+  assert.ok(!names(round1).includes("read_web_page"), "no read_web_page on round 1");
+  assert.ok(!names(round1).includes("lookup_market_rate"), "no live market rate on round 1");
+  assert.ok(names(round1).includes("calculate"), "the calculator stays");
+  assert.ok(names(round1).includes("search_knowledge"), "BeeZilla's own archive is not the web");
+});
+
+ok("#921: a comparison that names a URL keeps its web", () => {
+  assert.equal(
+    selfContainedComparison(true, `${H02_MESSAGE} The line items are at https://acme.example/quote.`),
+    false,
+    "a named URL disqualifies the turn",
+  );
+});
+
+ok("#921: the live-world comparison keeps its pre-pass", () => {
+  assert.equal(
+    textPrepass("Read my quote.csv and compare it against BTC now"),
+    true,
+    "room 14060: a comparison against a live number still searches",
+  );
+});
+
+ok("#921: the comparison prompt demands the derived numbers in the reply", () => {
+  const serverSrc = readFileSync("src/lib/buzzy/server.ts", "utf8");
+  assert.ok(
+    serverSrc.includes("state the derived numbers the owner asked for"),
+    "the quote-comparison prompt names the derived numbers",
+  );
+  assert.ok(
+    serverSrc.includes("the difference between the cheapest and the dearest"),
+    "the gap is demanded explicitly",
+  );
+  assert.ok(
+    serverSrc.includes("state each leg's total and any difference"),
+    "the compare-legs note still demands stated totals",
+  );
+  assert.ok(
+    serverSrc.includes("EVERY FIGURE THIS COMPARISON NEEDS IS IN THE PERSON'S MESSAGE"),
+    "the self-contained note is still pinned",
+  );
 });
 
 console.log(`\n${checks} checks passed`);

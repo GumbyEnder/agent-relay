@@ -359,7 +359,25 @@ ok("the Miro defaults are wired: copy/paste events, Alt+drag, front/back, group,
   truthy(/if \(mod && \(e\.key === "g" \|\| e\.key === "G"\)\)/.test(source), "group");
   truthy(/e\.key === "Enter" && !mod && !e\.altKey && a === canvas/.test(source), "Enter edits");
   truthy(source.includes('zbtn("undo", "Undo (Ctrl/⌘+Z)"') && source.includes('zbtn("redo", "Redo (Shift+Ctrl/⌘+Z)"'), "Undo and Redo buttons");
-  truthy(source.includes('canvas.addEventListener("contextmenu"'), "a right-click menu");
+});
+
+ok("the right button only moves the board: no menu, held or clicked; a card's menu is behind its own dots (owner, 2026-12-25)", () => {
+  // Heard before the cards hear it, so it moves the board from anywhere on it, and no card is chosen by it.
+  truthy(/canvas\.addEventListener\("pointerdown", function \(e\) \{\s*if \(!isRight\(e\) \|\| writingIn\(e\.target\)\) return;\s*e\.stopImmediatePropagation\(\);[\s\S]{0,80}rightPan\(e\);\s*\}, true\);/.test(source), "the right press goes to rightPan");
+  truthy(/addEventListener\("mousedown", function \(e\) \{ if \(isRight\(e\) && !writingIn\(e\.target\)\) e\.preventDefault\(\); \}, true\)/.test(source), "and to nothing else");
+  // The browser's "a menu, please" comes on the press on a Mac and after letting go on Windows: neither opens one.
+  truthy(source.includes('document.addEventListener("contextmenu", noRightMenu, true);') && source.includes('document.removeEventListener("contextmenu", noRightMenu, true);'));
+  const pan = source.slice(source.indexOf("function rightPan(e)"), source.indexOf('canvas.addEventListener("contextmenu"'));
+  truthy(pan.length > 200 && !/openMenu/.test(pan), "letting go of the right button opens nothing");
+  const heard = source.slice(source.indexOf('canvas.addEventListener("contextmenu"'), source.indexOf("function cardButton("));
+  truthy(/if \(e\.button === 2\) return;[\s\S]*openMenu\(/.test(heard), "what is left is a finger held down and a screen reader");
+  // The menu is about the cards it was opened for, keeps to its own keys, and doesn't outlive a board drawn anew or folded away.
+  truthy(/menuOf\.cards\.map\([\s\S]{0,160}closeMenu\(true\);\s*if \(mine\.length\) selectOnly\(mine\);/.test(source), "its cards");
+  truthy(/if \(!menu\.contains\(document\.activeElement\)\) return;/.test(source), "its keys");
+  truthy(/function rebuild\(\) \{\s*closeMenu\(\);/.test(source) && /destroy: function \(\) \{[\s\S]{0,2600}closeMenu\(\);/.test(source), "its end");
+  // Every kind of card goes through fillCard, so every kind has the button.
+  truthy(/function fillCard\(n, c\) \{[\s\S]{0,400}cardButton\(n, c\);/.test(source), "every card has its dots");
+  eq((source.match(/openMenu\(/g) || []).length, 4, "openMenu: itself, any three dots (opensMenu), a held finger or a screen reader, the menu key:");
 });
 
 ok("the animation's GIF is made in the browser with the vendored encoder, whose licence ships with it", () => {

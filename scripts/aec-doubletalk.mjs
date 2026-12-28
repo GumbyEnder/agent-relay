@@ -18,6 +18,10 @@
  *   lastTurn.ringZero   number[]  exact-zero fraction per bin, 0..1 (same loop).
  *                                 A bin at 1.00 was handed SILENCE — a starved
  *                                 capture, not a ducked voice.
+ *   lastTurn.ringPeak   number[]|absent  max |sample| per bin (same loop). The
+ *                                 ticket asks for head RMS AND peak; a snapshot
+ *                                 from before the field existed lacks it, and
+ *                                 the script says so rather than invent one.
  *   lastTurn.ringMs     number    ms the ring actually held.
  *   lastTurn.takeId     number    which take both bin lists came from.
  *   lastTurn.why        string    "edge" | "edge-low" | "gate-tail" | ...
@@ -31,11 +35,12 @@
  *   lastTurn.aec        object|null  getUserMedia constraint echo for the mic
  *                                   {ec, ns, agc, sr, ch, dev}
  *
- * It uses NO field that talk.html does not write. Two things the snapshot does
- * NOT hold, and this script therefore never invents silently:
- *   - a per-bin PEAK (only bin RMS, plus the ring-wide `probe.peak`);
- *   - a TAKE TIMESTAMP, so the moment the reply was cut cannot be derived from
- *     the snapshot's data alone.
+ * It uses NO field that talk.html does not write. The per-bin peak the ticket
+ * asks for is read from `lastTurn.ringPeak` when the snapshot carries it; a
+ * snapshot from before that field existed simply lacks it, and the script says
+ * so rather than invent one from the RMS bins. One thing the snapshot still
+ * does NOT hold: a TAKE TIMESTAMP, so the moment the reply was cut cannot be
+ * derived from the data alone — hence --cut.
  *
  * THE COMPARISON
  * The ring ends at the take, and the take happens after the reply was cut, so
@@ -185,9 +190,14 @@ function readSnapshot(file) {
 }
 
 /** The per-bin table. cut === null means "no cut named yet": states are left unnamed. */
-function ringTable(ring, zero, lowEdge, cut) {
+function ringTable(ring, zero, lowEdge, cut, peak) {
   const lines = [];
-  lines.push("bin  span ms       rms    dBFS  vs post-cut  exact-zero   thr      state");
+  const pk = Array.isArray(peak) && peak.length === ring.length ? peak : null;
+  lines.push(
+    pk
+      ? "bin  span ms       rms    peak   dBFS  vs post-cut  exact-zero   thr      state"
+      : "bin  span ms       rms    dBFS  vs post-cut  exact-zero   thr      state",
+  );
   const ref = cut === null ? 0 : energyRms(ring.slice(cut).filter((v) => v > LSB));
   const headFrom = cut === null ? 0 : Math.max(0, cut - HEAD_BINS);
   for (let i = 0; i < ring.length; i++) {
@@ -195,7 +205,7 @@ function ringTable(ring, zero, lowEdge, cut) {
     const state = cut === null ? "" : i < headFrom ? "pre-head" : i < cut ? "double-talk" : "post-cut";
     const floor = zero[i] >= ZERO_DEAF || ring[i] <= LSB ? "  [floor]" : "";
     lines.push(
-      `${String(i).padStart(3)}  ${`${i * BIN_MS}-${(i + 1) * BIN_MS}`.padStart(9)}  ${f4(ring[i])}  ${dbfs(ring[i]).padStart(6)}  ${vs}  ${pct(zero[i])}       ${f4(lowEdge)}  ${state}${floor}`,
+      `${String(i).padStart(3)}  ${`${i * BIN_MS}-${(i + 1) * BIN_MS}`.padStart(9)}  ${f4(ring[i])}${pk ? `  ${f4(pk[i])}` : ""}  ${dbfs(ring[i]).padStart(6)}  ${vs}  ${pct(zero[i])}       ${f4(lowEdge)}  ${state}${floor}`,
     );
   }
   return lines;
@@ -221,6 +231,28 @@ function analyze(opts) {
   }
   for (const z of zero) {
     if (!(z >= 0 && z <= 1)) die(`lastTurn.ringZero holds ${JSON.stringify(z)} — an exact-zero FRACTION must be between 0 and 1`, EXIT_INPUT);
+  }
+
+  // Per-bin peak: optional. Present on snapshots from a build that records it;
+  // absent on older ones (and then the peak half of the ticket is not measured,
+  // which the output says). Present-but-broken is a bad snapshot, not a guess.
+  let peak = null;
+  if (turn.ringPeak !== undefined && turn.ringPeak !== null) {
+    if (!Array.isArray(turn.ringPeak)) {
+      die("lastTurn.ringPeak is not a list — expected the per-bin max |sample| beside lastTurn.ring", EXIT_INPUT);
+    }
+    if (turn.ringPeak.length !== ring.length) {
+      die(
+        `lastTurn.ring has ${ring.length} bins and lastTurn.ringPeak has ${turn.ringPeak.length}: they must describe the same take`,
+        EXIT_INPUT,
+      );
+    }
+    for (const x of turn.ringPeak) {
+      if (typeof x !== "number" || !Number.isFinite(x) || x < 0) {
+        die(`lastTurn.ringPeak holds a value that is not a non-negative number: ${JSON.stringify(x)}`, EXIT_INPUT);
+      }
+    }
+    peak = turn.ringPeak.slice();
   }
 
   const probe = turn.probe && typeof turn.probe === "object" ? turn.probe : null;
@@ -257,7 +289,7 @@ function analyze(opts) {
     const out = header;
     out.push(`cut       not named — ${ring.length} bins, oldest → newest; bins after the reply stopped are the reference`);
     out.push("");
-    out.push(...ringTable(ring, zero, lowEdge, null));
+    out.push(...ringTable(ring, zero, lowEdge, null, peak));
     out.push("");
     out.push("next      pick N = the first bin recorded after you stopped hearing the reply, then:");
     out.push(`          node scripts/aec-doubletalk.mjs ${opts.file} --cut N`);
@@ -318,7 +350,7 @@ function analyze(opts) {
     out.push(`cut       NOT NAMED — ${ring.length} bins, oldest → newest. Nothing measured: without knowing which bins were`);
     out.push("          recorded after the reply stopped, the denominator of the ratio is arbitrary.");
     out.push("");
-    out.push(...ringTable(ring, zero, lowEdge, null));
+    out.push(...ringTable(ring, zero, lowEdge, null, peak));
     out.push("");
     out.push("next      N = the first bin recorded after you stopped hearing the reply. Then:");
     out.push(`          node scripts/aec-doubletalk.mjs ${opts.file} --cut N`);
@@ -371,7 +403,7 @@ function analyze(opts) {
   out.push(`cut       bin ${cutBin} — ${cutHow}`);
   out.push(`          double-talk bins ${headFrom}..${cutBin - 1} (${headBins.length} x ${BIN_MS} ms), post-cut reference bins ${postVoiced.join(",")}`);
   out.push("");
-  out.push(...ringTable(ring, zero, lowEdge, cutBin));
+  out.push(...ringTable(ring, zero, lowEdge, cutBin, peak));
   out.push("");
   out.push(`head RMS      ${f4(headRms)}  (${dbfs(headRms)} dBFS)  bins ${headFrom}..${cutBin - 1}, the pre-gate 1 s`);
   out.push(`post-cut RMS  ${f4(postCutRms)}  (${dbfs(postCutRms)} dBFS)  over ${postVoiced.length} bin(s) carrying audio after the cut`);
@@ -382,6 +414,18 @@ function analyze(opts) {
     `ratio         20*log10(headRms/postCutRms) = ${Number.isFinite(ratio) ? f1(ratio) : "-inf"} dB` +
       (cutStep !== null ? "   (cut GUESSED — provisional)" : ""),
   );
+  if (peak) {
+    const headPk = Math.max(...peak.slice(headFrom, cutBin));
+    const postPk = Math.max(...postVoiced.map((i) => peak[i]));
+    const peakRatio = headPk > 0 && postPk > 0 ? db(headPk / postPk) : -Infinity;
+    out.push(
+      `peak          20*log10(headPeak/postCutPeak) = ${Number.isFinite(peakRatio) ? f1(peakRatio) : "-inf"} dB` +
+        `   (head ${f4(headPk)} vs post-cut ${f4(postPk)}, max per bin; descriptive — the ticket's boundary is the RMS ratio)`,
+    );
+  } else {
+    out.push("peak          per-bin peak is not in this snapshot (no lastTurn.ringPeak): the RMS ratio above stands alone. The page");
+    out.push("              records the field now; a snapshot pasted from an older build cannot carry it, and this script will not invent one.");
+  }
   out.push("");
   out.push(`verdict       ${verdict}`);
   out.push(`route         ${route}`);

@@ -202,6 +202,12 @@
           if (!player) player = BeeZillaVideoBook.mount($("player"), { timeline: t, compact: false, audioOnly: j.book.format === "audiobook" });
           else { if (player.setAudioOnly) player.setAudioOnly(j.book.format === "audiobook"); if (grew) player.refresh(t); }
           label();
+          // A short film goes into the Library by itself; a long one is too large for it, and the page says so.
+          if (t.complete && !saving && !BeeZillaVideoBook.keeps(t)) setStatus(j.book.format === "audiobook" ? "" : "This video is too long to put itself in the Library: save it below as an MP4.");
+          else if (t.complete && !saving) BeeZillaVideoBook.keep(j.book, t, function (text) { if (!saving) setStatus(text); }).then(function (how) {
+            if (how === "kept" && !saving) setStatus(j.book.format === "audiobook" ? "The finished audiobook is in your Library." : "The finished video is in your Library, under Videos.");
+            else if (how === "failed" && !saving) setStatus((j.book.format === "audiobook" ? "You can listen to it" : "You can watch it") + " here and in your Library. Save it below to have it as a file.");
+          });
           var working = j.book.status === "running" || (j.book.status === "held" && j.book.heldFor !== "budget");
           clearTimeout(again);
           if (!t.complete) again = setTimeout(poll, working ? 10000 : 30000);
@@ -279,7 +285,7 @@
 
     $("saveMp4").addEventListener("click", function () {
       if (!timeline) return;
-      var name = (String(timeline.title || "Video book").replace(/[^\p{L}\p{N} -]/gu, "").slice(0, 80).trim() || "Video book") + ".mp4";
+      var name = BeeZillaVideoBook.filename(timeline) + ".mp4";
       var ask = window.showSaveFilePicker
         ? window.showSaveFilePicker({ suggestedName: name, types: [{ description: "MP4 video", accept: { "video/mp4": [".mp4"] } }] }).catch(function (e) { if (e && e.name === "AbortError") return "cancelled"; return null; })
         : Promise.resolve(null);
@@ -310,5 +316,6 @@
     });
   })();
   </script>
+<script src="/buzzy/nav.js" defer></script>
 </body>
 </html>
