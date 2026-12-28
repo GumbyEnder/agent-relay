@@ -4894,10 +4894,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     // Mirror asr.ts for recognition without a usable clip, including CR-54's
-    // clipped "Beezill". Require the prefix and leave other domains alone.
+    // clipped "Beezill" and the M-06 daily-run mishearing "Beezillic".
+    // Require the prefix and leave other domains alone.
     function brandName(t) {
       return String(t || "").replace(
-        /(^|[^\p{L}\p{M}\p{N}_@./-])(?:bee?[ \t-]?(?:zilla?|zila)|bee?zella)([ \t]+dot[ \t]+net|[ \t]*\.net)?(?![\p{L}\p{M}\p{N}_@-]|[ \t]*\.[\p{L}\p{N}]|[ \t]+dot[ \t]+\p{L})/giu,
+        /(^|[^\p{L}\p{M}\p{N}_@./-])(?:bee?[ \t-]?(?:zilla?|zila|zilli?[ck]?)|bee?zella)([ \t]+dot[ \t]+net|[ \t]*\.net)?(?![\p{L}\p{M}\p{N}_@-]|[ \t]*\.[\p{L}\p{N}]|[ \t]+dot[ \t]+\p{L})/giu,
         function (_, before, domain) { return before + (domain ? "beezilla.net" : "BeeZilla"); }
       );
     }
