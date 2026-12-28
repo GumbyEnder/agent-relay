@@ -86,8 +86,8 @@ isn't even sent to the transcriber.
 **"Stop" can't wait for its pause.** Everything else that is said is written down once a pause shows that it is over. While it
 counts, a word is asked about when 0.2 and 0.32 seconds of it are said, again as it ends, and then as ever at its pause. The first
 answer that is a plain "stop" ends the count, when what came after the piece that was asked about can only be the end of the
-same word: a third of a second at most, and no voice that begins again, because the word has one vowel (BeeZilla's own next
-count, given back by the speakers, is not taken for one). "Stop saying hold" is another sentence. (Tried with 60 short words in five voices, as if every answer said "stop": alone, 98 of 100 early answers would
+same word: a third of a second at most, and no voice that begins again, because the word has one vowel. "Stop saying hold" is
+another sentence. (Tried with 60 short words in five voices, as if every answer said "stop": alone, 98 of 100 early answers would
 have counted; run together in pairs, 7 of 253 about the first word only, all in one very hasty voice.) A sound without any voice
 in it, a whisper or a sharp breath, needs two such answers. Nothing but "stop" is believed that early. The transcriber knows the
 word from its first quarter of a second, in four voices of four, and never heard it in 28 such pieces of the counts themselves. No
