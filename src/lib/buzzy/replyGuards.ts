@@ -1749,6 +1749,12 @@ export function restoreRequestedWeekday(text: string, message: string, today: Da
 const INVENTED_DATE_TOKENS = new RegExp(
   "\\b(?:" +
     [...MONTHS, ...WEEKDAYS].join("|") +
+    // Month abbreviations (H-18, 2026-12-27 daily: the pasted email said
+    // "deposit on Dec 2 … balance is due by Dec 22"). Without these the guard
+    // read the person's own stated dates as absent and blanked the reply's
+    // correct "December 22nd" into "[date]". The reply side still only blanks
+    // capitalised full months; this list is what stands the guard down.
+    "|jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec" +
     "|today|tomorrow|yesterday|tonight|weekend" +
     "|christmas|xmas|easter|thanksgiving|halloween|valentine(?:'s)?(?:\\s+day)?|new\\s+year(?:'s)?|labor\\s+day|memorial\\s+day|independence\\s+day" +
     ")\\b" +

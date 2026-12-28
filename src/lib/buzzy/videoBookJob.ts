@@ -109,8 +109,10 @@ function isVoiceVerificationHold(row: BookRow): boolean {
 const PROVIDER_RETRY_MS = 5 * 60_000;
 /** How soon a book looks again after the privacy mode could not be read. */
 const MODE_RETRY_MS = Number(env("BZ_VB_MODE_RETRY_MS")) || 60_000;
-/** Tries that were paid for and gave nothing, before the book stops; refused ones are free and go on for half a day. */
-const PROVIDER_FAILURE_LIMIT = 6, PROVIDER_REFUSED_LIMIT = 75;
+/** Tries that were paid for and gave nothing, before the book stops. */
+const PROVIDER_FAILURE_LIMIT = 6;
+/** Refused tries are free: every ten minutes for half a day, then every hour for about a week. */
+const REFUSED_OFTEN = 75, REFUSED_LIMIT = REFUSED_OFTEN + 160;
 
 export function newBookId(): string {
   return `vb_${randomBytes(12).toString("base64url").replace(/[^A-Za-z0-9]/g, "").slice(0, 14)}`;
@@ -181,7 +183,11 @@ async function beginBookStage(sql: Sql, row: BookRow, stage: string): Promise<vo
 }
 
 function log(data: BookData, text: string): void {
-  data.log.push({ at: new Date().toISOString(), text: text.slice(0, 400) });
+  const said = text.slice(0, 400), recent = Math.max(0, data.log.length - 4);
+  // A maker that turns orders away all day says the same every ten minutes: once is enough, with the latest time.
+  const same = data.log.findIndex((l, i) => i >= recent && l.text === said);
+  if (same >= 0) data.log.splice(same, 1);
+  data.log.push({ at: new Date().toISOString(), text: said });
   if (data.log.length > 80) data.log.splice(0, data.log.length - 80);
 }
 
@@ -525,7 +531,7 @@ export function statusLine(row: BookRow): string {
 
 /** Which maker the book waits for, and whether it goes on by itself. */
 function makerLine(row: BookRow): string {
-  if ((row.data.pictureFailures ?? 0) >= 2 && /pictures$|sheets$/.test(row.stage)) return row.resume_at ? PICTURE_WAIT : PICTURE_PAUSE;
+  if ((row.data.pictureFailures ?? 0) >= 2 && /pictures$|sheets$/.test(row.stage)) return !row.resume_at ? PICTURE_PAUSE : (row.data.picturesRefused ?? 0) > REFUSED_OFTEN ? PICTURE_WAIT_LONG : PICTURE_WAIT;
   if (isVoiceVerificationHold(row)) return VOICE_VERIFICATION_PAUSE;
   if (/:clips$/.test(row.stage) && !row.resume_at) return VIDEO_PAUSE;
   return `${makerWords(row.data.providerFailure?.maker)} isn't delivering right now; I'll try again by myself in a few minutes`;
@@ -867,8 +873,9 @@ const PICTURE_PAUSE = "Pictures aren't coming through right now, so I've paused 
 const VIDEO_PAUSE = "Real video isn't coming through right now, so I've paused before spending more.";
 const VIDEO_WAIT = "Real video isn't coming through right now. I'll try again by myself in 10 minutes.";
 const PICTURE_WAIT = "The picture maker isn't delivering right now. I'll try again by myself every 10 minutes.";
+const PICTURE_WAIT_LONG = "The picture maker isn't delivering right now. I'll go on trying by myself, every hour.";
 const REFUSED_RETRY_MS = Number(process.env.BZ_VB_REFUSED_RETRY_MS) || 10 * 60_000;
-const REFUSED_LIMIT = 80;   // about half a day
+const HOURLY = 6;   // times as long, after half a day
 /** Unusable pictures in a row are paid for: after this many the book pauses until the person says go on. */
 const UNUSABLE_LIMIT = 5;
 class FailedPictureAttempt extends Error {
@@ -879,7 +886,7 @@ class FailedPictureAttempt extends Error {
 /**
  * A picture that couldn't be made. One the maker won't draw never stops a book: a picture of a scene is left out
  * after two tries (the one before it stays up), a character sheet after three (`tries`). A run of them waits and is
- * tried again by itself: for half a day when the maker turned the orders away (free), a few times when it was paid.
+ * tried again by itself: for a week when the maker turned the orders away (free), a few times when it was paid.
  */
 function pictureFailed(row: BookRow, context: string, cause: unknown, tries = 3): string {
   const error = cause instanceof Error ? cause : new Error(String(cause));
@@ -901,7 +908,8 @@ function pictureFailed(row: BookRow, context: string, cause: unknown, tries = 3)
   if (failures >= 2 && (refused || failures !== tries)) {
     if (refused) { row.data.picturesRefused = (row.data.picturesRefused ?? 0) + 1; row.data.pictureFailures = 2; }
     const again = refused ? row.data.picturesRefused! < REFUSED_LIMIT : failures < UNUSABLE_LIMIT;
-    throw new Hold("provider", again ? REFUSED_RETRY_MS : 0, again ? PICTURE_WAIT : PICTURE_PAUSE);
+    const slow = refused && row.data.picturesRefused! > REFUSED_OFTEN;
+    throw new Hold("provider", again ? REFUSED_RETRY_MS * (slow ? HOURLY : 1) : 0, !again ? PICTURE_PAUSE : slow ? PICTURE_WAIT_LONG : PICTURE_WAIT);
   }
   return message;
 }
@@ -923,7 +931,7 @@ function applyHold(row: BookRow, hold: Hold, now = Date.now(), paid = false): vo
     const same = previous?.stage === row.stage && previous.maker === hold.maker ? previous : null;
     const count = (same?.count ?? 0) + 1, charged = (same?.charged ?? 0) + (paid ? 1 : 0);
     row.data.providerFailure = { stage: row.stage, maker: hold.maker, count, ...(charged ? { charged } : {}) };
-    if (charged >= PROVIDER_FAILURE_LIMIT || count >= PROVIDER_REFUSED_LIMIT) {
+    if (charged >= PROVIDER_FAILURE_LIMIT || count >= REFUSED_LIMIT) {
       row.status = "failed";
       row.held_for = null;
       row.resume_at = null;
@@ -931,7 +939,7 @@ function applyHold(row: BookRow, hold: Hold, now = Date.now(), paid = false): vo
       log(row.data, row.error);
       return;
     }
-    if (count > PROVIDER_FAILURE_LIMIT) wait = Math.max(wait, REFUSED_RETRY_MS);
+    if (count > PROVIDER_FAILURE_LIMIT) wait = Math.max(wait, REFUSED_RETRY_MS * (count > REFUSED_OFTEN ? HOURLY : 1));
   }
   row.status = "held";
   row.held_for = hold.why;

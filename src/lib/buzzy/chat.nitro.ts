@@ -2303,6 +2303,8 @@ export default defineEventHandler(async (event) => {
     // The composer's "Do it now": an instruction the person pressed, so it does
     // not depend on the model reading intent out of phrasing.
     const execute = body.execute === true;
+    // A sub-board's own job, sent by the page (public/buzzy/sub-boards.js).
+    const passedDown = body.passedDown === true;
     // The button pressed under BeeZilla's last reply (oneMode.ts): a few questions,
     // just go, the suggested answer, or a tapped budget amount. There is one mode, so an
     // old page's `mode: "work"` means nothing any more and is ignored.
@@ -2556,6 +2558,7 @@ export default defineEventHandler(async (event) => {
         execute,
         choice,
         cloudChoice,
+        passedDown,
         privacy,
         companyName: company?.name ?? null,
         companyFacts: company?.facts ?? [],

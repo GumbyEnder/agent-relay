@@ -13,13 +13,17 @@ canceller.
 
 `talk.html` keeps the last 3.5 s of microphone audio in a ring and, at the instant a recorder
 starts, snapshots it as 15 bins of 250 ms (`lastTurn.ring`, plus `lastTurn.ringZero` = the
-exact-zero fraction of each bin). The take happens *after* the reply was cut, so the newest bins
-are the owner talking with nothing playing, and the bins before the cut are the same utterance
-under the reply:
+exact-zero fraction and `lastTurn.ringPeak` = the max |sample| of each bin). The take happens
+*after* the reply was cut, so the newest bins are the owner talking with nothing playing, and
+the bins before the cut are the same utterance under the reply:
 
 - **head RMS** — the last 1 s of bins before the cut (4 x 250 ms, the ticket's "pre-gate 1 s");
 - **post-cut RMS** — the bins after the cut that carry audio: the same voice, reply stopped;
 - **ratio** — `20*log10(headRms / postCutRms)`. Negative means the canceller took something.
+- **peak ratio** — the same comparison on the per-bin peaks (`lastTurn.ringPeak`):
+  `20*log10(headPeak / postCutPeak)`. Descriptive: it separates "ducked but present" from "a
+  few loud samples inside a mostly-dead bin", which RMS alone cannot. The ticket's -20 dB
+  boundary is computed on the RMS ratio; the peak never moves the verdict.
 
 Both are computed as energy RMS over their bins, and the reference is the same utterance on
 purpose: a level from another sentence compares two different voices.
@@ -83,7 +87,8 @@ node scripts/aec-doubletalk.mjs voiceprobe.json --ring
 node scripts/aec-doubletalk.mjs voiceprobe.json --cut N
 ```
 
-The `--ring` table prints, per bin: RMS, dBFS, exact-zero fraction, the ring's own low edge
+The `--ring` table prints, per bin: RMS, peak (when the snapshot carries `ringPeak`), dBFS,
+exact-zero fraction, the ring's own low edge
 (`min(PRE_ROLL_EDGE, max(PRE_ROLL_FLOOR, p20 x 3))`, `preRollTake`'s formula recomputed from
 250 ms bins), and a `[floor]` mark. Read it like this:
 
@@ -100,7 +105,8 @@ The `--ring` table prints, per bin: RMS, dBFS, exact-zero fraction, the ring's o
 
 Then the measurement prints: per-bin table with states (`pre-head` / `double-talk` /
 `post-cut`), head RMS, post-cut RMS, the loudest post-cut bin (a best-case reference), the
-ratio, the verdict, and the route the number implies.
+ratio, the peak ratio (when the snapshot carries `ringPeak`; otherwise a line saying it is
+missing), the verdict, and the route the number implies.
 
 ## What the number decides — the ticket's rule
 
@@ -131,9 +137,12 @@ ring when no cut is named. It warns, without refusing, when:
   for it because the number is not the page's.
 - **That the first consonant was audible.** A 250 ms bin can hold silence plus one syllable; the
   ratio is a bin average, not an onset measurement.
-- **A per-bin peak.** The ticket asks for head RMS *and peak* per bin; the page records only bin
-  RMS and the ring-wide `probe.peak`. If peak is needed, the snapshot must grow that field first —
-  this script will not invent one.
+- **Peak from an old snapshot.** The ticket asks for head RMS *and peak* per bin. The page now
+  records the per-bin peak (`lastTurn.ringPeak`, beside `ring`/`ringZero`) and the script prints
+  `20*log10(headPeak/postCutPeak)` when the snapshot carries it; a snapshot pasted from a build
+  without the field prints a line saying so — the script will not invent one from the RMS bins.
+  The ring-wide `probe.peak` is a different number (the whole unprocessed ring, one value) and
+  is not a substitute.
 
 ## Not in scope
 

@@ -101,9 +101,10 @@ check(
   "no SQL anywhere in server.ts still binds the raw destructured sessionId",
 );
 // Five: the "which picture?" answer for a 3D model returns early too (BZ044), and so does a count out loud (onBeat.ts).
+// A job passed down to its own board (passDown.ts) answers here and returns too.
 check(
-  (body.match(/touchSession\(sql, turnSessionId, userId\)/g) || []).length === 5,
-  "all five touchSession sites bind the local",
+  (body.match(/touchSession\(sql, turnSessionId, userId\)/g) || []).length === 6,
+  "all six touchSession sites bind the local",
 );
 check(
   body.includes("maybeSummarizeSession(sql, turnSessionId, userId)"),
@@ -126,10 +127,11 @@ check(
 // grew three honest exits, not because the pin was loosened. BZ044 adds one more
 // honest exit, the "which picture?" answer for a 3D model: 11. Live voice makes it 12: a
 // reply the person talked over ends the turn there, and carries the id too. A count out loud (onBeat.ts)
-// is answered without an AI, or stopped before it begins: 14.
+// is answered without an AI, or stopped before it begins: 14. Passing a job down to its own
+// board (passDown.ts) is one more: 15.
 check(
-  (body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length === 14,
-  "all 14 early returns after the mint carry the sessionId",
+  (body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length === 15,
+  "all 15 early returns after the mint carry the sessionId",
   String((body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length),
 );
 check(

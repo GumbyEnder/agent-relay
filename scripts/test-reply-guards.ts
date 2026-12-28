@@ -1649,6 +1649,43 @@ expect(
   );
 }
 
+// ── H-18 (2026-12-27 daily): a date the person DID state in abbreviations ───
+// The pasted supplier email said "deposit on Dec 2 … balance is due by Dec 22".
+// The guard's token list had full month names only, so the reply's correct
+// "December 22nd" was blanked into "[date]". Each arm below is RED on #938's
+// main and green with month abbreviations in the token list.
+{
+  console.log("H-18 stated abbreviations stand the guard down:");
+  const ASK_H18 =
+    "write a short note to my team that the office is closed for the holiday week. rules: under 100 words, bullet list, no jargon";
+  const FWD =
+    "fwd - what do i owe and when is it due? just answer from this email\n" +
+    "invoice 2287 for the shelving is $1,486.20. We got your $500 deposit on Dec 2, so the balance is due by Dec 22.";
+  expect(
+    "the QA shape keeps the date the pasted email stated",
+    blankInventedDates(
+      "You owe a balance of $986.20, which was due on December 22nd.",
+      FWD,
+    ),
+    "You owe a balance of $986.20, which was due on December 22nd.",
+  );
+  expect(
+    "a lowercase abbreviation counts too",
+    blankInventedDates("We reopen on January 5th.", "shop closed over the break, back jan 5"),
+    "We reopen on January 5th.",
+  );
+  expect(
+    "an abbreviation with a period counts too",
+    blankInventedDates("The notice goes up on November 3rd.", "post it Nov. 3"),
+    "The notice goes up on November 3rd.",
+  );
+  expect(
+    "no abbreviation, no date word — still blanks (H-06 shape)",
+    blankInventedDates("The office is closed from December 28th.", ASK_H18),
+    "The office is closed from [date].",
+  );
+}
+
 // W1-W4 (brief 15988, queue item 6 from room 15953): surface prose about an
 // artifact is checked against the artifact. Each arm is RED on the pre-W main.
 {

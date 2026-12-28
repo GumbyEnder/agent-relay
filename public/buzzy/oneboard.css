@@ -76,6 +76,15 @@ html.bz-on-talk .bz-brandrow .bz-brand strong { font-size: 1.1rem; font-weight: 
 /* ── The board's place on the page (its own look is in whiteboard.css) ── */
 .ob-board { order: 2; margin-top: 10px; height: clamp(520px, 72vh, 1100px); display: flex; }
 .ob-board.hidden { display: none; }
+/* Sub-boards open as tabs right above Talk to BeeZilla (sub-boards.js); the one you are on
+   wears the main button. */
+.bz-head > .ob-tabs { order: 0; display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+@media (min-width: 641px) { .bz-head > .ob-tabs { flex-wrap: wrap; } }   /* on a phone: one line you swipe */
+.bz-head > .ob-tabs.hidden { display: none; }
+.ob-tabs .ob-tab { max-width: min(22rem, 70vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ob-tabs .ob-tab-x { margin-left: -4px; }
+/* Tabs keep their order on a phone too: the first is always the board you started from. */
+.ob-tabs.bz-swipe > .primary { order: 0; }
 .ob-board .wb-panel {
   flex: 1 1 auto;
   min-height: 0;
