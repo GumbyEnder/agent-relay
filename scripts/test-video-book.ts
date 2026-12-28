@@ -1324,8 +1324,8 @@ row = (await job.getBook(sql, started.id))!;
     ...structuredClone(row), id: "vb-worker-fixture-not-in-db", stage, status: "running" as const,
     held_for: null, resume_at: null, error: null,
   }) as NonNullable<Awaited<ReturnType<typeof job.getBook>>>;
-  // A maker that turns orders away costs nothing: the book goes on trying by itself for half a day. Tries that were
-  // paid for and gave nothing stop it after six.
+  // A maker that turns orders away costs nothing: the book goes on trying by itself, often for half a day and then
+  // every hour for a week. Tries that were paid for and gave nothing stop it after six.
   const failing = async (paid: boolean, most: number) => {
     const waits: number[] = [];
     let row = local(), named = true;
@@ -1339,9 +1339,9 @@ row = (await job.getBook(sql, started.id))!;
     }
     return { row, named, waits };
   };
-  const free = await failing(false, 200), hours = free.waits.reduce((a, b) => a + b, 0) / 60;
-  ok("refused writing is tried again by itself for about half a day, every five and later every ten minutes, and names writing only",
-    free.named && free.waits[0] === 5 && free.waits.at(-1) === 10 && hours > 10 && hours < 14 && free.row.status === "failed", { hours, tries: free.waits.length, status: free.row.status });
+  const free = await failing(false, 400), hours = (list: number[]) => list.reduce((a, b) => a + b, 0) / 60, often = free.waits.filter((m) => m < 60);
+  ok("refused writing is tried again by itself: every five, then every ten minutes for half a day, then every hour for about a week, and names writing only",
+    free.named && free.waits[0] === 5 && often.at(-1) === 10 && hours(often) > 10 && hours(often) < 14 && free.waits.at(-1) === 60 && hours(free.waits) / 24 > 6 && hours(free.waits) / 24 < 8 && free.row.status === "failed", { hours: hours(free.waits), often: often.length, tries: free.waits.length, status: free.row.status });
   const charged = await failing(true, 200);
   let stuck = charged.row;
   ok("six paid tries that gave nothing fail without an automatic resume and tell the person how to try again",

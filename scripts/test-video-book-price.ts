@@ -216,10 +216,10 @@ const watch = async (id: string, seconds = 240) => {
 {
   const s = "sess_vb_price_long", order = await say("Make me a video book on the end of the Roman Republic, 6 minutes", s);
   // The picture company turns the first pictures away: nobody says "keep going".
-  await nativeFetch(`${base}/refuse-pictures`, { method: "POST", body: JSON.stringify({ n: 3 }) });
+  await nativeFetch(`${base}/refuse-pictures`, { method: "POST", body: JSON.stringify({ n: 5 }) });
   const go = await say(order.result!.choice!.options[0]!.send, s), long = await watch(go.row!.id);
   ok("a longer book is made to its end after one pick, with no stop after three scenes", long.status === "done" && long.data.scenes.length > 3 && long.data.scenes.every((x) => x.state === "done") && !long.data.previewFirst, { status: long.status, held: long.held_for, scenes: long.data.scenes.map((x) => x.state), log: long.data.log.slice(-3) });
-  ok("refused pictures are tried again by itself with no page open, and it says so", calls().some((c) => c.kind === "refused-image") && long.data.log.some((l) => /picture maker.*try again by myself/.test(l.text)), long.data.log.slice(0, 8));
+  ok("refused pictures are tried again by itself with no page open, and it says so", calls().some((c) => c.kind === "refused-image") && long.data.log.filter((l) => /picture maker.*try again by myself/.test(l.text)).length === 1, long.data.log.slice(0, 8));
   ok("…and it stayed under the price that was picked", VB.spentDollars(long.data.spend) <= long.budget_cents! / 100, [VB.spentDollars(long.data.spend), long.budget_cents]);
 
   // The same words again with less money than their pictures cost: a set text can't be made shorter.

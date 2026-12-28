@@ -199,6 +199,23 @@
         });
       }
       function codeOf(res) { return (res.data && res.data.code) || ""; }
+      // nav.js paints the account link from the bz_identity cache BEFORE the
+      // get-session round trip lands, so a visitor who just signed in no longer
+      // watches the shipped "Sign in" — or an empty reserved-width label — flash
+      // on the next page while the session is already real (QA nits, Dec 2026).
+      // The shape matches nav.js writeIdentityCache(); the get-session response
+      // always wins on the page, this only covers the gap before it lands.
+      function seedIdentity(data) {
+        try {
+          var u = data && data.user;
+          if (u && (u.name || u.email)) {
+            window.localStorage.setItem(
+              "bz_identity",
+              JSON.stringify({ name: u.name || "", email: u.email || "" }),
+            );
+          }
+        } catch (e) { /* private mode: the page falls back to the round trip */ }
+      }
       function tooMany(res) {
         if (res.status !== 429) return false;
         var wait = res.retryAfter;
@@ -384,7 +401,7 @@
             // not move the page, even if it succeeded: its cookie is set, and the
             // next sign-in on this page replaces it.
             if (!live(t)) return;
-            if (res.ok) { signedIn(fromTimer); return; }
+            if (res.ok) { seedIdentity(res.data); signedIn(fromTimer); return; }
             if (password.value !== pass) return; // typed on meanwhile
             if (res.status === 429) {
               blockedUntil = Date.now() + (res.retryAfter || 60) * 1000;

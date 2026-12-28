@@ -117,6 +117,11 @@ const CARD_FIELDS: Record<string, Field> = {
   // A card's own colour (owner 2026-12-08: "You should be able to change the card color on each
   // card"). Only a #rrggbb colour is kept.
   color: { kind: "text", max: 7 },
+  // A lesser board (kind "session", passDown.ts): the conversation it opens; style "from" is the
+  // card back to the board it came from. Kept only when it names a conversation (checkBoardJson).
+  session: { kind: "text", max: 45 },
+  // When that board's job was started (milliseconds), so one that was lost is not "Working" for ever.
+  at: { kind: "number" },
   // A video card that makes its own video (owner 2026-12-08: the Video tool's Make a video, or a
   // real video asked for in Talk): a chat joined to it says what it shows. An uploaded video is not.
   maker: { kind: "flag" },
@@ -236,6 +241,7 @@ const FRAME_ID = /^[A-Za-z0-9_-]{1,24}$/;
  */
 export function checkBoardJson(card: WhiteboardCard): WhiteboardCard {
   if (own(card, "color") && !CARD_COLOR.test(String(card.color))) delete card.color;
+  if (own(card, "session") && (card.kind !== "session" || !SESSION_ID.test(String(card.session)))) delete card.session;
   if (own(card, "trace")) {
     const kept = card.kind === "trace" ? checkTrace(String(card.trace)) : "";
     if (kept) card.trace = kept;
