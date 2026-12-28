@@ -39,6 +39,15 @@ way of finding where a word is heard. It taught three things that a made-up voic
   for half of that. So the soft parts of a word count for less, the softer the less (`counts`); counted in full, "four"
   came 40 ms late.
 
+**On beezilla.net**, live, the same day, two takes in one go each (a spoken sentence, five rounds with breathing in between, a
+question, "stop"): 80 counts of 80 understood both times, the worst 16.5 ms off, no drift, the question answered and the count back
+on its old beat. Two things were slower than here, because the real voice and the real transcriber take their time:
+
+- The first sound came after 2.0 seconds, but after 4.8 right after a restart of the server. Now the words survive one (`voiceShelf.ts`).
+- "Stop" took 1.8 seconds. The transcriber alone needs 0.8 to 2.7 for that one word, by chance. Now it is asked while the word
+  is still being said (`guess` in `live-voice.js`), and at its pause twice at once (`transcribeFirst` in `asr.ts`). Tried on the live
+  site with the page's half of that, three voices and six stops: silent after 1.1 to 1.4 seconds, once after 1.7.
+
 ## Why the voice model doesn't do it
 
 None can be trusted with time. On [Game-Time](https://arxiv.org/html/2509.26388v1) (2025) spoken models
@@ -73,6 +82,17 @@ the old grid.
 start of the next part. It makes room for somebody who really talks, a second or so of voice in one go; a breath is no
 voice, because it does not repeat itself 75 to 400 times a second the way a voice does. A long sound with no voice in it
 isn't even sent to the transcriber.
+
+**"Stop" can't wait for its pause.** Everything else that is said is written down once a pause shows that it is over. While it
+counts, a word is asked about when 0.2 and 0.32 seconds of it are said, again as it ends, and then as ever at its pause. The first
+answer that is a plain "stop" ends the count, when what came after the piece that was asked about can only be the end of the
+same word: a third of a second at most, and no voice that begins again, because the word has one vowel. "Stop saying hold" is
+another sentence. (Tried with 60 short words in five voices, as if every answer said "stop": alone, 98 of 100 early answers would
+have counted; run together in pairs, 7 of 253 about the first word only, all in one very hasty voice.) A sound without any voice
+in it, a whisper or a sharp breath, needs two such answers. Nothing but "stop" is believed that early. The transcriber knows the
+word from its first quarter of a second, in four voices of four, and never heard it in 28 such pieces of the counts themselves. No
+such question is asked for a long breath, for counting along or over a reply, and at most 150 for one count, about a cent. When
+the whole of what they said comes in later and is no more than that "stop", it is no message.
 
 **The microphone hears the count too**, when the browser's echo canceller misses some of it. The page knows to the
 millisecond when it says a word, so a voice heard only then turns nothing down. What was only counted along is let go
@@ -130,9 +150,11 @@ Holding the breath is not for everybody, so this comes before everything else a 
   speaks, as always, so there "stop" can't be said. Who wants to say it uses Live voice.)
 - A phone's screen stays on while it counts. If a call or a lock stops the sound for more than a second, that round
   starts again from its top.
-- The words are kept in the server's memory. After a restart the first person waits for them behind the opening
-  line (two to four calls to the voice, less than a cent); after that it starts at once and costs nothing. A take that is
-  only good enough, with a drawn-out word for example, is used once and not kept.
+- Good takes are kept, in the server's memory and in the table `buzzy_voice_takes` (`voiceShelf.ts`), so a restart costs nobody
+  anything. Only the very first person to ask for a pattern in a voice waits for it behind the opening line (four or five calls to
+  the voice, less than a cent). A row is a recording as the voice said it, 250 KB, and nothing of a person: it is checked and cut anew each time it is
+  loaded, by the rules of the day. A take that is only good enough, with a drawn-out word or a line that breaks off, is used once
+  and not kept. To have the words said again, delete their rows and restart the server.
 - **Another voice model** (`BZ_VOICE_MODEL`) has to be tried on this first: its habits decide how clean the words are.
   Ask it for the parts as `beatVoice.ts` does and run the probe with `--takes <folder>`.
 - English only so far: the words of the patterns are in `onBeat.ts`.

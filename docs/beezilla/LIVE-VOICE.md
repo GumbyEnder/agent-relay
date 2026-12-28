@@ -16,7 +16,8 @@ Live runs stays there too.
 ## What Live does
 
 - **You pause:** 0.6 s after a finished sentence, 0.9 s normally, 1.7 s after "and", "um" or a
-  comma. The words are transcribed from 0.3 s, so most of the wait overlaps.
+  comma. The words are transcribed from 0.3 s, so most of the wait overlaps. A clip under eight seconds is
+  asked about twice at once and the first answer counts, because now and then one takes a second longer.
 - **You talk over it:** after 0.16 s of voice the reply is turned down, after 0.5 s it is held.
   Then your words decide: "mm-hm" or a cough, and it carries on where it was; "stop", and it
   stops without answering; anything else, and the reply ends and yours is the next turn.

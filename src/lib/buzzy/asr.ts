@@ -257,6 +257,22 @@ export async function transcribeAudio(
   };
 }
 
+/** About eight seconds of what the pages record (16 kHz, 16 bit, mono). */
+const SHORT = 256 * 1024;
+
+/**
+ * The words of a clip somebody is waiting for: a short one is asked about twice at once, and the first answer counts. For a
+ * few words the transcriber takes 0.8 to 2.7 seconds, and which it will be is chance: half of the answers came within 1.4
+ * seconds and nine in ten within 2.7, but of two at once, within 1.1 and 1.5 (beezilla.net, 26 December 2026, 12 pairs). It
+ * doubles a cost of about a hundredth of a cent, next to the answer that follows. "Nothing was said" is an answer too: words made
+ * out of noise would be a turn that nobody took, which is worse than saying something again.
+ */
+export async function transcribeFirst(audio: Uint8Array, format: AsrFormat, vocab: string[] = []): Promise<AsrResult> {
+  const one = () => transcribeAudio(audio, format, vocab);
+  if (audio.byteLength > SHORT) return one();
+  return Promise.any([one(), one()]).catch((err) => { throw err instanceof AggregateError ? err.errors[0] : err; });
+}
+
 /** Content-Type → format, for the client that posts a raw audio body. */
 export function formatFromContentType(ct: string | undefined): AsrFormat | null {
   const v = (ct || "").toLowerCase();

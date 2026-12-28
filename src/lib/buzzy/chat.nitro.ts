@@ -204,7 +204,7 @@ import { ownerWordsFromJobData } from "./ownerWords";
 import { resolveActingAccount, guard, canPerform, denialReason, TEAM_ACTIONS, DELEGATABLE, authorize, type MemberRole } from "./team";
 import { STATEMENT_IDS, DEEPENING_IDS } from "./questions";
 import { createHash } from "node:crypto";
-import { transcribeAudio, formatFromContentType, ASR_MAX_BYTES, normalizeVocab } from "./asr";
+import { transcribeAudio, transcribeFirst, formatFromContentType, ASR_MAX_BYTES, normalizeVocab } from "./asr";
 import {
   ASR_MAX_SECONDS,
   ASR_PER_IP_HOUR,
@@ -1224,7 +1224,7 @@ export default defineEventHandler(async (event) => {
     // clip is a time-to-transcript number, so guesses are not recorded.
     const partial = queryValue(fullPath, "partial") === "1";
     try {
-      const r = await transcribeAudio(audio, format, vocab);
+      const r = await (partial ? transcribeAudio : transcribeFirst)(audio, format, vocab);
       // Time to transcript is a product number, not a log line. Recorded with
       // lane "asr" so ops can tell the browser recognizer apart from this path.
       if (!partial) {

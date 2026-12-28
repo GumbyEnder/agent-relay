@@ -6707,14 +6707,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       return text.slice(0, Math.round(text.length * played / whole)).replace(/\S*$/, "").trim();
     }
     var liveHost = {
-      transcribe: function (samples, rate) {
+      transcribe: function (samples, rate, soon) {
         var q = asrQueryString();
+        if (soon) q += (q ? "&" : "?") + "partial=1";   // a guess is no turn: its time is not measured
         return fetch("/api/buzzy/transcribe" + q, {
           method: "POST",
           credentials: "same-origin",
           headers: { "Content-Type": "audio/wav" },
           body: encodeWav(downsampleTo16k(samples, rate)),
-          signal: AbortSignal.timeout(20000),
+          signal: AbortSignal.timeout(soon ? 5000 : 20000),
         }).then(function (r) { return r.json(); }).then(function (d) {
           if (!d || !d.ok) throw new Error((d && d.error) || "transcription failed");
           return jobNameFix(brandName(d.text)).trim();

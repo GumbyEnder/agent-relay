@@ -10,12 +10,15 @@ vm.runInContext(readFileSync(new URL("../public/buzzy/live-voice.js", import.met
 const Live = ctx.BeeZillaLive;
 const RATE = 16000, FRAME = 640;   // 40 ms
 
-/** One conversation: `hears` answers each clip, in order; the log is what the page was told to do. */
+/** One conversation: `hears` answers each clip, in order; the log is what the page was told to do. `guesses` are the clips asked about early. */
 function talk(hears, said = "") {
-  const log = [], clips = [], painted = [], looks = [];
+  const log = [], clips = [], painted = [], looks = [], guesses = [];
   let ending = false, own = false;
   const host = {
-    transcribe: (clip) => { clips.push(clip.length / RATE * 1000); const h = hears.shift(); return h instanceof Error ? Promise.reject(h) : Promise.resolve(h ?? ""); },
+    transcribe: (clip, _rate, soon) => {
+      if (soon) { guesses.push(clip.length / RATE * 1000); return Promise.resolve(""); }
+      clips.push(clip.length / RATE * 1000); const h = hears.shift(); return h instanceof Error ? Promise.reject(h) : Promise.resolve(h ?? "");
+    },
     send: (text, heard) => log.push(heard ? `send:${text}|heard:${heard}` : `send:${text}`),
     began: () => { looks.push("began"); }, dropped: () => { looks.push("dropped"); },
     volume: (v, count) => log.push(count === undefined ? `volume:${v}` : `volume:${v}, count:${count}`), hold: () => log.push("hold"), resume: () => log.push("resume"),
@@ -47,7 +50,7 @@ function talk(hears, said = "") {
       await null; await null; await null; await null;
     }
   };
-  return { live, host, log, clips, painted, looks, breath, speak: (ms, level = 0.15) => sound(ms, level), quiet: (ms) => sound(ms, 0.002), sound, asking: (v) => { ending = v; }, own: (v) => { own = v; } };
+  return { live, host, log, clips, guesses, painted, looks, breath, speak: (ms, level = 0.15) => sound(ms, level), quiet: (ms) => sound(ms, 0.002), sound, asking: (v) => { ending = v; }, own: (v) => { own = v; } };
 }
 let n = 0;
 const test = async (name, fn) => { await fn(); n++; console.log("PASS", name); };
@@ -327,7 +330,7 @@ await test("“stop” is done at once, also by somebody who counts along out lo
   const c = talk([]);
   c.live.counting(true);
   const answers = ["Two.", "Two, three.", "Four, stop."];
-  c.host.transcribe = () => new Promise((ok) => late.push(() => ok(answers.shift())));
+  c.host.transcribe = (_clip, _rate, soon) => new Promise((ok) => { if (!soon) late.push(() => ok(answers.shift())); });
   for (let i = 0; i < 3; i++) {
     await c.speak(320); await c.quiet(400); await c.speak(280);   // the answer comes while the next count is being said
     late.shift()?.(); await c.quiet(0); await c.speak(40); await c.quiet(400);
@@ -336,6 +339,191 @@ await test("“stop” is done at once, also by somebody who counts along out lo
   }
   assert.ok(c.log.some((l) => /stop/.test(l)) && !c.live.state().counting, `${c.log}`);
   assert.ok(!c.log.some((l) => l.startsWith("send")), `${c.log}`);
+});
+
+/** A count is on, and every answer of the transcriber comes when the test says so: `asked` holds [a guess?, how long its clip is, answer]. */
+function counted(said) {
+  const c = talk([], said), asked = [];
+  c.host.transcribe = (clip, _rate, soon) => new Promise((ok, no) => asked.push([!!soon, Math.round(clip.length / RATE * 1000), async (t) => { if (t instanceof Error) no(t); else ok(t); await c.quiet(0); await null; await null; }]));
+  c.live.counting(true);
+  return Object.assign(c, { asked, stopped: () => !c.live.state().counting });
+}
+
+await test("“stop” over the count is asked about while it is said, and the first answer ends the count, not the slowest", async () => {
+  const c = counted();
+  await c.quiet(1000); await c.speak(480); await c.quiet(80);
+  assert.deepEqual(c.asked.map(([soon]) => soon), [true, true, true], "in the middle of it twice, and as it ends");
+  await c.quiet(240);
+  assert.deepEqual(c.asked.map(([soon]) => soon), [true, true, true, false], "and as ever at its pause");
+  await c.asked[1][2]("Stop.");
+  assert.deepEqual([c.stopped(), c.log], [true, ["counted:Stop."]], "one of the four has come back");
+  // The others say the same, later: nobody is told anything twice, and it is no message.
+  for (const i of [0, 2, 3]) await c.asked[i][2]("Stop.");
+  await c.quiet(1500);
+  assert.ok(!c.log.some((l) => /send|say/.test(l)), `${c.log}`);
+  assert.equal(c.live.state().hearing, false);
+});
+
+await test("an answer that comes at once still waits for the end of the word", async () => {
+  const c = counted();
+  await c.quiet(1000); await c.speak(320); await c.asked[0][2]("Stop");
+  await c.speak(160); await c.quiet(120);
+  assert.equal(c.stopped(), false, "they may go on");
+  await c.quiet(40);
+  assert.equal(c.stopped(), true);
+});
+
+await test("“stop saying hold” and “stop. What time is it?”: its first word alone is not all of it", async () => {
+  const c = counted();
+  await c.quiet(1000); await c.speak(300); await c.speak(300); await c.asked[0][2]("Stop."); await c.speak(300); await c.quiet(200);
+  await c.asked[1][2]("Stop s-");
+  for (const a of c.asked.slice(2)) await a[2]("Stop saying hold?");
+  await c.quiet(200); await c.asked.at(-1)[2]("Stop saying hold?"); await c.quiet(1000);
+  assert.deepEqual([c.stopped(), c.log.at(-1)], [false, "send:Stop saying hold?"], `${c.log}`);
+  const d = counted();
+  await d.quiet(1000); await d.speak(480); await d.quiet(160); await d.asked[0][2]("Stop.");
+  assert.equal(d.stopped(), true);
+  await d.speak(800); await d.quiet(320); await d.asked.at(-1)[2]("Stop. What time is it?"); await d.quiet(1000);
+  assert.equal(d.log.at(-1), "send:Stop. What time is it?");
+  // One short word more: “stop saying”, “stop, no”. A voice begins again, after a gap or after the “p” alone. The answers about
+  // “stop” come late, as they do.
+  for (const [first, between, more] of [[400, ["quiet", 80], 280], [400, ["quiet", 120], 160], [280, ["quiet", 80], 240], [480, ["quiet", 160], 320], [400, ["quiet", 40], 200], [280, ["breath", 80], 200], [240, ["breath", 40], 160]]) {
+    const e = counted();
+    await e.quiet(1000); await e.speak(first); await e[between[0]](between[1]);
+    const early = e.asked.length;
+    await e.speak(more); await e.quiet(200);
+    assert.ok(early >= 1, `${early}`);
+    for (const a of e.asked.slice(0, early)) await a[2]("Stop.");
+    assert.equal(e.stopped(), false, `${first} ms, ${between}, ${more} ms more: ${e.log}`);
+    await e.quiet(120); await e.asked.at(-1)[2]("Stop saying?"); await e.quiet(1000);
+    assert.deepEqual([e.stopped(), e.log.at(-1)], [false, "send:Stop saying?"], `${e.log}`);
+  }
+});
+
+await test("a “stop” as it is said: air, a gap, its one vowel, a gap, its “p”, and a breath out after it. Whichever answer comes first counts", async () => {
+  const say = async (c) => { await c.quiet(1000); await c.breath(160); await c.quiet(40); await c.speak(200); await c.quiet(80); await c.breath(80); };
+  const n = await (async () => { const c = counted(); await say(c); await c.quiet(160); return c.asked.length; })();
+  assert.ok(n >= 3, `${n}`);
+  for (let i = 0; i < n; i++) {
+    const c = counted();
+    await say(c); await c.quiet(160); await c.asked[i][2]("Stop.");
+    assert.equal(c.stopped(), true, `answer ${i} of ${n}: ${c.log}`);
+  }
+  const c = counted();
+  await say(c); await c.quiet(80); await c.breath(200); await c.quiet(160); await c.asked[1][2]("Stop.");
+  assert.equal(c.stopped(), true, `a breath out after it: ${c.log}`);
+});
+
+await test("a clipped or whispered “stop” is a word too: a rush, a gap, and a sound four times as loud", async () => {
+  const c = counted();
+  await c.quiet(1000); await c.breath(160, 0.08); await c.quiet(40); await c.breath(160, 0.3); await c.quiet(80);
+  assert.ok(c.asked.filter(([soon]) => soon).length >= 2, `${c.asked.length}`);
+  await c.quiet(80); await c.asked[0][2]("Stop.");
+  assert.equal(c.stopped(), false, "no voice in it: it may be a sharp breath, and one answer is not enough");
+  await c.asked[1][2]("Stop.");
+  assert.equal(c.stopped(), true, "two are");
+});
+
+await test("“okay… stop”: an answer about both words counts, also when “okay” has been dealt with meanwhile", async () => {
+  const c = counted();
+  await c.quiet(1000); await c.speak(400); await c.quiet(360);
+  const okay = c.asked.findIndex(([soon]) => !soon);
+  assert.ok(okay >= 0, "the pause after “okay” is long enough to ask");
+  await c.speak(300);
+  const both = c.asked.length - 1;
+  assert.ok(both > okay && c.asked[both][0], "“stop” is asked about while it is said, as the second word");
+  await c.asked[okay][2]("Okay."); await c.speak(120); await c.quiet(160);
+  assert.equal(c.stopped(), false);
+  await c.asked[both][2]("Okay, stop.");
+  assert.equal(c.stopped(), true, `${c.log}`);
+  // What is left after “okay” is too short to be asked for at its pause and is let go. The guess still counts.
+  const d = counted();
+  await d.quiet(1000); await d.speak(400); await d.quiet(360); await d.speak(160);
+  await d.asked.find(([soon]) => !soon)[2]("Okay."); await d.quiet(400);
+  assert.equal(d.live.state().hearing, false, "let go");
+  await d.asked.at(-1)[2]("Okay, stop.");
+  assert.equal(d.stopped(), true, `${d.log}`);
+  // “Wait… stop”: “wait” is known, and still waiting for its end, when “stop” comes.
+  const e = counted();
+  await e.quiet(1000); await e.speak(400); await e.quiet(320);
+  await e.asked.find(([soon]) => !soon)[2]("Wait,"); await e.speak(360); await e.quiet(80);
+  await e.asked.at(-1)[2]("Wait, stop."); await e.quiet(80);
+  assert.equal(e.stopped(), true, `${e.log}`);
+});
+
+await test("a guess about the last count, or about another conversation, does nothing to this one", async () => {
+  for (const change of [(c) => { c.live.counting(false); c.live.counting(true); }, (c) => c.live.reset()]) {
+    const c = counted();
+    await c.quiet(1000); await c.speak(480); await c.quiet(200);
+    change(c);
+    for (const a of c.asked.filter(([soon]) => soon)) await a[2]("Stop.");
+    assert.deepEqual([c.stopped(), c.log], [false, []]);
+  }
+  // What the whole of it says goes before a guess at its half.
+  const c = counted();
+  await c.quiet(1000); await c.speak(480); await c.quiet(320);
+  await c.asked.at(-1)[2]("Start again?"); await c.asked[0][2]("Stop.");
+  assert.equal(c.stopped(), false);
+});
+
+await test("the whole of a “stop” that has been done already comes back late, or not at all: no message, and nobody is asked to say it again", async () => {
+  for (const answer of ["Stop.", "Okay, stop.", "", new Error("offline")]) {
+    const c = counted();
+    // (The page's own rule: what comes more than four seconds after the count has stopped is a message.)
+    const until = c.host.counted; let quiet = 0;
+    c.host.counted = (text, early) => (c.stopped() && quiet > 4000 ? "ask" : until(text, early));
+    await c.quiet(1000); await c.speak(480); await c.quiet(320);
+    await c.asked[0][2]("Stop.");
+    assert.equal(c.stopped(), true);
+    await c.quiet(quiet = 6000); await c.asked.at(-1)[2](answer); await c.quiet(2000);
+    assert.ok(!c.log.some((l) => /^(?:send|say)/.test(l)), `${answer}: ${c.log}`);
+    assert.equal(c.live.state().hearing, false);
+  }
+  // Said on in the same breath, it is a message as ever.
+  const d = counted();
+  await d.quiet(1000); await d.speak(480); await d.quiet(200); await d.asked[0][2]("Stop."); await d.speak(900); await d.quiet(320);
+  await d.asked.at(-1)[2]("Stop. What time is it?"); await d.quiet(1000);
+  assert.deepEqual([d.stopped(), d.log.at(-1)], [true, "send:Stop. What time is it?"]);
+  // Nobody heard what came after it: then they are asked.
+  const e = counted();
+  await e.quiet(1000); await e.speak(480); await e.quiet(200); await e.asked[0][2]("Stop."); await e.speak(900); await e.quiet(320);
+  await e.asked.at(-1)[2](new Error("offline"));
+  assert.deepEqual([e.stopped(), e.log.at(-1)], [true, "say:I didn't catch that. Say it again?"]);
+});
+
+await test("a guess is believed for “stop” and for nothing else", async () => {
+  for (const t of ["Start.", "Slower.", "Wait.", "Two.", "I'm dizzy.", "Don't stop.", "Stopwatch.", "The bus stop.", "When does it stop?", "", new Error("offline")]) {
+    const c = counted();
+    await c.quiet(1000); await c.speak(480); await c.quiet(80);
+    for (const a of c.asked.splice(0)) await a[2](t);
+    await c.quiet(160);
+    assert.deepEqual([c.stopped(), c.log], [false, []], String(t));
+  }
+  for (const t of ["Okay, stop.", "Stop it!", "please stop", "No, stop. Stop.", "Now stop, please."]) {
+    const c = counted();
+    await c.quiet(1000); await c.speak(700); await c.quiet(80); await c.asked.at(-1)[2](t); await c.quiet(80);
+    assert.equal(c.stopped(), true, t);
+  }
+});
+
+await test("guesses cost next to nothing: none for a breath, for counting along, over a reply or without a count, and never too many", async () => {
+  const c = talk(Array(200).fill("Two."), "in two three four hold two three four");
+  await c.quiet(1000); await c.speak(500); await c.quiet(1000);
+  assert.equal(c.guesses.length, 0, "nothing is counted");
+  c.live.busy(false); c.live.counting(true);
+  await c.quiet(1000); await c.breath(3000); await c.quiet(600);
+  assert.equal(c.guesses.length, 0, "a breath");
+  for (let i = 0; i < 10; i++) { c.own(true); await c.speak(400); await c.quiet(100); c.own(false); await c.quiet(500); }
+  assert.ok(c.guesses.length <= 3, `counting along: ${c.guesses.length}`);
+  const d = talk(["you can say stop."], "It goes on, and you can say stop. I am here.");
+  d.live.counting(true); d.live.playing(true);
+  await d.quiet(1200); await d.speak(480, 0.1); await d.quiet(900);
+  assert.equal(d.guesses.length, 0, "a reply is being said");
+  const e = talk(Array(400).fill("Is that my phone?"));
+  e.live.counting(true);
+  for (let i = 0; i < 200; i++) { await e.quiet(400); await e.speak(500); await e.quiet(700); e.live.busy(false); }
+  assert.ok(e.guesses.length > 100 && e.guesses.length <= Live.T.spare, `people talking in the room: ${e.guesses.length}`);
+  assert.ok(e.guesses.every((ms) => ms < 2500), "short clips");
 });
 
 await test("“slower, and how many rounds is that?”: slower is done once, when they have finished", async () => {
@@ -378,7 +566,7 @@ await test("“okay, stop”, a breath, “please stop”: said in one go, the r
   const c = talk([]), answers = ["Okay, stop.", "Please stop."], late = [];
   c.live.counting(true);
   c.host.counted = (text) => { if (!/stop/i.test(text)) return "ask"; if (c.live.state().counting) c.live.counting(false); return ""; };
-  c.host.transcribe = () => new Promise((ok) => late.push(() => ok(answers.shift() ?? "")));
+  c.host.transcribe = (_clip, _rate, soon) => new Promise((ok) => { if (!soon) late.push(() => ok(answers.shift() ?? "")); });
   await c.quiet(1000); await c.speak(500); await c.quiet(340); await c.speak(200);
   late.shift()(); await c.speak(300);
   assert.equal(c.live.state().counting, false);

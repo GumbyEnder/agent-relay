@@ -5,15 +5,19 @@
  * counting and not like a machine reading a list. The phrase is cut into its words (beatCut.ts). A
  * take that has a word too many, runs two together or drags one out is not used: what is heard for the
  * next ten minutes has to be right. Good takes are kept, so the next session starts at once
- * and costs nothing.
- *
- * Kept in memory: a restart of the server asks for them again.
+ * and costs nothing: ready to play in memory, and as they were said on a shelf that outlives the
+ * server (voiceShelf.ts), so a restart doesn't make the next person wait.
  */
 import { cutWords, loudness, TAKE_RATE, WORD_LOUDNESS, type WordCut } from "./beatCut";
 import { plain, type BeatPlan } from "./onBeat";
 import { VOICE_MODEL, VOICE_NAME, type voiceCompletion, type VoiceHandlers } from "./voice";
 
 type Say = typeof voiceCompletion;
+
+/** What the voice said, as it was said, and the words it says it said. */
+export interface Recording { pcm: Int16Array; words: string }
+/** Where good takes stay when the server restarts. What comes from it is checked like something said just now. */
+export interface Shelf { get(key: string): Promise<Recording | null>; put(key: string, take: Recording): Promise<void> }
 
 export interface BeatClip {
   say: string;
@@ -45,7 +49,7 @@ export interface BeatSet {
  */
 export type BeatEvent = BeatSet | { says: string } | { failed: true } | { stop: true };
 
-const TRIES = 2, TAKE_MS = 15_000, KEEP = 120, AT_ONCE = 6;
+const TRIES = 2, TAKE_MS = 15_000, KEEP = 120, AT_ONCE = 6, SHELF_MS = 800;
 
 /** The voices there are. Another name would only fill the memory with words nobody can say. */
 const VOICES = new Set(["alloy", "ash", "ballad", "cedar", "coral", "echo", "fable", "marin", "nova", "onyx", "sage", "shimmer", "verse"]);
@@ -67,6 +71,14 @@ async function keep<T>(key: string, make: () => Promise<T>): Promise<T> {
 }
 /** Good enough for now, and not for the next time: whoever waits for it gets it, and it is not kept. */
 const once = (key: string): void => queueMicrotask(() => kept.delete(key));
+/** A shelf that is slow or broken costs a moment, never the count. */
+async function fromShelf(shelf: Shelf | undefined, key: string): Promise<Recording | null> {
+  if (!shelf) return null;
+  return Promise.race([shelf.get(key).catch(() => null), new Promise<null>((ok) => setTimeout(ok, SHELF_MS, null))]);
+}
+function toShelf(shelf: Shelf | undefined, key: string, take: Recording): void {
+  shelf?.put(key, take).catch((err) => console.warn("[buzzy/on-the-beat] not kept:", err instanceof Error ? err.message : err));
+}
 /** Test seam: forget every take. Never called from runtime code. */
 export function __resetBeatVoiceForTests(): void { kept.clear(); }
 
@@ -103,9 +115,12 @@ class BadTake extends Error {}
  * may be drawn out ("iiin"), which the page fades before the next beat. `sure`: crisp, clear, and it says that it said these words.
  */
 interface Take { cuts: WordCut[]; sure: boolean }
-async function take(words: string[], apart: boolean, say: Say, voice: string | undefined): Promise<Take> {
+async function take(words: string[], apart: boolean, say: Say, voice: string | undefined): Promise<Take & Recording> {
   const text = apart ? words.map((w) => w[0]!.toUpperCase() + w.slice(1) + ".").join("\n\n") : words.join(" … ") + " …";
   const heard = await spoken(say, COUNTER, text, voice);
+  return { ...checked(words, apart, heard), pcm: heard.pcm, words: heard.words };
+}
+function checked(words: string[], apart: boolean, heard: Recording): Take {
   if (heard.words && plain(heard.words) !== plain(words.join(" "))) throw new BadTake(`"${words.join(" ")}": it said "${heard.words.slice(0, 80)}"`);
   const cuts = cutWords(heard.pcm, words.length);
   if (!cuts) throw new BadTake(`"${words.join(" ")}": could not be cut into its words`);
@@ -129,12 +144,18 @@ async function tries<T>(n: number, make: (n: number) => Promise<T>): Promise<T> 
  * apart as sentences, because some takes run "two, three" together. A voice that manages neither says
  * each word by itself: plainer, but there is always a count.
  */
-function phrase(words: string[], say: Say, voice: string | undefined): Promise<WordCut[]> {
+function phrase(words: string[], say: Say, voice: string | undefined, shelf: Shelf | undefined): Promise<WordCut[]> {
   const key = `${VOICE_MODEL}|${voice || VOICE_NAME}|`;
-  const good = (list: string[], made: () => Promise<Take>): Promise<Take> => keep(key + list.join(" "), async () => {
-    const t = await made();
-    if (!t.sure) once(key + list.join(" "));
-    return t;
+  const good = (list: string[], made: () => Promise<Take & Partial<Recording>>): Promise<Take> => keep(key + list.join(" "), async () => {
+    const name = key + list.join(" "), old = await fromShelf(shelf, name);
+    if (old) {
+      // As strict as with a new one, by the rules of today: they may have changed since it was said.
+      try { const t = checked(list, false, old); if (t.sure) return t; } catch { /* said again below */ }
+    }
+    const { cuts, sure, pcm, words: said } = await made();
+    if (!sure) once(name);
+    else if (pcm && said) toShelf(shelf, name, { pcm, words: said });
+    return { cuts, sure };
   });
   return good(words, () => tries(TRIES, (n) => take(words, n > 0, say, voice)).catch(async (err) => {
     if (words.length === 1 || !(err instanceof BadTake)) throw err;
@@ -144,10 +165,12 @@ function phrase(words: string[], say: Say, voice: string | undefined): Promise<W
 }
 
 /** A whole line: the silence around it gone, as loud as the words. */
-function line(text: string, say: Say, voice: string | undefined, onAudio?: VoiceHandlers["onAudio"]): Promise<{ pcm: Int16Array; db: number }> {
+function line(text: string, say: Say, voice: string | undefined, shelf: Shelf | undefined, onAudio?: VoiceHandlers["onAudio"]): Promise<{ pcm: Int16Array; db: number }> {
   const key = `${VOICE_MODEL}|${voice || VOICE_NAME}|line|${text}`;
   const right = (words: string): boolean => !words || plain(words) === plain(text);
   return keep(key, async () => {
+    const old = await fromShelf(shelf, key), ready = old?.words && right(old.words) ? alone(old.pcm) : null;
+    if (ready && lasts(ready.pcm, text)) return ready;
     let heard = await spoken(say, READER, text, voice, onAudio);
     if (!right(heard.words)) {
       // Heard already, as it was said: once is no harm, but it is not kept for the next time.
@@ -155,15 +178,29 @@ function line(text: string, say: Say, voice: string | undefined, onAudio?: Voice
       else heard = await spoken(say, READER, text, voice);
       if (!onAudio && !right(heard.words)) throw new Error(`"${text}": it said "${heard.words.slice(0, 80)}"`);
     }
-    let from = 0, to = heard.pcm.length;
-    while (from < to && Math.abs(heard.pcm[from]!) < 200) from++;
-    while (to > from && Math.abs(heard.pcm[to - 1]!) < 200) to--;
-    if (to - from < TAKE_RATE * 0.3) throw new Error("the line came back silent");
-    from = Math.max(0, from - TAKE_RATE * 0.02);
-    to = Math.min(heard.pcm.length, to + TAKE_RATE * 0.12);
-    const pcm = heard.pcm.slice(from, to);
-    return { pcm, db: loudness(Float32Array.from(pcm, (v) => v / 32768)) };
+    const cut = alone(heard.pcm);
+    if (!cut) throw new Error("the line came back silent");
+    if (!lasts(cut.pcm, text)) once(key);
+    else if (heard.words && right(heard.words)) toShelf(shelf, key, heard);
+    return cut;
   });
+}
+/**
+ * What is kept opens every session from then on, so it has to last as long as these words do: a line that breaks off, or goes
+ * silent in the middle, is heard once at most. (BeeZilla takes about half a second for a word, its pauses counted.)
+ */
+function lasts(pcm: Int16Array, text: string): boolean {
+  const each = pcm.length / TAKE_RATE / plain(text).split(" ").length;
+  return each >= 0.2 && each <= 1.2;
+}
+/** A line without the silence around it, and how loud it is. Null when there is nothing in it. */
+function alone(all: Int16Array): { pcm: Int16Array; db: number } | null {
+  let from = 0, to = all.length;
+  while (from < to && Math.abs(all[from]!) < 200) from++;
+  while (to > from && Math.abs(all[to - 1]!) < 200) to--;
+  if (to - from < TAKE_RATE * 0.3) return null;
+  const pcm = all.slice(Math.max(0, from - TAKE_RATE * 0.02), Math.min(all.length, to + TAKE_RATE * 0.12));
+  return { pcm, db: loudness(Float32Array.from(pcm, (v) => v / 32768)) };
 }
 
 const base64 = (pcm: Int16Array): string => Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength).toString("base64");
@@ -175,11 +212,11 @@ const base64 = (pcm: Int16Array): string => Buffer.from(pcm.buffer, pcm.byteOffs
 export async function beatSet(
   plan: BeatPlan,
   say: Say,
-  opts: { voice?: string; speak?: VoiceHandlers["onAudio"] } = {},
+  opts: { voice?: string; speak?: VoiceHandlers["onAudio"]; shelf?: Shelf } = {},
 ): Promise<BeatSet> {
-  const { speak } = opts, voice = VOICES.has(opts.voice ?? "") ? opts.voice : undefined;
+  const { speak, shelf } = opts, voice = VOICES.has(opts.voice ?? "") ? opts.voice : undefined;
   let sent = false;
-  const opening = !plan.lead ? Promise.resolve(null) : line(plan.lead, say, voice, speak && ((b64, format) => { sent = true; speak(b64, format); })).then((l) => {
+  const opening = !plan.lead ? Promise.resolve(null) : line(plan.lead, say, voice, shelf, speak && ((b64, format) => { sent = true; speak(b64, format); })).then((l) => {
     // Kept from last time: it goes out in one piece.
     if (speak && !sent) speak(base64(l.pcm), "pcm16");
     return l;
@@ -187,12 +224,13 @@ export async function beatSet(
   // Nobody hears the line when the words fail, but that is the words' error to report.
   opening.catch(() => {});
   // Everything at the same time: what they wait for is the first count. Without its closing words a session still ends well.
-  const closing = plan.end ? line(plan.end, say, voice).catch(() => null) : Promise.resolve(null);
+  const closing = plan.end ? line(plan.end, say, voice, shelf).catch(() => null) : Promise.resolve(null);
   const different = [...new Map(plan.parts.map((p) => [p.join(" "), p])).values()];
   const phrases = new Map<string, WordCut[]>();
   for (let i = 0; i < different.length; i += AT_ONCE) {
     const some = different.slice(i, i + AT_ONCE);
-    (await Promise.all(some.map((p) => phrase(p, say, voice)))).forEach((cuts, k) => phrases.set(some[k]!.join(" "), cuts));
+    // (Counting to sixty has a phrase for every five numbers and every place to begin: those are asked for again.)
+    (await Promise.all(some.map((p) => phrase(p, say, voice, plan.kind === "breathing" ? shelf : undefined)))).forEach((cuts, k) => phrases.set(some[k]!.join(" "), cuts));
   }
   const clips: BeatClip[] = [];
   const at = new Map<string, number[]>();
