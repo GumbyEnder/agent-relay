@@ -20,6 +20,9 @@ on:
       - "desktop/**"
       - "src/lib/buzzy/**"
       - "public/buzzy/**"
+      - "scripts/**"
+      - "migrations/**"
+      - ".github/workflows/desktop.yml"
   workflow_dispatch:
 
 concurrency:

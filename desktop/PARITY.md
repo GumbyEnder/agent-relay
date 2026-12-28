@@ -19,7 +19,7 @@ should fail the gate.
 | Sign-in — `login.html`, popup auth server | browser popup, session cookie set by the site | `identity.json` + local owner injected as env (`BZ_LOCAL_OWNER_NAME`/`EMAIL`) | There is no browser window to open and no cookie jar to share. The desktop proves identity by holding the account's inference token; the local runtime trusts its own file. |
 | Managed inference | server holds the provider key and calls it directly | short-lived capability token (`bz1.…`), spent at the gateway | The hard rule: a provider key never lands on a user's machine. |
 | `/buzzy/settings` | 404 — the page needs the local bridge | present | The desktop *is* the bridge: it owns the key store, the logs and the microphone. |
-| Updates | redeploy | `electron-updater` against GitHub releases | Different delivery mechanism, same guarantee: the user runs current code. |
+| Updates | redeploy | `electron-updater` (`autoDownload: false`) against the fixed `desktop-channel` release feed — a generic provider, not GitHub's `releases/latest`, which cannot serve a channel tag; payload lands under `%APPDATA%\BeeZilla`, never the install dir | Different delivery mechanism, same guarantee: the user runs current code. |
 | Art gateway flag | `BZ_CHAT_KEY` on the server | `BZ_IMAGE_VIA_GATEWAY` + token | Same capability, no key on the machine. |
 
 ## Must be identical (drift here is a bug)
@@ -64,7 +64,11 @@ Tracked as issues, not as this document:
 ```bash
 npm run build && node desktop/smoke.mjs        # packaged runtime serves
 node desktop/dist.mjs all                       # installer + update manifest
+npx tsx scripts/test-desktop-update-line.ts     # #289 update-wiring acceptance (runs in `npm run test:ci`)
 ```
 
-CI (`.github/workflows/desktop.yml`) runs the smoke test on every push that touches
-`desktop/`, `src/lib/buzzy/`, `public/buzzy/` or `migrations/`.
+CI (`.github/workflows/desktop.yml`) runs the smoke test on every push or pull
+request that touches `desktop/`, `src/lib/buzzy/`, `public/buzzy/`, `scripts/`,
+`migrations/` or the workflow itself; `.github/workflows/ci.yml` runs
+`npm run test:ci` — which includes `scripts/test-desktop-update-line.ts`, the
+#289 update-wiring acceptance — on every pull request.
