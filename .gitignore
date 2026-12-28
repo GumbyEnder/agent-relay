@@ -40,3 +40,5 @@ evals/history/*.json
 
 # Pictures a probe leaves behind (scripts/probe-fullscreen.mjs). They were committed by mistake once.
 /.probe-*/
+# The same for the Hive's own pages (the hive-screens job in ci.yml).
+hive-shots/
