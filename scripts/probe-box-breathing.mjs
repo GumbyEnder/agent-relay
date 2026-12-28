@@ -42,11 +42,13 @@ const until = async (what, fn, ms = 15000) => {
 };
 
 // ── The person: a pitch for every sentence ────────────────────────────────────
+// (Below 1500 for one that must never be heard by mistake: the air of a breath and a cough crosses zero 2000 times a second and more, and
+// "Stop!" at 2000 ended a count for nothing, once in a dozen runs.)
 const SENTENCES = {
-  300: "Guide me through box breathing.", 400: "Slower.", 500: "How many rounds have we done?", 600: "Two, three, four.",
+  200: "Stop!", 300: "Guide me through box breathing.", 400: "Slower.", 500: "How many rounds have we done?", 600: "Two, three, four.",
   700: "Mm-hmm.", 800: "Stop.", 900: "Make it five.", 1000: "Tell me what box breathing does, then guide me through it.",
   1100: "I'm dizzy. Count to ten for me.", 1200: "Three, four, stop.", 1300: "My lips are blue.", 1400: "I'm on the bus, guide me through box breathing.",
-  1500: "I'm pregnant, guide me through box breathing.", 1600: "I'm so tense.", 1700: "Yes, with a joke at the end.", 1800: "Yes please.", 1900: "Box breathing for two people please.", 2000: "Stop!",
+  1500: "I'm pregnant, guide me through box breathing.", 1600: "I'm so tense.", 1700: "Yes, with a joke at the end.", 1800: "Yes please.", 1900: "Box breathing for two people please.",
 };
 /** How long the transcriber thinks about it, in ms. For this one as long as on beezilla.net (75 tries, 26 December 2026: 0.8 to 2.7 s, half of them over 1.4). */
 const THINKS = { "Stop!": [1700, 1100, 2400, 1300, 1500] };
@@ -362,7 +364,7 @@ async function steady(cookie) {
   console.log(`  ${m.n} counts: worst ${m.worst.toFixed(1)} ms off, 95 % within ${m.p95.toFixed(1)} ms, drift ${m.drift.toFixed(2)} ms, from ${m.shortest.toFixed(3)} to ${m.longest.toFixed(3)} s apart`);
   console.log(`  first sound ${(first / 1000).toFixed(1)} s after the sentence, first count ${(began / 1000).toFixed(1)} s, silent ${(silent / 1000).toFixed(1)} s after "stop"`);
   if (!TAKES) assert.deepEqual(counts.slice(0, ROUNDS * 16).map((w) => w.say), Array.from({ length: ROUNDS }, () => ROUND).flat(), "every word, in order");
-  assert.ok(m.n >= ROUNDS * 16, `${m.n} counts`);
+  assert.ok(m.n >= ROUNDS * 16, `${m.n} counts; all that the transcriber heard on every page: ${seen.asr.join(" | ")}`);
   ok(`${ROUNDS} rounds and on: every word in its place, none missing, none extra`);
   // Real words: this second way of finding where one is heard differs a little from the server's.
   assert.ok(m.worst <= (TAKES ? 25 : 20) && Math.abs(m.drift) <= 5, JSON.stringify(m));
