@@ -42,6 +42,7 @@
     tone: 60,              // while it counts: a sound with this much voice in it is a word
     soon: [200, 320],      // while it counts, a word is asked about when this much of it is said…
     over: 80,              // …and again after this much quiet, without waiting to see whether more comes
+    retry: 1000,           // …and, if no "stop" has come back this long after the word ended, the whole clip once more
     hush: 160,             // a "stop" heard that early is believed after this much quiet…
     rest: 320,             // …when no more than this was said after the piece that was asked about, the end of the same word
     few: 1500,             // nobody needs longer than this to say it…
@@ -181,7 +182,7 @@
             // ago and at its loudest since that gap, and whether it is a word at all; whether a vowel is heard now, and how many
             // have begun; how often it was guessed, how many answers heard "stop", and in how much of it, with how many vowels
             // begun; whether that has been settled, and how much was said when the count ended with it
-            all: run, part: run, last: 0, peak: 0, word: false, vowel: false, vowels: 0, guesses: 0, mid: 0,
+            all: run, part: run, last: 0, peak: 0, word: false, vowel: false, vowels: 0, guesses: 0, mid: 0, retried: false,
             stops: 0, stopAt: -1, stopVowels: 0, known: false, done: -1 };
       host.began();
       ring = []; ringMs = 0;
@@ -219,6 +220,24 @@
       }, function () { /* the same words are asked for at their pause */ });
     }
     /**
+     * The latency tail (#956): a guess answer can take seconds — median 1.5 s, and up to 6.8 s on beezilla.net,
+     * 28 December 2026 — and the count must not wait for the tail. About a second after the word has ended, with
+     * no "stop" back yet, the whole clip is asked for once more: one extra transcription per utterance, inside the
+     * same guesses and spare caps, and never while a reply is spoken over the count. An answer that is not a plain
+     * "stop" is ignored, so a later "stop" still counts, and what guessed() asks of an answer stands as ever.
+     */
+    function retry() {
+      if (!spare || u.over || u.all > T.few || u.guesses >= T.guesses || (along && u.most < 100) || u.retried) return;
+      var mine = u, had = u.all, vowels = Math.max(1, u.vowels), now = era;
+      u.guesses++; spare--; u.retried = true;
+      host.transcribe(clipped(), u.rate).then(function (t) {
+        if (now !== era || !STOP.test(words(t).join(" "))) return;
+        mine.stops++;
+        if (had > mine.stopAt) { mine.stopAt = had; mine.stopVowels = vowels; }
+        guessed(mine);
+      }, function () { /* the count goes on; what the pause asked for stands */ });
+    }
+    /**
      * Is that "stop" all they said? The word has one vowel. When another one begins after it, that is another word, however short,
      * and "stop saying hold" is somebody's wish for the count. Its "p", or a breath after it, has none. And is it a word at all?
      * Transcribers make some out of breath now and then: without any voice in it, as in a whisper, two answers have to say so.
@@ -249,6 +268,8 @@
         u.all += ms; u.part += ms;
         if (u.word && u.part >= T.soon[u.mid]) { u.mid++; guess(); }
       } else if (u.word && gap < T.over && u.quiet >= T.over && u.all >= T.speech) guess();
+      // The tail: a second after the word, with no "stop" back, the whole clip is asked for once more.
+      else if (u.word && u.quiet >= T.retry && u.stopAt < 0 && u.all >= T.speech) retry();
     }
 
     function ask() {
