@@ -68,12 +68,13 @@ const ASR_USER_TEXT = "Transcribe the audio verbatim.";
 /**
  * Correct ASR text only, after silence filtering. Keep in sync with Talk's
  * brandName: require a Be/Bee prefix (not bare "Zil" or "Zilla"), allow the
- * heard "Bezella" and clipped "Beezill", and consume only an explicit .net or
- * spoken "dot net". Never retarget another host, email or longer word.
+ * heard "Bezella", clipped "Beezill" and misheard "Beezillic" (M-06 daily
+ * 2026-12-28), and consume only an explicit .net or spoken "dot net".
+ * Never retarget another host, email or longer word.
  */
 const brandFix = (text: string) =>
   text.replace(
-    /(^|[^\p{L}\p{M}\p{N}_@./-])(?:bee?[ \t-]?(?:zilla?|zila)|bee?zella)([ \t]+dot[ \t]+net|[ \t]*\.net)?(?![\p{L}\p{M}\p{N}_@-]|[ \t]*\.[\p{L}\p{N}]|[ \t]+dot[ \t]+\p{L})/giu,
+    /(^|[^\p{L}\p{M}\p{N}_@./-])(?:bee?[ \t-]?(?:zilla?|zila|zilli?[ck]?)|bee?zella)([ \t]+dot[ \t]+net|[ \t]*\.net)?(?![\p{L}\p{M}\p{N}_@-]|[ \t]*\.[\p{L}\p{N}]|[ \t]+dot[ \t]+\p{L})/giu,
     (_, before: string, domain?: string) => before + (domain ? "beezilla.net" : "BeeZilla"),
   );
 
