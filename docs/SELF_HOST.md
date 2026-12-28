@@ -73,6 +73,23 @@ npm start
 
 Platform notes: `railway.toml` / `nixpacks.toml` are included for Railway-style deploys. Any host that can run Node 22 + Postgres works.
 
+### Gagarin Cloud
+
+[Gagarin Cloud](https://gagarin.cloud) is a container cloud driven by the `gg` CLI. This repo builds from the root `Dockerfile`, which is what `gg ship` uses, so the production path is one command:
+
+```bash
+curl -fsSL https://gagarin.cloud/install.sh | sh  # install gg
+gg login                                          # link + code; approve in browser
+gg init agent-relay                               # create the project
+gg resource add agent-relay/db postgres           # managed Postgres
+gg ship agent-relay/web:8080                      # build root Dockerfile, push, run
+gg domain add agent-relay/web                     # public HTTPS address
+gg logs agent-relay/web                           # logs (week kept)
+gg status agent-relay                             # what is running
+```
+
+Pass `DATABASE_URL`, `BETTER_AUTH_URL` and `BETTER_AUTH_SECRET` with `gg deploy --env-file` (or the console); migrations run at boot as usual. Commands are quoted from Gagarin's published docs ([gagarin.cloud/llms.txt](https://gagarin.cloud/llms.txt)); the maintainer lab has not run a live Gagarin deploy (no account), so first-time users should follow [their quickstart](https://gagarin.cloud/llms.txt) end to end.
+
 ## Environment reference
 
 | Variable | Required | Purpose |
