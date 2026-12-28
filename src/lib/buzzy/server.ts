@@ -1243,7 +1243,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       await touchSession(sql, turnSessionId, userId);
       req.onText?.(replyText);
       if (surface === "voice") req.speech?.onText?.(replyText);
-      const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText, voiceCompletion, req.voiceName) : null;
+      const read = surface === "voice" && !!req.speech && (await theirVoice.ready()) ? await readAloud(req.speech, replyText, theirVoice.say, req.voiceName) : null;
       // No price on this row: it did not come through the turn's ledgers, and unknown is NULL, never a
       // part of the cost. The model call itself is counted by the usage ledger as every call is.
       await sql`
@@ -1255,6 +1255,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
         reply: replyText,
         subBoards: passed,
         ...(read && !read.spoken && !req.speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
+        ...(theirVoice.off ? { voiceOff: theirVoice.off } : {}),
         sessionId: mintedSessionId ?? undefined,
         context: contextState(estimateTokens([...history, { role: "user", content: message }]) + CONTEXT_TOOL_OVERHEAD_TOKENS, ctxLimit, compacted, droppedCount),
         timings: { extractMs: 0, artMs: 0, llmMs: worded?.latencyMs ?? 0, honchoMs: 0, totalMs: Date.now() - turnStart, ttftMs: null, ttfaMs: null, model: worded?.model || "sub-board", surface, lane: read?.spoken ? "audio" : "text" },
