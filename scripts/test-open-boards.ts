@@ -639,6 +639,32 @@ await ok("the desktop app says sharing works on beezilla.net", async () => {
   assert.equal(r.body.code, "not_available_here");
 });
 
+await ok("a photo on a shared board doesn't say where it was taken: not to look at, not in a copy, and it comes home as it was", async () => {
+  const seg = (m: number, b: Buffer) => { const h = Buffer.from([0xff, m, 0, 0]); h.writeUInt16BE(b.length + 2, 2); return Buffer.concat([h, b]); };
+  const HOME = "50.4452N 104.6189W", exif = seg(0xe1, Buffer.from("Exif\0\0MM\0*\0\0\0\b\0\0GPS " + HOME, "latin1"));
+  const photo = Buffer.concat([Buffer.from([0xff, 0xd8]), exif, seg(0xda, Buffer.alloc(10, 3)), Buffer.from("the drawing", "latin1"), Buffer.from([0xff, 0xd9])]);
+  await person("vic", "Vic"); await person("wen", "Wen");
+  await session("s_vic", "vic", "Garden"); await goOpen("vic");
+  const pic = Number(((await db.query("INSERT INTO buzzy_assets (user_id, sha256, filename, rel_path, content_type, bytes, body) VALUES ('vic', 'vic-photo', 'garden.jpg', 'garden.jpg', 'image/jpeg', $1, $2) RETURNING id", [photo.length, photo])).rows[0] as { id: number }).id);
+  await saveBoard("vic", "s_vic", [card("g1", { kind: "photo", title: "My garden", url: `/api/buzzy/assets/${pic}`, contentType: "image/jpeg" })]);
+  const h = await handleOf("vic"), said = (b: Uint8Array | null) => Buffer.from(b ?? []).toString("latin1");
+  const seen = await readFile(sql, "wen", `${h}/s_vic/files/${pic}`, {});
+  assert.ok(seen.status === 200 && said(seen.body).includes("the drawing") && !said(seen.body).includes("104.6189"), "looked at");
+  const built = (await route("wen", "POST", `${h}/s_vic/build`)).body.build as { id: string; board: string };
+  const copies = (await db.query("SELECT id, body, bytes FROM buzzy_assets WHERE user_id = 'wen'")).rows as Array<{ id: number; body: Uint8Array; bytes: number }>;
+  assert.ok(copies.length === 1 && !said(copies[0]!.body).includes("104.6189") && Number(copies[0]!.bytes) === copies[0]!.body.length, "copied");
+  const mine = (await wb.getWhiteboard(sql, "wen", built.board))!;
+  await saveBoard("wen", built.board, mine.state.cards.map((c) => ({ ...c, title: "My garden in June" })));
+  const sent = await route("wen", "POST", `builds/${built.id}/send`, {});
+  assert.equal(sent.status, 201, JSON.stringify(sent.body));
+  const change = ((await route("vic", "GET", "changes")).body.incoming as Array<{ id: string }>)[0]!.id;
+  assert.equal((await route("vic", "POST", `changes/${change}/accept`)).status, 200);
+  const home = (await wb.getWhiteboard(sql, "vic", "s_vic"))!.state.cards;
+  assert.deepEqual(home.map((c) => [c.title, c.url]), [["My garden in June", `/api/buzzy/assets/${pic}`]], "the better title, on Vic's own photo");
+  assert.equal(((await db.query("SELECT count(*)::int AS n FROM buzzy_assets WHERE user_id = 'vic'")).rows[0] as { n: number }).n, 1, "and no second copy of it in his Library");
+  await setMode(sql, "vic", { mode: "advocate" });
+});
+
 await ok("page links: Advocate and Open may share one (after the question), Lockdown refuses", async () => {
   // Decided 2026-12-23: a link can be made in Advocate too. Until then only Open could.
   assert.equal((await mayShare(sql, "nobody-yet", {})).ok, true);
@@ -722,8 +748,18 @@ await ok("words: plain topic words, common words left out", () => {
 // ── The work on a board, and the hard cases of offers ──────────────────────
 await person("gus", "Gus");
 await person("hal", "Hal");
-const asset = async (user: string, name: string, type: string, bytes: string) =>
-  Number(((await db.query("INSERT INTO buzzy_assets (user_id, sha256, filename, rel_path, content_type, bytes, body) VALUES ($1, md5($2 || $1), $2, $2, $3, $4, $5) RETURNING id", [user, name, type, bytes.length, Buffer.from(bytes)])).rows[0] as { id: number }).id);
+/** A real little file of its kind around some words: what isn't what its label says is not passed on (plainMedia.ts). */
+const madeUp = (type: string, words: string) => {
+  const part = (kind: string, body: string, more: number, extra: string) => { const n = Buffer.alloc(4); n.writeUInt32BE(body.length + more); return n.toString("latin1") + kind + body + extra; };
+  return Buffer.from(type === "image/png" ? "\u0089PNG\r\n\u001a\n" + part("IDAT", words, 0, "sum.") + part("IEND", "", 0, "sum.")
+    : type === "audio/mpeg" ? "\u00ff\u00fb\u0090\u0000" + words
+    : type === "video/mp4" ? part("ftyp", "isom0000", 8, "") + part("mdat", words, 8, "") : words, "latin1");
+};
+const holds = (body: Uint8Array | null | undefined, words: string) => Buffer.from(body ?? []).toString("latin1").includes(words);
+const asset = async (user: string, name: string, type: string, words: string) => {
+  const body = madeUp(type, words);
+  return Number(((await db.query("INSERT INTO buzzy_assets (user_id, sha256, filename, rel_path, content_type, bytes, body) VALUES ($1, md5($2 || $1), $2, $2, $3, $4, $5) RETURNING id", [user, name, type, body.length, body])).rows[0] as { id: number }).id);
+};
 await ok("BZ008: improving a caption while clearing the copied file keeps the owner's work", async () => {
   const file = await asset("partial-owner", "partial.png", "image/png", "KEEP-OWNER-IMAGE");
   await session("s_partial_file", "partial-owner", "Partial file removal regression");
@@ -775,7 +811,7 @@ await ok("the work on a shared board is shown, and only that work", async () => 
   const f = await readFile(sql, "hal", `${gusHandle}/s_gus/files/${gusPic}`, {});
   assert.equal(f.status, 200);
   assert.equal(f.type, "image/png");
-  assert.equal(Buffer.from(f.body!).toString(), "PNGDATA-gus-logo");
+  assert.ok(holds(f.body, "PNGDATA-gus-logo"));
   assert.equal((await readFile(sql, "hal", `${gusHandle}/s_gus/files/${gusPrivate}`, {})).status, 404, "a file that is not on a shared board");
   assert.equal((await readFile(sql, "hal", `${gusHandle}/s_gus/files/${gusPage}`, {})).status, 404, "a page or script is never served");
   await setMode(sql, "gus", { mode: "advocate" });
@@ -818,7 +854,7 @@ await ok("a shared board shows itself with a picture that is on it, and only whi
   assert.equal((await of("s_joy_video")).video, file("s_joy_video", walk), "no picture: its video");
   assert.ok(!("picture" in (await of("s_joy_words"))) && !("video" in (await of("s_joy_words"))), "words only: neither");
   const rel = (url: string) => url.replace("/api/buzzy/open-boards/", "");
-  assert.equal(Buffer.from((await readFile(sql, "hal", rel(file("s_joy", poster)), {})).body!).toString(), "PNGDATA-joy-poster");
+  assert.ok(holds((await readFile(sql, "hal", rel(file("s_joy", poster)), {})).body, "PNGDATA-joy-poster"));
 
   await person("kim", "Kim");
   // Plainly work: one that the rules can't place is left out of what is compared (privacySort.ts).
@@ -852,7 +888,7 @@ await ok("building on it copies the work into the builder's own account, once", 
   assert.ok(m, String(pic.url));
   const row = (await db.query("SELECT user_id, body FROM buzzy_assets WHERE id = $1", [Number(m![1])])).rows[0] as { user_id: string; body: Uint8Array };
   assert.equal(row.user_id, "hal");
-  assert.equal(Buffer.from(row.body).toString(), "PNGDATA-gus-logo");
+  assert.ok(holds(row.body, "PNGDATA-gus-logo"));
   assert.equal(copy.state.cards.find((c) => c.id === "g3")!.url, "", "the page shows by name only");
   const again = await route("hal", "POST", `${gusHandle}/s_gus/build`, {});
   assert.equal(again.status, 200);
@@ -932,7 +968,7 @@ await ok("BZ009: exactly the count limit copies every file, including repeated r
     const match = /^\/api\/buzzy\/assets\/(\d+)$/.exec(String(urls.get(`f${i}`)));
     assert.ok(match, `file ${i} is attached`);
     const rows = (await db.query("SELECT body FROM buzzy_assets WHERE user_id = 'limit-builder' AND id = $1", [Number(match[1])])).rows as { body: Uint8Array }[];
-    assert.equal(Buffer.from(rows[0]!.body).toString(), `picture-${i}`);
+    assert.ok(holds(rows[0]!.body, `picture-${i}`));
   }
   assert.equal(urls.get("unsafe"), "", "unsupported files still show by name only");
   assert.equal(urls.get("missing"), "", "missing files still show by name only");
@@ -1142,7 +1178,7 @@ const checkMediaConflict = async (f: Awaited<ReturnType<typeof mediaOffer>>, url
   const id = Number(String(suggestion.url).split("/").pop());
   const file = (await db.query("SELECT user_id, body FROM buzzy_assets WHERE id = $1", [id])).rows[0] as { user_id: string; body: Uint8Array };
   assert.equal(file.user_id, "media-owner", "suggested file is copied to the owner");
-  assert.equal(Buffer.from(file.body).toString(), `${f.name}: suggestion`);
+  assert.ok(holds(file.body, `${f.name}: suggestion`));
   const history = await db.query("SELECT state FROM buzzy_whiteboard_versions WHERE user_id = $1 AND session_id = $2 AND rev = $3", ["media-owner", f.board, changed.rev]);
   assert.deepEqual((history.rows[0]!.state as wb.WhiteboardState).cards, changed.state.cards, "history keeps the owner's newer work too");
 };
@@ -1173,7 +1209,7 @@ await ok("BZ003: unchanged media can still improve in place, including a later o
     assert.equal(after.state.cards[0]!.id, "media");
     const id = Number(String(after.state.cards[0]!.url).split("/").pop());
     const file = (await db.query("SELECT body FROM buzzy_assets WHERE id = $1 AND user_id = $2", [id, "media-owner"])).rows[0] as { body: Uint8Array };
-    assert.equal(Buffer.from(file.body).toString(), `${f.name}: suggestion`);
+    assert.ok(holds(file.body, `${f.name}: suggestion`));
     assert.equal((await route("media-builder", "POST", `builds/${f.build.id}/send`, {})).body.code, "nothing_to_send");
     if (round === 0) {
       const copy = (await wb.getWhiteboard(sql, "media-builder", f.build.board))!;
@@ -1221,7 +1257,7 @@ await ok("new work in an offer: the owner can look at it, and Accept copies it t
   assert.deepEqual(full.added.map((c) => c.title), ["night-sign.png"], "only the new work");
   assert.equal(full.added[0]!.fileUrl, `/api/buzzy/open-boards/changes/${sent.id}/files/${halPic}`);
   const f = await readFile(sql, "gus", `changes/${sent.id}/files/${halPic}`, {});
-  assert.equal(Buffer.from(f.body!).toString(), "PNGDATA-hal-night");
+  assert.ok(holds(f.body, "PNGDATA-hal-night"));
   assert.equal((await readFile(sql, "eve", `changes/${sent.id}/files/${halPic}`, {})).status, 404, "nobody else");
   assert.equal((await readFile(sql, "gus", `changes/${sent.id}/files/${gusPrivate}`, {})).status, 404, "only files in the offer");
   assert.equal((await route("gus", "POST", `changes/${sent.id}/accept`)).status, 200);
@@ -1408,7 +1444,7 @@ await ok("signed in: the list answers, on Advocate", async () => {
   const owner = "owner-" + Date.now();
   const handle = "oh_" + "b".repeat(20);
   const song = (await real`INSERT INTO buzzy_assets (user_id, sha256, filename, rel_path, content_type, bytes, body)
-    VALUES (${owner}, ${"sha-" + owner}, 'tune.mp3', 'tune.mp3', 'audio/mpeg', 10, ${Buffer.from("0123456789")}) RETURNING id`)[0] as { id: number };
+    VALUES (${owner}, ${"sha-" + owner}, 'tune.mp3', 'tune.mp3', 'audio/mpeg', 14, ${madeUp("audio/mpeg", "0123456789")}) RETURNING id`)[0] as { id: number };
   await real`INSERT INTO buzzy_sessions (id, user_id, title) VALUES ('s_song', ${owner}, 'Shop jingle')`;
   const songBoard = wb.cleanWhiteboard({ v: 2, cards: [card("t1", { kind: "audio", title: "tune.mp3", url: `/api/buzzy/assets/${song.id}`, contentType: "audio/mpeg" })], links: [], view: { x: 0, y: 0, z: 1 } });
   await wb.saveWhiteboard(real, owner, "s_song", songBoard as wb.CleanBoard, null);
@@ -1418,10 +1454,10 @@ await ok("signed in: the list answers, on Advocate", async () => {
   assert.equal(whole.status, 200);
   assert.equal(whole.headers.get("accept-ranges"), "bytes");
   assert.equal(whole.headers.get("x-content-type-options"), "nosniff");
-  assert.equal(await whole.text(), "0123456789");
-  const piece = await app.fetch(new Request(url, { headers: { host: "127.0.0.1:8090", cookie, range: "bytes=2-5" } }));
+  assert.ok(holds(new Uint8Array(await whole.arrayBuffer()), "0123456789"));
+  const piece = await app.fetch(new Request(url, { headers: { host: "127.0.0.1:8090", cookie, range: "bytes=6-9" } }));
   assert.equal(piece.status, 206);
-  assert.equal(piece.headers.get("content-range"), "bytes 2-5/10");
+  assert.equal(piece.headers.get("content-range"), "bytes 6-9/14");
   assert.equal(await piece.text(), "2345");
   const tail = await app.fetch(new Request(url, { headers: { host: "127.0.0.1:8090", cookie, range: "bytes=-3" } }));
   assert.equal(await tail.text(), "789");

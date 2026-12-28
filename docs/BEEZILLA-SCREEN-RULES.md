@@ -517,6 +517,8 @@ what you know with a company or a group of people."
 
 1. Each way works by itself. Sharing one board never needs Open, and choosing Open is a choice about everything.
 2. Each asks first and says what will be seen, and by whom. Stopping works at once.
+   The page behind a QR code shows the board's pictures, songs and videos themselves, not their file names, and
+   never where a photo was taken (`src/lib/buzzy/plainMedia.ts`).
 3. Lockdown stops all three.
 4. Privacy is a setting, so its button does not belong on a board (owner, 2026-12-24: "that advocate button is
    going to the settings. So you choose your general setting. Then you can open up a particular board using the
@@ -533,7 +535,7 @@ From about 550 searches on Miro and node-based AI canvases (2026-11-18).
 
 1. Corners, not clutter: tools in a slim column on the left; zoom, fit and the
    shortcut list bottom-right; the conversation on the right where nothing covers it.
-2. Moving around: Space-drag, middle-drag, right-button drag, the Hand tool (H) or a
+2. Moving around: Space-drag, middle-drag, right-button drag (from anywhere, over a card too), the Hand tool (H) or a
    two-finger scroll pans — a scroll only once the board has been pressed; until then it
    scrolls the page past the board ([decision](decisions/the-wheel-scrolls-the-page-until-the-board-is-pressed.md)).
    Shift + scroll moves it sideways; the arrow keys move it when nothing is selected.
@@ -547,8 +549,14 @@ From about 550 searches on Miro and node-based AI canvases (2026-11-18).
    files, links and words from elsewhere paste too), Alt/Option + drag moves a copy,
    Alt/Option + an arrow puts a copy beside, Shift + drag keeps a move straight, Ctrl/⌘ + G
    groups in an area (Shift: takes it away), ] or Page Up / [ or Page Down for front and back.
-   A right-click shows what can be done there (on a card, or on empty board); like every
-   pop-up it closes with a choice, its X or Esc, never on a press outside it.
+   **The right button only moves the board; it never opens a menu**, held or clicked, on a card or beside it
+   ([decision](decisions/the-right-button-only-moves-the-board.md)). What can be done with a card is behind the
+   three dots in its own top-right corner, there all the time; zoomed out, where they would be too small to press, they
+   come up as big as ever when you point at the card, and they are in the bar of what is chosen (on a phone always
+   there). The menu key and Shift + F10 open it too. The board's own (paste,
+   select all, fit) is behind the dots at the end of the zoom bar. Three dots are a thing's own menu everywhere; the
+   gear is BeeZilla's settings. Like every pop-up the menu closes with a choice, its X or Esc, never on a press
+   outside it, and it stays beside its card while the board moves.
 4. A small floating bar over a selection holds what can be done with it — here
    Create recipe and Remove — and hides while you drag so it never blocks a neighbour.
 5. Tools come in groups, the way Photoshop's do (owner, 2026-12-05;

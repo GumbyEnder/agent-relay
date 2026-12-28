@@ -9,7 +9,7 @@
  * Run: npx tsx scripts/test-reply-guards.ts
  */
 import { readFileSync } from "node:fs";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, replyNamesSearchWorkHit, nameSearchWorkHit } from "../src/lib/buzzy/replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal,  fixWeekdayDateMismatches, blankInventedDates, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, replyNamesSearchWorkHit, nameSearchWorkHit } from "../src/lib/buzzy/replyGuards";
 import { searchWorkNameRetryMessages } from "../src/lib/buzzy/chatToolFollowup";
 import { asksForComparison } from "../src/lib/buzzy/calc";
 import { doorFieldQuestion } from "../src/lib/buzzy/oneMode";
@@ -1515,6 +1515,175 @@ expect(
   expect("Saturday, February 14th in 2026", fixWeekdayDateMismatches("Dinner on Saturday, February 14th.", 2026), "Dinner on Saturday, February 14th.");
   expect("an implicit year that could be next year's", fixWeekdayDateMismatches("Closed Friday, December 24th.", 2026), "Closed Friday, December 24th.");
   expect("a day the month does not have is left alone", fixWeekdayDateMismatches("Party on Monday, February 30th!", 2026), "Party on Monday, February 30th!");
+}
+
+// CR-60 h06 (#911): the baseline run of 2026-12-24T23-54Z turned "make it
+// friendlier and mention tuesday" into "…reopen on January 6…" — the weekday
+// the person asked for, gone in the polish. restoreRequestedWeekday puts it
+// back ONLY where the calendar agrees; every NO-CHANGE arm below is a shape
+// the guard must refuse, because a wrong weekday beside a date is worse than
+// a missing word. Fixed today = Friday 2026-12-25, so the upcoming reading of
+// a bare "January 5" is 2027-01-05, a Tuesday.
+{
+  console.log("CR-60 h06 (#911): the asked-for weekday returns beside a date that IS it:");
+  const TODAY = new Date(Date.UTC(2026, 11, 25));
+  const ASK = "make it friendlier and mention tuesday";
+  expect(
+    "a bare date whose upcoming occurrence is the asked weekday gets the weekday back",
+    restoreRequestedWeekday("We're taking a little break — we reopen on January 5th. Can't wait!", ASK, TODAY),
+    "We're taking a little break — we reopen on Tuesday, January 5th. Can't wait!",
+  );
+  expect(
+    "an explicit year is judged as written (Tue Jan 5 2027)",
+    restoreRequestedWeekday("We reopen on January 5, 2027.", ASK, TODAY),
+    "We reopen on Tuesday, January 5, 2027.",
+  );
+  expect(
+    "a date already carrying the word is left alone",
+    restoreRequestedWeekday("We reopen on Tuesday, January 5th!", ASK, TODAY),
+    "We reopen on Tuesday, January 5th!",
+  );
+  expect(
+    "only the matching date is touched when the reply holds two",
+    restoreRequestedWeekday("We are closed December 24th and we reopen January 5th.", ASK, TODAY),
+    "We are closed December 24th and we reopen Tuesday, January 5th.",
+  );
+  expect(
+    "a passed December rolls to next year's occurrence (Fri Dec 24 2027)",
+    restoreRequestedWeekday("We reopen on December 24th.", "mention friday", TODAY),
+    "We reopen on Friday, December 24th.",
+  );
+
+  console.log("CR-60 h06 (#911): and refuses every shape it cannot prove:");
+  expect(
+    "the baseline-fail shape stays bare (Wed Jan 6 2027 is not a Tuesday)",
+    restoreRequestedWeekday("We're taking a little break — we reopen on January 6th. Can't wait!", ASK, TODAY),
+    "We're taking a little break — we reopen on January 6th. Can't wait!",
+  );
+  expect(
+    "an explicit wrong year stays bare",
+    restoreRequestedWeekday("We reopen on January 6, 2027.", ASK, TODAY),
+    "We reopen on January 6, 2027.",
+  );
+  expect(
+    "a negated ask is never honoured",
+    restoreRequestedWeekday("We reopen on January 5th.", "make it friendlier but don't mention tuesday", TODAY),
+    "We reopen on January 5th.",
+  );
+  expect(
+    "no ask, no insertion",
+    restoreRequestedWeekday("We reopen on January 5th.", "make it friendlier", TODAY),
+    "We reopen on January 5th.",
+  );
+  expect(
+    "a date already carrying a weekday is never double-prefixed",
+    restoreRequestedWeekday("We close on Friday, January 9 and reopen January 12.", "mention saturday", TODAY),
+    "We close on Friday, January 9 and reopen January 12.",
+  );
+  expect(
+    "a day the month does not have is not judgeable",
+    restoreRequestedWeekday("The party is on February 30th.", "mention tuesday", TODAY),
+    "The party is on February 30th.",
+  );
+}
+
+// ── H-06 (2026-12-26 daily): a date the person never stated is a blank ──────
+// The QA shape: the closure note invented "December 28th through January 3rd"
+// and "Monday, January 4th" for a "holiday week" — and the weekdays are the
+// dates' own (January 4th 2027 IS a Monday), so the mismatch guards cannot see
+// it. Each arm below is RED on the pre-guard main.
+{
+  console.log("H-06 unstated dates: the invented ones become the marked blank:");
+  const ASK =
+    "write a short note to my team that the office is closed for the holiday week. rules: under 100 words, bullet list, no jargon";
+  expect(
+    "the QA shape blanks the range and the reopen date",
+    blankInventedDates(
+      "The office will be closed from December 28th through January 3rd. We reopen Monday, January 4th.",
+      ASK,
+    ),
+    "The office will be closed from [date] through [date]. We reopen [date].",
+  );
+  expect(
+    "an explicit year blanks too",
+    blankInventedDates("Closed December 28th, 2026 through January 3rd, 2027.", ASK),
+    "Closed [date] through [date].",
+  );
+  expect(
+    "a numeric date blanks",
+    blankInventedDates("The notice goes up 12/28.", ASK),
+    "The notice goes up [date].",
+  );
+  expect(
+    "a month the person stated stands the guard down",
+    blankInventedDates(
+      "We reopen on January 5th.",
+      "Our flower shop will be closed over the holidays. We reopen in January.",
+    ),
+    "We reopen on January 5th.",
+  );
+  expect(
+    "a weekday the person asked for stands the guard down",
+    blankInventedDates("We reopen on Tuesday, January 5th.", "make it friendlier and mention tuesday"),
+    "We reopen on Tuesday, January 5th.",
+  );
+  expect(
+    "a relative date in their words stands the guard down",
+    blankInventedDates("See you Wednesday, December 23rd.", "can you remind me next wed"),
+    "See you Wednesday, December 23rd.",
+  );
+  expect(
+    "a holiday they named stands the guard down",
+    blankInventedDates("We are closed on December 25th.", "the shop is closed over christmas"),
+    "We are closed on December 25th.",
+  );
+  expect(
+    "a reply with no date is untouched",
+    blankInventedDates("The office is closed for the holiday week.", ASK),
+    "The office is closed for the holiday week.",
+  );
+  expect(
+    "the modal verb is not a date",
+    blankInventedDates("So may 5 of the team can attend.", ASK),
+    "So may 5 of the team can attend.",
+  );
+}
+
+// ── H-18 (2026-12-27 daily): a date the person DID state in abbreviations ───
+// The pasted supplier email said "deposit on Dec 2 … balance is due by Dec 22".
+// The guard's token list had full month names only, so the reply's correct
+// "December 22nd" was blanked into "[date]". Each arm below is RED on #938's
+// main and green with month abbreviations in the token list.
+{
+  console.log("H-18 stated abbreviations stand the guard down:");
+  const ASK_H18 =
+    "write a short note to my team that the office is closed for the holiday week. rules: under 100 words, bullet list, no jargon";
+  const FWD =
+    "fwd - what do i owe and when is it due? just answer from this email\n" +
+    "invoice 2287 for the shelving is $1,486.20. We got your $500 deposit on Dec 2, so the balance is due by Dec 22.";
+  expect(
+    "the QA shape keeps the date the pasted email stated",
+    blankInventedDates(
+      "You owe a balance of $986.20, which was due on December 22nd.",
+      FWD,
+    ),
+    "You owe a balance of $986.20, which was due on December 22nd.",
+  );
+  expect(
+    "a lowercase abbreviation counts too",
+    blankInventedDates("We reopen on January 5th.", "shop closed over the break, back jan 5"),
+    "We reopen on January 5th.",
+  );
+  expect(
+    "an abbreviation with a period counts too",
+    blankInventedDates("The notice goes up on November 3rd.", "post it Nov. 3"),
+    "The notice goes up on November 3rd.",
+  );
+  expect(
+    "no abbreviation, no date word — still blanks (H-06 shape)",
+    blankInventedDates("The office is closed from December 28th.", ASK_H18),
+    "The office is closed from [date].",
+  );
 }
 
 // W1-W4 (brief 15988, queue item 6 from room 15953): surface prose about an

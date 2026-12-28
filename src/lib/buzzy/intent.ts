@@ -736,10 +736,15 @@ export function isImageRequest(
   // "draw me a duck" — the noun is the subject, not the object of "of".
   if (/\b(draw|paint|sketch|illustrate)\s+(me\s+)?(a|an|the|some)\b[^.\n]{0,60}/i.test(m)) return true;
 
-  // Follow-up scene description inside an image conversation.
+  // Follow-up scene description inside an image conversation. A book talks about its pictures all the time
+  // ("Pictures aren't coming through right now", "With pictures: $2.50"): that is no image conversation.
+  // Live, 26 December 2026: "I'd like an audiobook of Jonah someday, but I'm not sure yet" drew a picture.
+  const BOOK = /\b(?:audio|video)[\s-]?books?\b|\bscenes? made\b|\bcharacter sheets?\b|\bWith pictures, the camera\b/i;
+  if (BOOK.test(m)) return false;
   const recent = (opts?.history ?? [])
     .slice(-4)
     .map((h) => String(h?.content ?? ""))
+    .filter((h) => !BOOK.test(h))
     .join("\n");
   if (!recent || !/\b(image|picture|pictures|draw|drawing|illustrat\w*|sketch\w*|render\w*|artwork|visual)\b/i.test(recent)) return false;
   const trimmed = m.trim();

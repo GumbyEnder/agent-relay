@@ -26,11 +26,13 @@
 
 import { asksToReadTable } from "./tableRead";
 import { asksToOpenItem } from "./openItem";
+import { forbidsTheWeb, needsWebLookup } from "./voiceTools";
+import { asksForComparison, numericAmountsIn } from "./calc";
+import { urlsIn } from "./replyGuards";
+
 // forbidsTheWeb lives in voiceTools (this module imports it — the reverse
 // would be a cycle) and is re-exported here so every reader of the web
 // decision keeps one import site.
-import { forbidsTheWeb, needsWebLookup } from "./voiceTools";
-
 export { forbidsTheWeb };
 
 /** A note that was asked to be written from research ("save the current price…"). */
@@ -516,6 +518,19 @@ export function needsWebPrepass(opts: WebPrepassInput): boolean {
   // quoted a BTC price from memory. `asksTheLiveWorldThisTurn` already knows the
   // turn is about a changing number; it should not need the other gate to agree.
   if (asksTheLiveWorldThisTurn(opts.message)) return true;
+  // #921 (H-02): a quote comparison whose every figure is already in the message
+  // asks nothing of the live world. The tool loop already withdraws the web tools
+  // on exactly these turns (server.ts: compareLegs + selfContainedComparison,
+  // H-10); the pre-pass has to agree, or it spends web_search + read_web_page
+  // before the loop ever starts. A live-world ask has already returned true
+  // above, so this is the loop's ruling made one gate earlier.
+  if (
+    asksForComparison(opts.message) &&
+    numericAmountsIn(opts.message) >= 2 &&
+    urlsIn(opts.message).length === 0
+  ) {
+    return false;
+  }
   return (
     needsWebLookup(opts.message, opts.earlierAsks ?? []) ||
     (opts.wantsLibraryFile && RESEARCH_WORDS.test(opts.message))

@@ -140,6 +140,9 @@ for (const f of files.filter((x) => !/^(buttons\.js|options-data\.js)$/.test(x))
   }
 }
 
+// A sign drawn as filled shapes is black unless it is told its colour, and black on black is nothing (24 pages had it).
+check("the three dots beside an agent take their button's colour", /\.bzag-more svg \{[^}]*fill: currentColor/.test(read("agents.css")));
+
 // ── 5. panels ────────────────────────────────────────────────────────────────────────────
 // "the top left corner and the bottom right corner are cut. They're not just cut off, but the actual line, the box around it follows that cut"
 const cut = /\.bz-cut, \.bz-cut-box \{\s*clip-path: polygon\(([^;]*)\);/.exec(shapes);
@@ -149,7 +152,7 @@ check("the line round it follows the cut", /\.bz-cut-box::after \{[\s\S]*?polygo
 const panels = (/:where\(([^{}]*)\) \{\s*--c: var\(--bz-cut, 14px\);/.exec(shapes) || ["", ""])[1].split(",").map((s) => s.trim());
 check("one list says which boxes are panels", panels.length > 90, String(panels.length));
 for (const [what, sel] of Object.entries({ "Inspiration's cards": ".insp-card", "Orchestrate's nodes": ".pal-item", "the Library's cards": ".fw-card", "the board's floating bars": ".wb-toolbar", "the bar over chosen cards": ".wb-selbar",
-  "what is said in Talk": ".bubble", "a finished file in Talk": ".file-card", "Code Monkey's steps": ".bzcm-slice", "the search window": ".bz-results", "the window you buy a recipe in": ".bz-modal" }))
+  "what is said in Talk": ".bubble", "a finished file in Talk": ".file-card", "Code Monkey's steps": ".bzcm-slice", "the search window": ".bz-results", "the window you buy a recipe in": ".bz-modal", "the window of your companies": "#bzCoWindow" }))
   check(`${what} are panels`, panels.includes(sel) || new RegExp(`${sel.slice(1)} bz-cut-box`).test(files.filter((f) => /\.(js|html)$/.test(f)).map(read).join("\n")), sel);
 
 console.log(failed ? `\n${failed} of ${failed + passed} checks failed` : `buttons: ${passed} checks passed`);

@@ -147,6 +147,16 @@ async function main() {
     eq((await sql.query(`SELECT pinned_at FROM buzzy_sessions WHERE id='a_other_user'`))[0]!.pinned_at, null);
   });
 
+  // Owner, 26 December 2026: "why 0 videos in my beezilla history then?"
+  await ok("a conversation that made a book is under Videos; one with only an open price is not", async () => {
+    for (const id of ["v_book", "v_offer", "v_song"]) { await session(id); await sql.query(`UPDATE buzzy_sessions SET category = 'music' WHERE id = $1`, [id]); }
+    const book = (id: string, sid: string, data: string) => sql.query(`INSERT INTO buzzy_video_books (id, user_id, session_id, data) VALUES ($1, $2, $3, $4::jsonb)`, [id, U, sid, data]);
+    await book("vb_listtest1", "v_book", "{}");
+    await book("vb_listtest2", "v_offer", '{"offer": {"ways": []}}');
+    const kinds = Object.fromEntries((await listSessions(sql, { userId: U })).filter((r) => String(r.id).startsWith("v_")).map((r) => [String(r.id), pinFields(r).category]));
+    eq([kinds.v_book, kinds.v_offer, kinds.v_song], ["video", "music", "music"]);
+  });
+
   // The summariser (no model key here, so the fallback runs).
   await ok("summarizer: keyword category + derived title, never a custom title", async () => {
     await session("m_auto", { first: "Please schedule a meeting for tomorrow. Thanks" });

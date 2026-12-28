@@ -35,7 +35,7 @@ import { H3 } from "h3";
 import * as wb from "../src/lib/buzzy/whiteboards";
 import {
   MAX_LIVE_SHARES, MAX_SNAPSHOT_BYTES, NOT_INCLUDED, TOKEN_RE,
-  pageShareRoute, publicHeaders, readPublicPage, renderSharedPage,
+  pageShareRoute, publicFileHeaders, publicHeaders, readPublicFile, readPublicPage, renderSharedPage,
 } from "../src/lib/buzzy/pageShare";
 import { deleteAccountData, DELETION_STATEMENTS } from "../src/lib/buzzy/portability";
 import type { Sql } from "../src/lib/db";
@@ -325,6 +325,48 @@ await ok("nor does \"How it works\", and neither it nor its lines are counted", 
   assert.ok(!/Moosomin|How it works/.test((await readPublicPage(sql, token)).html));
   const kept = await db.query("SELECT snapshot::text AS t FROM buzzy_page_shares WHERE token = $1", [token]);
   assert.ok(!/Moosomin|How it works/.test((kept.rows[0] as { t: string }).t), "nor is it in the copy that is kept");
+});
+
+await ok("its pictures, songs and videos are on the page, and only those: not another file, not without the link", async () => {
+  const { PNG } = await import("pngjs");
+  const png = PNG.sync.write(Object.assign(new PNG({ width: 2, height: 2 }), {}));
+  const store = async (user: string, type: string, body: Buffer) => Number(((await db.query("INSERT INTO buzzy_assets (user_id, sha256, filename, rel_path, content_type, bytes, body) VALUES ($1, $2, 'f', 'f', $3, $4, $5) RETURNING id",
+    [user, "sha-" + Math.random(), type, body.length, body])).rows[0] as { id: number }).id);
+  const [pic, song, doc, other, hers] = [await store("u7", "image/png", png), await store("u7", "audio/mpeg", Buffer.from("\u00ff\u00fb\u0090\u0000la la la", "latin1")), await store("u7", "application/pdf", Buffer.from("%PDF secret")), await store("u7", "image/png", png), await store("u8", "image/png", png)];
+  const at = (id: number) => `/api/buzzy/assets/${id}`;
+  await saveBoard("u7", "talk", [
+    card("p1", { kind: "photo", title: "shop-window.png", url: at(pic), contentType: "image/png" }), card("p2", { kind: "photo", title: "The window <again>", url: at(pic), contentType: "image/png" }),
+    card("s1", { kind: "audio", title: "Folk / banjo", url: at(song), contentType: "audio/mpeg" }), card("d1", { kind: "document", title: "Plan.pdf", url: at(doc), contentType: "application/pdf" }),
+    card("w1", { kind: "person", title: "Aunt Rose", url: at(other), contentType: "image/png" }), card("x1", { kind: "photo", title: "not hers", url: at(hers), contentType: "image/png" }),
+  ]);
+  const pre = await route("u7", "GET", "preview", undefined, "board=talk");
+  assert.equal((pre.body.includes as Array<{ detail: string }>)[0]!.detail, "5 cards, with 1 picture and 1 song", "the window counts them, the same picture once");
+  assert.match(NOT_INCLUDED.join(), /3D models, documents, other files and drawings/);
+  const share = (await route("u7", "POST", "", { board: "talk", confirm: true })).body.share as { id: string; url: string };
+  const token = tokenOf(share.url), { html } = await readPublicPage(sql, token);
+  assert.ok(html.includes(`<img src="/buzzy/p/${token}/files/${pic}" alt="shop-window.png"`) && html.includes(`<audio controls preload="none" src="/buzzy/p/${token}/files/${song}"`));
+  assert.ok(!html.includes("<h3>shop-window.png") && html.includes("The window &lt;again&gt;"), "a file's name says nothing under the picture itself; a real name stays, as text");
+  const file = async (t: string, id: number) => await readPublicFile(sql, t, id);
+  const f = (await file(token, pic))!;
+  assert.ok(f.type === "image/png" && f.searchBlocked && Buffer.compare(Buffer.from(f.body), png) === 0);
+  assert.equal((await file(token, song))!.type, "audio/mpeg");
+  for (const [what, id] of [["a document", doc], ["what is on Who it serves", other], ["somebody else's file", hers], ["no file at all", 999999]] as const) assert.equal(await file(token, id), null, what);
+  assert.equal(await file("ps_" + "x".repeat(43), pic), null, "another address opens nothing");
+  assert.match(publicFileHeaders(f)["x-robots-tag"]!, /noindex/);
+  assert.match(publicFileHeaders(f)["content-security-policy"]!, /default-src 'none'; sandbox/);
+  assert.match(publicHeaders(200, true)["content-security-policy"]!, /default-src 'none'; img-src 'self'; media-src 'self'/);
+  // Added to the board later: private until the copy is updated.
+  await saveBoard("u7", "talk", [card("p1", { kind: "photo", title: "shop-window.png", url: at(pic), contentType: "image/png" }), card("o1", { kind: "photo", title: "new", url: at(other), contentType: "image/png" })]);
+  assert.equal(await file(token, other), null, "what is added later stays private");
+  await mode("u7", "lockdown");
+  assert.equal(await file(token, pic), null, "in Lockdown no file opens either");
+  await mode("u7", "open");
+  assert.ok(await file(token, pic));
+  await db.query("DELETE FROM buzzy_assets WHERE id = $1", [song]);
+  assert.equal(await file(token, song), null, "one thrown out of the Library is gone from the page at once");
+  assert.equal(publicFileHeaders(f)["x-frame-options"], "DENY");
+  await route("u7", "DELETE", share.id);
+  assert.equal(await file(token, pic), null, "stopping the page stops its files");
 });
 
 await ok("a page too big to read is refused", async () => {

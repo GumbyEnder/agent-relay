@@ -26,6 +26,8 @@
  */
 import { voiceMinutePrice } from "./voiceModel";
 
+import { ordersABook, ordersAVideo } from "./videoBookWords";
+
 // ── Words that ask for one ────────────────────────────────────────────────────────────────────
 
 export type BookFormat = "audiobook" | "videobook" | "mixed" | "movie";
@@ -37,6 +39,10 @@ export interface BookAsk {
   topic: string;
   /** The form their words lean to, when they say one. */
   wants: BookFormat | null;
+  /** The words name one but may not order it: the model decides, and without its yes nothing is made. */
+  unclear?: boolean;
+  /** "A video about <subject>": it can be a short clip as well, so the model is asked which (bookOrClip). */
+  maybeClip?: boolean;
 }
 
 const SURE_WORDS: Array<[RegExp, BookFormat | null]> = [
@@ -53,7 +59,7 @@ const SURE_WORDS: Array<[RegExp, BookFormat | null]> = [
 
 /** "the book of Ezekiel", "Ezekiel chapter 1", "Psalm 23" made into something to watch or hear. */
 const NAMED_TEXT = /\b(?:the\s+(?:whole\s+|entire\s+)?book\s+of\s+[A-Z][a-z]+|(?:psalms?|proverbs|genesis|exodus|isaiah|jeremiah|ezekiel|daniel|revelation|john|luke|mark|matthew|acts|romans)\s+(?:chapter\s+)?\d{1,3})\b/i;
-const MAKE = /\b(?:make|create|do|produce|build|turn|render|generate|give me|i want|i'd like|we need|can you|could you|let'?s)\b/i;
+const MAKE = /\b(?:make|create|do|produce|build|turn|render|generate|give me|(?:i|we) (?:want|need)|(?:i|we)['’]d like|can you|could you|let['’]?s)\b/i;
 const WATCH_OR_HEAR = /\b(?:video|watch|movie|film|audio|listen|narrat\w*|read(?:\s+it)?\s+aloud|voice[sd]?|pictures?|images?)\b/i;
 /** "a video on the end of the Roman Republic" — a subject, not a scene to film: maybe a book. */
 const VIDEO_ON = /\b(?:a|an|the)\s+(?:long\s+|short\s+|full\s+)?(?:video|film|movie)\s+(?:on|about|covering|explaining|telling)\s+(.{6,})/i;
@@ -83,21 +89,24 @@ export function videoBookAsk(message: string): BookAsk | null {
   if (!text || text.length > 4000) return null;
   // A question about them ("how do audiobooks work?", "what is a video book?") is a conversation,
   // not an order — the same rule as the video lane (intent.ts videoAsk). "Can you make…" still asks.
-  if (/^\s*(?:how|what|why|where|when|which|who|whose)\b/i.test(text) ||
-      /^\s*(?:is|are|was|were|does|do|did|should)\s+(?:you|i|we|they|it|he|she|there|this|that|these|those|audio\s?books?|video\s?books?)\b/i.test(text)) return null;
-  // "Tell me about audiobooks", "I watched a great documentary": talk, not an order.
-  const talk = /^\s*(?:tell me about|i (?:just |really )?(?:watched|saw|heard|listened to|read|liked?|loved?|enjoy(?:ed)?)\b)/i;
-  if (talk.test(text) && !MAKE.test(text.replace(/^\s*tell me about\s*/i, ""))) return null;
+  // It costs money, so the sentence has to ask for one to be made (videoBookWords.ts).
+  const named = SURE_WORDS.some(([re]) => re.test(text));
+  const order = named ? ordersABook(text) : "yes";
+  if (order === "no") return null;
+  if (!named && /^\s*(?:how|what|why|where|when|which|who|whose|is|are|was|were|does|did|has|had|(?:do|should)\s+(?:you|i|we|they|it|he|she|there|this|that|these|those))\b/i.test(text)) return null;
   for (const [re, wants] of SURE_WORDS) {
-    if (re.test(text)) return { sure: true, topic: topicOf(text), wants: soundOnlyAsked(text) ? "audiobook" : wants };
+    if (re.test(text)) return { sure: order === "yes", topic: topicOf(text), wants: soundOnlyAsked(text) ? "audiobook" : wants, ...(order === "maybe" ? { unclear: true } : {}) };
   }
+  const wish = ordersAVideo(text);
+  if (wish === "no") return null;
+  const read = wish === "maybe" ? { unclear: true } : {};
   if (NAMED_TEXT.test(text) && MAKE.test(text) && WATCH_OR_HEAR.test(text)) {
     // Sound only when they say so, or when they ask to listen and mention nothing to see.
     const listen = /\b(?:audio|listen)\b/i.test(text) && !/\b(?:video|watch|pictures?|images?|illustrat\w*|visuals?)\b/i.test(text);
-    return { sure: true, topic: topicOf(text), wants: soundOnlyAsked(text) || listen ? "audiobook" : "videobook" };
+    return { sure: wish === "yes", topic: topicOf(text), wants: soundOnlyAsked(text) || listen ? "audiobook" : "videobook", ...read };
   }
   const on = VIDEO_ON.exec(text);
-  if (on && MAKE.test(text)) return { sure: false, topic: on[1]!.replace(/[.?!]+$/, "").trim(), wants: null };
+  if (on && MAKE.test(text)) return { sure: false, maybeClip: true, topic: on[1]!.replace(/[.?!]+$/, "").trim(), wants: null, ...read };
   return null;
 }
 
@@ -187,6 +196,9 @@ export interface FormatEstimate {
   minutes: number;
 }
 
+/** Clips are made and paid for in whole lengths (4, 6 or 8 seconds): a picture's time on screen takes the longest. */
+export const CLIP_SECONDS = 8;
+
 const FORMAT_ORDER: BookFormat[] = ["audiobook", "videobook", "mixed", "movie"];
 const FORMAT_LABEL: Record<BookFormat, { label: string; what: string }> = {
   audiobook: { label: "Audiobook", what: "voices and music, no pictures" },
@@ -211,14 +223,14 @@ export function estimateFormats(
   const sheets = Math.min(14, Math.max(1, Math.round(spec.characters ?? 3)) + Math.max(0, Math.round(spec.objects ?? 1)));
   const sound = minutes * (prices.voicePerMinute + prices.musicPerMinute) + minutes * prices.planningPerMinute;
   const pictures = (n: number) => n * prices.picture + n * prices.look;
-  const mixedClipSeconds = Math.round(shots * 0.15) * 8;
+  const mixedClipSeconds = Math.round(shots * 0.15) * CLIP_SECONDS;
   const rows: Record<BookFormat, { dollars: number; pictures: number; clipSeconds: number }> = {
     audiobook: { dollars: sound, pictures: 0, clipSeconds: 0 },
     videobook: { dollars: sound + pictures(shots + sheets), pictures: shots + sheets, clipSeconds: 0 },
     mixed: { dollars: sound + pictures(shots + sheets) + mixedClipSeconds * prices.clipPerSecond, pictures: shots + sheets, clipSeconds: mixedClipSeconds },
     // Every shot is still pictured first (the character sheets keep faces the same; the picture is the
     // clip's first frame), then moved.
-    movie: { dollars: sound + pictures(shots + sheets) + seconds * prices.clipPerSecond, pictures: shots + sheets, clipSeconds: seconds },
+    movie: { dollars: sound + pictures(shots + sheets) + shots * CLIP_SECONDS * prices.clipPerSecond, pictures: shots + sheets, clipSeconds: shots * CLIP_SECONDS },
   };
   return FORMAT_ORDER.map((format) => ({
     format,
@@ -292,10 +304,87 @@ export function clampMinutes(m: unknown): number {
  * rest be made, and it is a hard ceiling.
  */
 export function starterBudget(env: Record<string, string | undefined> = process.env): number {
-  // 0 turns the starter off: nothing is made until the person says an amount.
+  // 0, the default since 26 December 2026: the price comes first and nothing is made before the person picks
+  // (owner: "it's got to be properly priced before it's committed to ... so they get the this costs $2 or we
+  // can do it with full video for $7"). A deployment can still set an amount to start on.
   const raw = env.BZ_VB_STARTER_BUDGET;
   const n = raw == null || raw.trim() === "" ? NaN : Number(raw);
-  return Number.isFinite(n) && n >= 0 && n <= 50 ? n : 3;
+  return Number.isFinite(n) && n >= 0 && n <= 50 ? n : 0;
+}
+
+/** A way to make this book, and what it costs at most. */
+export interface BookOffer { format: BookFormat; dollars: number }
+/** The ways put to the person, and what they were priced from (a new length prices them again). */
+export interface OpenOffer { ways: BookOffer[]; characters: number; objects: number; fixedLength: boolean; canMove: boolean }
+
+/** The price a person is told: the estimate with room for a picture that has to be made again. It is the ceiling, never passed. */
+export function quotedPrice(estimate: number): number {
+  const n = Math.max(0.5, estimate * 1.2), step = n < 20 ? 0.5 : n < 100 ? 1 : 5;
+  return round2(Math.ceil(n / step - 1e-9) * step);
+}
+
+/** The ways to make it, the one to go with first: with pictures, as a full video, sound only. */
+export function bookOffers(estimates: FormatEstimate[], opts: { pictures: boolean; canMove: boolean; wants: BookFormat | null }): BookOffer[] {
+  const way = (format: BookFormat): BookOffer => ({ format, dollars: quotedPrice(estimates.find((e) => e.format === format)!.dollars) });
+  if (!opts.pictures || opts.wants === "audiobook") return [way("audiobook")];
+  const ways = [way("videobook"), ...(opts.canMove ? [way("movie")] : []), way("audiobook")];
+  return opts.wants === "movie" && opts.canMove ? [ways[1]!, ways[0]!, ways[2]!] : ways;
+}
+
+export const OFFER_WORDS: Record<BookFormat, { button: string; says: string; as: string }> = {
+  videobook: { button: "With pictures", says: "With pictures, the camera going in and out of the faces", as: "with pictures" },
+  movie: { button: "Full video", says: "As a full video, where the people really move", as: "as a full video" },
+  mixed: { button: "Pictures and some video", says: "With pictures, and the biggest moments as real video", as: "with pictures and some video" },
+  audiobook: { button: "Sound only", says: "Sound only, no pictures", as: "as sound only" },
+};
+
+/** "go ahead", "yes, make it": said to a price it means the first way. A bare "yes" or "ok" only when there is one way to choose. */
+const GO_FIRST = /\b(?:go ahead|go for it|do it|make it|start(?: it)?|keep going|let['’]?s (?:do it|go))\b/i;
+const YES = /\b(?:yes|yeah|yep|yup|ok(?:ay)?|sure|please do|sounds good)\b/i;
+const ONLY_YES = /^(?:(?:yes|yeah|yep|yup|ok(?:ay)?|sure|please(?: do)?|go ahead|go for it|do it|make it|start(?: it)?|keep going|let['’]?s (?:do it|go)|sounds good|no problem|perfect|great|good|nice|now|then|thanks|thank you)(?:[\s,.!]+|$))+$/i;
+const THE_VIDEO = /\b(?:full|real|moving|whole)[\s-]+(?:length\s+)?(?:video|movie|film)\b|\b(?:movie|videos?|film)\b/i;
+const NO_PICTURES = /\b(?:no|without)\s+(?:any\s+)?pictures?\b/gi;   // a name for sound only
+const NTH = /\b(first|1st|second|2nd|third|3rd|last)\b/i;
+/** A refusal, or a second thought, anywhere in it. */
+const REFUSES = /\b(?:no|nope|not|never|none|neither|nor|without|instead|rather|but|except|skip|forget|cancel|stop|dont|wont|cant|didnt)\b|\b\w+n['’]t\b/i;
+/** What a pick is made of: a way, an amount, and little words. Anything more ("the pictures should be dark") is a wish. */
+const OF_A_PICK = new RegExp([
+  THE_VIDEO.source, NTH.source, REFUSES.source, String.raw`\b(?:pictures?|sound|audio)\b`, String.raw`\$\s*\d[\d,.]*|\b[\w-]+\s+(?:dollars?|bucks)\b`,
+  String.raw`\b(?:please|yes|yeah|ok(?:ay)?|sure|the|an?|any|ones?|way|option|version|make|do|it|this|that|as|with|for|in|at|go|ahead|i|we|want|need|like|take|choose|pick|let['’]?s|us|me|can|could|you|would|will|be|and|or|then|now|thanks|thank|great|good|perfect|just|only|to|of|have|prefer|than|spend|up|most|max|problem|is|fine|d|ll|am|m|won|don)\b`,
+].join("|"), "gi");
+
+/** An answer to the prices that starts nothing: too little for the way they named, a way that isn't there, or not clear which. */
+export interface NoPick { less?: BookFormat; absent?: BookFormat; dollars: number }
+
+/**
+ * What did they answer to the prices? Only a plain pick starts anything: ONE way, by its name, its price or its
+ * place, or an amount, or a go-ahead (the first way), and no refusal anywhere in it. "Full video? No thanks" or
+ * "sound only and pictures" is asked again: that costs nothing. A NoPick starts nothing, and they are told why.
+ * "no": they don't want it. null: they said something else.
+ * `said` is any amount they named: it counts only in words that are nothing but a pick, never one from their story.
+ */
+export function pickOffer(words: string, ways: BookOffer[], said: number | null): BookOffer | NoPick | "no" | null {
+  const t = String(words ?? "").replace(/\s+/g, " ").trim(), find = (f: BookFormat) => ways.find((w) => w.format === f) ?? null;
+  if (!t || t.length > 200) return null;
+  const digits = [...t.matchAll(/\$\s*(\d[\d,]*(?:\.\d+)?|\.\d+)/g)].at(-1)?.[1];   // "$0.50" too: it is their limit
+  const amount = digits ? Number(digits.replace(/,/g, "")) : said;
+  if (ONLY_YES.test(t)) return GO_FIRST.test(t) || ways.length === 1 && YES.test(t) ? ways[0]! : null;
+  const rest = t.replace(NO_PICTURES, " sound "), names = /\b(?:pictures?|videos?|movie|film|sound|audio)\b/i;
+  if (/^(?:please )?(?:no|nope|not now|never ?mind|forget it|cancel|stop|neither|none)\b/i.test(t) && !names.test(t) && amount == null) return "no";
+  if (/\?\s*$/.test(t) && !/^(?:can|could|would|will) you\b/i.test(t)) return null;
+  if (/[\p{L}\d]/u.test(rest.replace(OF_A_PICK, " "))) return null;
+  const nth = NTH.exec(rest)?.[1]?.toLowerCase();
+  const named: BookFormat[] = [...(/\b(?:sound|audio)\b/i.test(rest) ? ["audiobook" as const] : []), ...(THE_VIDEO.test(rest) ? ["movie" as const] : []), ...(/\bpictures?\b/i.test(rest) ? ["videobook" as const] : [])];
+  if (REFUSES.test(rest) || named.length + (nth ? 1 : 0) > 1) return amount != null && !named.length && !nth ? { less: ways[0]!.format, dollars: amount } : { dollars: 0 };
+  if (named.length && !find(named[0]!)) return { absent: named[0], dollars: amount ?? 0 };
+  const way = named.length ? find(named[0]!) : !nth ? null
+    : (/^(?:first|1st)$/.test(nth) ? ways[0] : /^(?:second|2nd)$/.test(nth) ? ways[1] : /^(?:third|3rd)$/.test(nth) ? ways[2] : ways.at(-1)) ?? null;
+  if (way) return amount == null ? way : amount < way.dollars - 0.005 ? { less: way.format, dollars: amount } : { ...way, dollars: amount };
+  if (amount == null) return null;
+  const priced = ways.find((w) => Math.abs(w.dollars - amount) < 0.005);
+  if (priced) return priced;
+  const fits = ways.filter((w) => (w.format !== "audiobook" || ways.length === 1) && w.dollars <= amount).sort((x, y) => y.dollars - x.dollars)[0];
+  return fits ? { ...fits, dollars: amount } : { less: ways[0]!.format, dollars: amount };
 }
 
 export interface SpendLine { pictures: number; looks: number; voiceSeconds: number; musicSeconds: number; clipSeconds: number; searches: number; planningCalls: number }
@@ -334,8 +423,14 @@ export interface BudgetView {
   held: boolean;
 }
 
-export function budgetView(budget: number | null, spend: SpendLine, prices: PriceTable = priceTable(), env = process.env): BudgetView {
-  const ceiling = budget != null && budget > 0 ? budget : starterBudget(env);
+/** "with pictures $2.50, as a full video $6.50 or as sound only $0.50" */
+export function offerLine(ways: BookOffer[]): string {
+  const each = ways.map((w) => `${OFFER_WORDS[w.format].as} ${dollars(w.dollars)}`);
+  return each.length < 2 ? each.join("") : `${each.slice(0, -1).join(", ")} or ${each.at(-1)}`;
+}
+
+export function budgetView(budget: number | null, spend: SpendLine, prices: PriceTable = priceTable(), env = process.env, starter = starterBudget(env)): BudgetView {
+  const ceiling = budget != null && budget > 0 ? budget : starter;
   const charged = committedDollars(spend, prices);
   const spent = round2(charged);
   const left = Math.max(0, ceiling - charged);
@@ -375,6 +470,14 @@ export function budgetChoices(estimate: number, likely: number): number[] {
   return [...new Set([low < mid ? low : Math.max(2, Math.floor(mid / 2)), mid, high > mid ? high : mid * 2])].sort((a, b) => a - b);
 }
 
+/** A length as a person says it: "50 seconds", "1 minute 20 seconds", "6 minutes". */
+export function lengthWords(minutes: number): string {
+  const total = Math.max(1, Math.round((Number(minutes) || 0) * 60));
+  if (total >= 600) return `${Math.round(total / 60)} minutes`;
+  const m = Math.floor(total / 60), sec = total % 60;
+  return [m ? `${m} minute${m === 1 ? "" : "s"}` : "", sec ? `${sec} second${sec === 1 ? "" : "s"}` : ""].filter(Boolean).join(" ");
+}
+
 export function dollars(n: number): string {
   if (!Number.isFinite(n)) return "$0";
   return n >= 100 ? `$${Math.round(n).toLocaleString("en-US")}` : `$${n.toFixed(2).replace(/\.00$/, "")}`;
@@ -383,7 +486,23 @@ export function dollars(n: number): string {
 // ── The book's own record ─────────────────────────────────────────────────────────────────────
 
 export interface Focus { x: number; y: number; w: number; h: number }
-export interface MovePlan { type: "push" | "pull" | "pan"; dir?: "left" | "right"; focus?: Focus | null }
+export interface MovePlan {
+  type: "push" | "pull" | "pan"; dir?: "left" | "right"; focus?: Focus | null;
+  /** The focus is a face that was found in the picture: the camera goes all the way to it (or starts on it). */
+  face?: boolean;
+  /** How long the picture is on screen: it sets how far the camera may travel without rushing. */
+  seconds?: number;
+}
+/**
+ * How close a picture is taken. Owner, 2026-12-25: "The key feature is that the audiobook has a video
+ * that pans in and out of people's faces." A camera can only go into a face that is there, so most
+ * pictures are of faces: `face` one person, head and shoulders; `medium` two or three from the waist
+ * up; `wide` the place, or everybody; `detail` a hand, a tear, a thing the words name.
+ */
+export type ShotSize = "face" | "medium" | "wide" | "detail";
+export const SHOT_SIZES: readonly ShotSize[] = ["face", "medium", "wide", "detail"];
+/** Someone of the scene who can be pictured (never a thing, a place or the divine voice). */
+export interface ShotPerson { id: string; name: string }
 export interface MadeFile { assetId: number; url: string }
 
 export interface CastMember {
@@ -434,6 +553,8 @@ export interface Beat {
   cast: string[];
   /** Where the camera should look: "Ezekiel's face", "the wheel's rim". */
   focus: string;
+  /** How close the picture is taken. */
+  size?: ShotSize;
   move?: MovePlan["type"];
   voice?: MadeFile & { seconds: number; transcript?: string; incomplete?: boolean; spokenBy?: string[] };
   /** Existing recording explicitly queued for rerecord; clear only when a new asset has been kept. */
@@ -446,6 +567,8 @@ export interface Shot {
   prompt: string;
   cast: string[];
   focusWords: string;
+  /** How close the picture is taken; absent on older books. */
+  size?: ShotSize;
   move: MovePlan;
   /** A second picture of one long beat: the same moment, closer. */
   closer?: boolean;
@@ -453,6 +576,26 @@ export interface Shot {
   end?: number;
   picture?: MadeFile & { w?: number; h?: number };
   failed?: string;
+  /** The picture as a short piece of real video (a full video): asked for (`job`), made (`url`) or not (`failed`). */
+  clip?: { of: number; seconds: number; /** Sent, no answer yet: it may have been paid for, so it is never sent again. */ asked?: boolean; job?: string; assetId?: number; url?: string; failed?: string };
+}
+
+/** The clip of the picture that is there now: a picture made again needs a clip of its own. */
+export function clipOf(s: Shot): NonNullable<Shot["clip"]> | null {
+  return s.clip && s.picture && s.clip.of === s.picture.assetId ? s.clip : null;
+}
+
+/** The shortest length the video maker makes that covers a picture's time on screen; the longest when none does. */
+export function clipLength(onScreen: number, lengths = [4, 6, 8]): number {
+  return [...lengths].sort((a, b) => a - b).find((n) => n >= onScreen - 0.05) ?? Math.max(...lengths);
+}
+
+/** What the video maker is asked for: the picture comes alive, the camera makes its one move, nobody mouths words. */
+export function clipWords(shot: Shot, move: "push" | "pull"): string {
+  const onto = shot.focusWords ? ` ${move === "push" ? "toward" : "from"} ${shot.focusWords}` : "";
+  return `${shot.prompt.replace(/[.\s]+$/, "")}. Small, natural movements: people breathe, blink and shift, cloth and hair stir in the air. ` +
+    `The camera ${move === "push" ? "moves slowly closer" : "moves slowly back"}${onto}, one smooth movement at one pace that never stops. One continuous shot, no cut. ` +
+    "Nobody speaks, mouths stay closed. Faces, clothes and the place stay exactly as they are in the picture";
 }
 
 export type SceneState = "planned" | "written" | "voiced" | "pictured" | "done";
@@ -528,6 +671,14 @@ export interface BookData {
   musicOff?: boolean;
   research: { notes: string[]; sources: string[]; searches: number };
   spend: SpendLine;
+  /** The ways it was offered and their prices: nothing is made until the person picks one. Gone once they did. */
+  offer?: OpenOffer;
+  /** The finished film (or sound file) in the person's Library, and the version of the book it shows. */
+  film?: { assetId: number; url: string; version: string };
+  /** The files of its films before it was changed: the Library shows one card for a book. */
+  oldFilms?: number[];
+  /** What this book may spend while no budget is said. Books from before 26 December 2026 don't say: $3. */
+  starter?: number;
   /** What BeeZilla last wrote on each of its board cards, so an edit by the person is noticed. */
   written: Record<string, string>;
   log: Array<{ at: string; text: string }>;
@@ -551,6 +702,10 @@ export interface BookData {
   /** Persisted across worker retries/restarts; absent on older rows. */
   /** Consecutive unsuccessful image attempts; only a good picture or explicit resume clears them. */
   pictureFailures?: number;
+  /** Rounds in which the picture maker turned the orders away; those cost nothing. */
+  picturesRefused?: number;
+  /** Pictures made a second time because the first had a clear mistake (at most a quarter of them). */
+  remade?: number;
   /** New books stop after PREVIEW_SCENES scenes until the person has seen some and says go on
    * (owner, 23 Dec 2026: "we should limit it to 3 scenes, so this is not an expensive iteration").
    * Absent on older books, and removed once they say so or the book is finished. */
@@ -561,7 +716,11 @@ export interface BookData {
    * scene's quote walk starts from it, so a quote that crosses a scene boundary keeps its voice.
    * Null when the last scene ended closed; absent on older rows. */
   quoteCarry?: QuoteCarry | null;
-  providerFailure?: { stage: string; maker: "writing" | "pictures" | "voice" | "music"; count: number };
+  providerFailure?: { stage: string; maker: "writing" | "pictures" | "voice" | "music" | "video"; count: number;
+    /** How many of those tries were paid for and gave nothing. */
+    charged?: number };
+  /** Pieces of real video that were sent and never came back: they may have been paid for. */
+  clipsLost?: number;
 }
 
 export const NARRATOR = "narrator";
@@ -615,7 +774,65 @@ function distinctShot(shot: Shot, previous?: Shot): Shot {
   return { ...shot, focusWords, cast: [], prompt: "A cutaway to " + focusWords + " from this same moment. Keep the setting and action faithful to the narration. Do not center the prior subject (" + (previous.focusWords || plannedFocus) + ") or repeat its portrait." };
 }
 
-export function shotsFromBeats(scene: Pick<Scene, "id" | "beats">, keep: Shot[] = [], previousSceneShot?: Shot): Shot[] {
+const nameIn = (words: string, name: string): boolean => {
+  const plain = (t: string) => ` ${t.toLowerCase().normalize("NFKD").replace(/['’]s\b/g, "").replace(/[^\p{L}\p{N} ]/gu, " ").replace(/\s+/g, " ").trim()} `;
+  const n = plain(name).trim();
+  return n.length > 1 && plain(words).includes(` ${n} `);
+};
+
+/** The people a picture is about: the ones its focus names, else the ones in it. */
+export function shotPeople(shot: Pick<Shot, "focusWords" | "cast">, people: ShotPerson[]): ShotPerson[] {
+  const named = people.filter((p) => nameIn(shot.focusWords, p.name));
+  return named.length ? named : people.filter((p) => shot.cast.includes(p.id));
+}
+
+const FACE_WORDS = /\b(?:faces?|eyes?|gaze|expression|profile|tears?|smile|portrait)\b/i;
+
+/**
+ * A run of pictures that stays on people. When the words go on about the same person, the next
+ * picture shows the face of the one who hears them (never an empty landscape); alone, it steps back
+ * or comes close, so no two pictures look alike. And two pictures in a row never go by without a
+ * face large enough for the camera to go into.
+ */
+function peopleShot(shot: Shot, earlier: Shot[], people: ShotPerson[], speaker: string): Shot {
+  const previous = earlier.at(-1);
+  const about = shotPeople(shot, people);
+  // Who a close picture is of: the one person it is about, or of several the one who speaks.
+  let single = about.length === 1 ? about[0] : undefined;
+  let size: ShotSize = shot.size ?? (single ? "face" : about.length ? "medium" : shot.cast.length ? "detail" : "wide");
+  if (size === "face" && !single) {
+    single = about.find((p) => p.id === speaker);
+    size = single ? "face" : about.length ? "medium" : "wide";
+  }
+  if (size === "medium" && !about.length) size = "wide";   // nobody named is nobody to go to
+  const faceOf = (p: ShotPerson, prompt: string): Shot => ({ ...shot, size: "face", focusWords: `${p.name}'s face`, cast: [p.id], prompt });
+  const before = previous ? shotPeople(previous, people) : [];
+  const again = single && before.length === 1 && before[0]!.id === single.id && (previous!.size ?? "face") === "face";
+  if (single && again && size === "face") {
+    // Who hears them: the one speaking, someone in this picture, else whoever was seen last (somebody who
+    // left the scene earlier is the last to be asked back).
+    const others = people.filter((p) => p.id !== single.id);
+    const seen = [...earlier].reverse().flatMap((s) => [...s.cast.map((id) => others.find((p) => p.id === id)), ...shotPeople(s, others)]).find(Boolean);
+    const other = others.find((p) => p.id === speaker) ?? others.find((p) => shot.cast.includes(p.id)) ?? seen ?? others[0];
+    // The picture still shows what the words say: the same moment, seen on the face of the one who hears it.
+    if (other) return { ...faceOf(other, `${other.name} hears these words, and what they mean to ${other.name} shows in the face and the eyes. The moment: ${shot.prompt} This picture is of ${other.name}; ${single.name} is at most seen from behind, at the edge.`), cast: [other.id, single.id] };
+    return { ...shot, size: "medium", focusWords: single.name, cast: [single.id], prompt: `${shot.prompt} Seen from the side and from further back than the picture before.` };
+  }
+  const faceless = (x: Shot, who: ShotPerson[]) => x.size === "wide" || x.size === "detail" || (x.size == null && !who.length);
+  if (previous && faceless(previous, before) && (size === "wide" || size === "detail")) {
+    // A face again: the one speaking, else whoever the picture is about, else someone in the scene.
+    const who = people.find((p) => p.id === speaker) ?? about[0] ?? people[0]!;
+    return faceOf(who, `${who.name}'s face in this moment, with the place behind: ${shot.prompt}`);
+  }
+  // "Ruth" alone is not a place to look: a close picture looks at the face.
+  const focusWords = size === "face" && single && !(nameIn(shot.focusWords, single.name) && FACE_WORDS.test(shot.focusWords)) ? `${single.name}'s face` : shot.focusWords;
+  return { ...shot, size, focusWords };
+}
+
+export function shotsFromBeats(scene: Pick<Scene, "id" | "beats">, keep: Shot[] = [], previousSceneShot?: Shot, people: ShotPerson[] = []): Shot[] {
+  const inOrder = (shot: Shot, earlier: Shot[], speaker: string): Shot => people.length
+    ? peopleShot(shot, previousSceneShot ? [previousSceneShot, ...earlier] : earlier, people, speaker)
+    : distinctShot(shot, earlier.at(-1) ?? previousSceneShot);
   const kept = new Map(keep.map((s) => [s.id, s]));
   const drafts: Beat[][] = [];
   for (const b of scene.beats) {
@@ -644,17 +861,19 @@ export function shotsFromBeats(scene: Pick<Scene, "id" | "beats">, keep: Shot[] 
     // The picture is the one planned for the beat that is on screen longest.
     const main = d.reduce((a, b) => (beatSeconds(b) > beatSeconds(a) ? b : a), d[0]!);
     const id = `${scene.id}-${main.visualBeat ?? main.id}`;
-    out.push(withKept(kept.get(id), distinctShot({
+    const speaker = d.find((b) => b.who !== NARRATOR)?.who ?? "";
+    out.push(withKept(kept.get(id), inOrder({
       id,
       beats: d.map((b) => b.id),
       prompt: main.picture,
       cast: main.cast,
       focusWords: main.focus,
+      ...(main.size ? { size: main.size } : {}),
       move: { type: main.move ?? "push" },
-    }, out.at(-1) ?? previousSceneShot)));
+    }, out, speaker)));
     if (secsOf(d) > SHOT_MAX_SECONDS) {
       const cid = `${id}-c`;
-      out.push(withKept(kept.get(cid), distinctShot({
+      out.push(withKept(kept.get(cid), inOrder({
         id: cid,
         beats: [],
         prompt: main.picture,
@@ -662,7 +881,7 @@ export function shotsFromBeats(scene: Pick<Scene, "id" | "beats">, keep: Shot[] 
         focusWords: main.focus,
         move: { type: "push" },
         closer: true,
-      }, out.at(-1) ?? previousSceneShot)));
+      }, out, speaker)));
     }
   }
   return out;
@@ -671,7 +890,7 @@ export function shotsFromBeats(scene: Pick<Scene, "id" | "beats">, keep: Shot[] 
 function withKept(old: Shot | undefined, fresh: Shot): Shot {
   if (!old) return fresh;
   // A picture already made for the same words is kept (never paid for twice).
-  return old.prompt === fresh.prompt ? { ...fresh, picture: old.picture, move: { ...fresh.move, focus: old.move.focus ?? null } } : fresh;
+  return old.prompt === fresh.prompt ? { ...fresh, picture: old.picture, move: { ...fresh.move, focus: old.move.focus ?? null, ...(old.move.face != null ? { face: old.move.face } : {}) } } : fresh;
 }
 
 export function beatSeconds(b: Beat | undefined): number {
@@ -961,8 +1180,24 @@ export function voiceCollisions(byId: Record<string, string>, narrator: string):
  * the Bible productions (four views and a head close-up, critiqued until right) and the December 2026
  * practice (one hero, the same single character in every panel, locked colours, nothing in the hands).
  */
+const PAINTED = /\b(?:paint\w*|oils?[- ]on[- ]\w+|in oils?\b(?![- ]?lamp)|(?:classical|renaissance|baroque|dutch|old[- ]masters?|rich|dark) oils?\b(?![- ]?lamp)|oil (?:portrait|panel|sketch|stud)\w*|frescoe?s?|murals?|tempera|gouache|etchings?|in (?:pastels|charcoal|ink)|(?:pastel|charcoal|ink|pencil|crayon) (?:wash|drawing|sketch|portrait|illustration|style|art)\w*|manga|illustrat\w*|cartoon\w*|anime|animated|animation|drawn|drawings?|sketch\w*|watercolou?rs?|comics?|storybook|tapestry|stained[- ]glass|mosaic|3-?d|cgi|clay\w*|pixel\w*|engraving\w*|woodcut\w*|puppets?|lego)\b/i;
+/** What a look asks for, with what it rules out taken away ("like a real film, not oil paintings"). */
+const wantedLook = (look: string) => String(look ?? "").replace(/\b(?:not|never|no|without|isn['’]t|instead of|rather than)\b[^.,;]*/gi, " ");
+/** Does this look (or do these words) ask for something painted, drawn or modelled? */
+export function paintedLook(words: string): boolean { return PAINTED.test(wantedLook(words)); }
+/** The look of every picture when nobody asked for another: the owner's rule for these productions. */
+export const PHOTO_LOOK = "realistic cinematic photographs, like stills from a real film, natural light";
+/** Are this book's pictures photographs? */
+export function photoLook(look: string): boolean {
+  return !paintedLook(look) && /\b(?:photo\w*|realis\w*|cinematic|film|movie|live[- ]action|true to life)\b/i.test(wantedLook(look));
+}
+/** Said to the picture maker outright: "realistic" alone came back as a drawing for one sheet in three (25 Dec 2026). */
+function photoLine(p: Pillars): string {
+  return photoLook(p.look) ? "This is a real photograph, taken with a film camera: true skin, hair, cloth and light. Not a painting, not a drawing, not an illustration, not a 3D render." : "";
+}
+
 export function sheetPrompt(c: CastMember, p: Pillars): string {
-  const style = `${p.look}. ${p.era ? `Time and place: ${p.era}.` : ""}`.trim();
+  const style = [`${p.look}. ${p.era ? `Time and place: ${p.era}.` : ""}`.trim(), photoLine(p)].filter(Boolean).join("\n");
   if (c.kind === "object" || c.kind === "place") {
     return [
       `Reference sheet for ${c.name}, to keep it exactly the same in every later picture.`,
@@ -979,7 +1214,7 @@ export function sheetPrompt(c: CastMember, p: Pillars): string {
     `Character sheet for ${c.name}, to keep this exact ${c.kind === "creature" ? "creature" : "person"} the same in every later picture.`,
     `Wide landscape image, 16:9, plain light-grey background, even soft studio light.`,
     `Left two-thirds — THE BODY: the same single ${c.kind === "creature" ? "creature" : "person"} full length in four views side by side (front, three-quarter, side, back), at the same scale, standing relaxed, feet visible, hands empty and relaxed, nothing cut off at the edges. Same clothes and colours in every view.`,
-    `Right third — THE HEAD, ENLARGED: a large head-and-shoulders close-up from the front, and a smaller three-quarter head view, showing every detail of the face, eyes, ${c.kind === "creature" ? "features" : "hair and beard"} sharply. All the face detail lives here, so the small bodies need none of it.`,
+    `Right third — THE HEAD, ENLARGED: a large head-and-shoulders close-up from the front, and a smaller three-quarter head view, showing every detail of the face, eyes, ${c.kind === "creature" ? "features" : "hair and beard"} sharply${c.kind === "person" ? ", wearing the same head covering as the bodies when they wear one" : ""}. All the face detail lives here, so the small bodies need none of it.`,
     `Who: ${c.look}.`,
     c.head ? `Face and head: ${c.head}.` : "",
     c.age ? `Age: ${c.age}.` : "",
@@ -1006,17 +1241,31 @@ export function shotPrompt(
     if (r.role === "sheet") lines.push(`Image ${i + 1} is the reference sheet for ${r.name}: use ${r.name} exactly as on it — same face, ${/object|place/.test(r.name ?? "") ? "" : "hair, "}clothes and colours.`);
     else lines.push(`Image ${i + 1} is the previous picture in this scene: keep the place, the light and the props continuous, but change the camera angle and the action.`);
   });
-  if (shot.closer) lines.push(`A detail from this same moment; focus on ${shot.focusWords || "a different subject"}, not the previous picture's subject.`);
+  if (shot.closer && !shot.size) lines.push(`A detail from this same moment; focus on ${shot.focusWords || "a different subject"}, not the previous picture's subject.`);
   lines.push(
     `One wide cinematic picture, landscape 16:9. ${shot.prompt}`,
+    framingLine(shot),
     `Scene: ${scene.title}. Feeling: ${scene.emotion}.`,
     `${p.look}. ${p.era ? `Time and place: ${p.era}.` : ""}`.trim(),
+    photoLine(p),
     p.palette.length ? `Colour feel: ${p.palette.join(", ")}.` : "",
     `Keep the main subject (${shot.focusWords || "the subject"}) fully in frame with space around it — the camera will slowly zoom or pan. At most two main subjects.`,
     rulesLine(p),
     `No words, letters, numbers, captions or watermarks in the image.`,
   );
   return lines.filter(Boolean).join("\n").slice(0, 3900);
+}
+
+/** How close the picture is taken, in words the picture maker keeps to (absent on older books). */
+function framingLine(shot: Shot): string {
+  const what = shot.focusWords || "the main subject";
+  switch (shot.size) {
+    case "face": return `Framing: a close shot, as in a film. ${what[0]!.toUpperCase()}${what.slice(1)} fills about a third of the picture's height from hair to chin: head and shoulders only, the whole head well inside the picture, the eyes on someone or something in the scene and never on the camera, the place soft behind. Nobody is shown full length.`;
+    case "medium": return "Framing: a medium shot from the waist up. Every face is turned so that it can be seen, each about a quarter of the picture's height, all heads well inside the picture.";
+    case "wide": return "Framing: a wide shot of the place, with whoever is in it large enough to know and well inside the edges.";
+    case "detail": return `Framing: a close detail of ${what}, large, in the middle of the picture.`;
+    default: return "";
+  }
 }
 
 function rulesLine(p: Pillars): string {
@@ -1057,7 +1306,7 @@ export interface Timeline {
   complete: boolean;
   palette: { bg: string; text: string; accent: string };
   font: string;
-  shots: Array<{ id: string; scene: number; start: number; end: number; motionEnd?: number; fade: number; url: string; w: number; h: number; move: MovePlan; title: string }>;
+  shots: Array<{ id: string; scene: number; start: number; end: number; fade: number; url: string; w: number; h: number; move: MovePlan; title: string; clip?: { url: string; seconds: number } }>;
   voice: Array<{ id: string; start: number; dur: number; url: string; speaker: string; text: string }>;
   music: Array<{ id: string; start: number; end: number; url: string; gain: number; fadeIn: number; fadeOut: number }>;
   captions: Array<{ start: number; end: number; text: string }>;
@@ -1096,7 +1345,8 @@ export function buildTimeline(id: string, data: BookData, colours: { bg?: string
       }
       t += secs + LINE_GAP;
     }
-    const moves = planMoves(sc.shots.map((s) => ({ scene: sc.n, move: s.move })));
+    // The camera only goes in or out, never sideways (owner, 2026-12-26: "It should always be a one direction pan out").
+    const moves = planMoves(sc.shots.map((s) => ({ scene: sc.n, move: s.move.type === "pan" ? null : s.move })));
     sc.shots.forEach((s, i) => {
       if (!s.picture) return;
       // The very first picture is up from the first frame (the voice starts a moment later), so a
@@ -1111,8 +1361,9 @@ export function buildTimeline(id: string, data: BookData, colours: { bg?: string
         url: s.picture.url,
         w: s.picture.w ?? 1920,
         h: s.picture.h ?? 1080,
-        move: { ...moves[i]!, focus: s.move.focus ?? null },
+        move: { ...moves[i]!, focus: s.move.focus ?? null, face: onAFace(s.move) },
         title: s.focusWords || sc.title,
+        ...(clipOf(s)?.url ? { clip: { url: clipOf(s)!.url!, seconds: clipOf(s)!.seconds } } : {}),
       });
     });
     if (sc.music && !data.musicOff) {
@@ -1122,14 +1373,12 @@ export function buildTimeline(id: string, data: BookData, colours: { bg?: string
   }
   // A missing first picture never leaves a black screen: the first one that was made is up from the start.
   if (shots.length) shots[0]!.start = 0;
-  // Keep a good frame through missing shots or scenes without stretching its camera move.
+  // Keep a good frame through missing shots or scenes. The camera is told how long the picture is really up,
+  // the fade into the next one included: its move lasts exactly that long.
   for (let i = 0; i < shots.length; i++) {
-    const shot = shots[i]!;
-    const coverUntil = shots[i + 1]?.start ?? round2(madeUntil);
-    if (coverUntil > shot.end) {
-      shot.motionEnd = shot.end;
-      shot.end = coverUntil;
-    }
+    const shot = shots[i]!, last = i === shots.length - 1;
+    shot.end = Math.max(shot.end, shots[i + 1]?.start ?? round2(madeUntil));
+    shot.move.seconds = round2(shot.end - shot.start + (last ? 0 : shot.fade));
   }
   const complete = data.scenes.length > 0 && data.scenes.every((s) => s.state === "done");
   return {
@@ -1151,6 +1400,15 @@ export function buildTimeline(id: string, data: BookData, colours: { bg?: string
     captions,
     chapters,
   };
+}
+
+/**
+ * Is the focus a face? Books made before 25 December 2026 don't say; their focus was asked for as "the
+ * box around their face and head", so a box of a face's size is one.
+ */
+export function onAFace(move: MovePlan): boolean {
+  const f = move.focus;
+  return Boolean(f) && (move.face ?? (f!.h >= 0.04 && f!.h <= 0.5 && f!.w <= 0.5));
 }
 
 /** Caption cues for one spoken beat: short pieces of about 12 words, timed by their share of the words. */
@@ -1573,6 +1831,7 @@ export function cleanBeats(raw: Record<string, unknown> | null, castIds: Set<str
       picture: str(b.picture, 900),
       cast: arr(b.cast).filter((c) => !isNarratorAlias(c)).map((c) => slug(str(c, 40), 24)).filter((c) => castIds.has(c)).slice(0, 3),
       focus: str(b.focus, 120),
+      ...(SHOT_SIZES.includes(b.shot as ShotSize) ? { size: b.shot as ShotSize } : {}),
       move,
     };
   }).filter((b) => b.say && b.picture);
@@ -1975,18 +2234,82 @@ export function splitSpeechBeats(beats: Beat[], options: { exact?: boolean; mode
 /** The face box a picture-looker reported, if it is a sensible box. */
 export function cleanFocus(raw: Record<string, unknown> | null): Focus | null {
   if (!raw) return null;
-  const f = (raw.focus && typeof raw.focus === "object" ? raw.focus : raw) as Record<string, unknown>;
+  let f = (raw.focus && typeof raw.focus === "object" ? raw.focus : raw) as Record<string, unknown>;
   const n = (v: unknown) => Number(v);
+  // Gemini's own way of giving a box, whatever it was asked for: [top, left, bottom, right] out of 1000.
+  if (Array.isArray(f.box_2d) && f.box_2d.length === 4) {
+    const [top, left, bottom, right] = f.box_2d.map(n) as [number, number, number, number];
+    const by = Math.max(top, left, bottom, right) > 1.5 ? 1000 : 1;
+    f = { x: (left + right) / 2 / by, y: (top + bottom) / 2 / by, w: (right - left) / by, h: (bottom - top) / by };
+  }
   let w = n(f.w ?? f.width), h = n(f.h ?? f.height);
   // A top-left box instead of a centre: the looker is asked for the centre, but accept either.
   const corner = f.left !== undefined || f.top !== undefined;
   let x = corner ? n(f.left) + w / 2 : n(f.x);
   let y = corner ? n(f.top) + h / 2 : n(f.y);
   if (![x, y, w, h].every(Number.isFinite)) return null;
-  // Percent instead of fractions: bring it back to 0..1.
-  if ([x, y, w, h].some((v) => v > 1.5)) { x /= 100; y /= 100; w /= 100; h /= 100; }
+  // Percent, or parts of a thousand, instead of fractions: bring it back to 0..1.
+  const most = Math.max(x, y, w, h);
+  if (most > 1.5) { const by = most > 100 ? 1000 : 100; x /= by; y /= by; w /= by; h /= by; }
   if (w <= 0 || h <= 0 || w > 1 || h > 1 || x < 0 || x > 1 || y < 0 || y > 1) return null;
   return { x: round3(x), y: round3(y), w: round3(w), h: round3(h) };
+}
+
+/** What BeeZilla's eyes say about a picture it just made. */
+export interface PictureCheck {
+  faces: Array<Focus & { who: string }>;
+  /** The main subject, for a picture without a face. */
+  main: Focus | null;
+  /** "photo", "painting", "drawing" or "3d". */
+  kind: string;
+  /** Clear mistakes only, a few words each. */
+  faults: string[];
+  /** For a character sheet: is there a separate, enlarged head? */
+  head?: boolean;
+}
+
+/** Mistakes worth paying for the picture again. Anything else the looker mentions is taste. */
+const REAL_FAULT = /\b(?:extra|third|fourth|three|four|six|seven|missing|fused|merged|detached|backwards?)\b[^.]{0,30}\b(?:arms?|hands?|fingers?|legs?|foot|feet|heads?|eyes?|limbs?|faces?|thumbs?)\b|\b(?:arms?|hands?|fingers?|legs?|heads?|limbs?)\b[^.]{0,20}\b(?:missing|extra|fused|merged|detached|backwards?|too many)\b|\b(?:same|identical) (?:person|woman|man|character|girl|boy|figure)\b[^.]{0,30}\btwice\b|\b(?:duplicate|duplicated|two copies|twice)\b|\bhead\b[^.]{0,25}\b(?:cut|cropped)\b|\b(?:cut|cropped)[- ]off\b[^.]{0,20}\b(?:head|face)\b|\b(?:words?|letters?|text|writing|captions?|watermark|numbers?|labels?|logo)\b|\bmodern\b|\bsplit[- ]screen\b|\bcollage\b/i;
+
+export function cleanCheck(raw: Record<string, unknown> | null): PictureCheck {
+  const r = raw ?? {};
+  const box = (v: unknown) => cleanFocus(v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+  const faces = arr(r.faces).slice(0, 8).flatMap((x) => {
+    const f = box(x);
+    return f && f.h >= 0.03 ? [{ ...f, who: str((x as Record<string, unknown>).who, 80) }] : [];
+  });
+  const main = box(r.main) ?? (faces.length ? null : cleanFocus(raw));
+  const kind = /paint/i.test(String(r.kind)) ? "painting" : /draw|illustrat|cartoon|sketch/i.test(String(r.kind)) ? "drawing" : /3-?d|render|cgi/i.test(String(r.kind)) ? "3d" : /photo/i.test(String(r.kind)) ? "photo" : "";
+  const faults = arr(r.faults).map((x) => str(x, 120)).filter((x) => REAL_FAULT.test(x) && !/^(?:no|none)\b/i.test(x)).slice(0, 4);
+  return { faces, main, kind, faults, ...(typeof r.head === "boolean" ? { head: r.head } : {}) };
+}
+
+/** Where the camera looks in this picture: the face (or the faces together) it is about, else its main subject. */
+export function aimAt(check: PictureCheck, shot: Pick<Shot, "focusWords" | "cast" | "size">, people: ShotPerson[]): { focus: Focus | null; face: boolean } {
+  const faces = check.faces.filter((f) => f.h <= 0.95);
+  if (!faces.length || shot.size === "detail") return { focus: check.main, face: false };
+  const about = shotPeople(shot, people);
+  const theirs = about.map((p) => faces.find((f) => nameIn(f.who, p.name))).filter((f): f is Focus & { who: string } => Boolean(f));
+  const biggest = [...faces].sort((a, b) => b.w * b.h - a.w * a.h)[0]!;
+  const bare = (f: Focus): Focus => ({ x: f.x, y: f.y, w: f.w, h: f.h });
+  if (theirs.length > 1) {
+    const x1 = Math.min(...theirs.map((f) => f.x - f.w / 2)), x2 = Math.max(...theirs.map((f) => f.x + f.w / 2));
+    const y1 = Math.min(...theirs.map((f) => f.y - f.h / 2)), y2 = Math.max(...theirs.map((f) => f.y + f.h / 2));
+    const both = { x: round3((x1 + x2) / 2), y: round3((y1 + y2) / 2), w: round3(x2 - x1), h: round3(y2 - y1) };
+    if (both.w <= 0.5 && both.h <= 0.5) return { focus: both, face: true };
+  }
+  return { focus: bare(theirs.sort((a, b) => b.h - a.h)[0] ?? biggest), face: true };
+}
+
+/** Why a picture has to be made again, in words the picture maker is told; "" when it is fine. */
+export function pictureFault(check: PictureCheck, look: string, sheet = false): string {
+  const why: string[] = [];
+  if (photoLook(look) && (check.kind === "painting" || check.kind === "drawing" || check.kind === "3d")) {
+    why.push(`it looks like ${check.kind === "3d" ? "a 3D render" : `a ${check.kind}`} and must be a real photograph`);
+  }
+  if (sheet && check.head === false) why.push("the separate, enlarged head is missing");
+  why.push(...check.faults);
+  return why.join("; ").slice(0, 300);
 }
 
 function round3(n: number): number {

@@ -174,7 +174,7 @@ test("the website takes nothing for an account in Lockdown there, and writes not
 
 test("the Cloud page keeps its Push buttons, switched off with the reason, and back on after Lockdown", async () => {
   const page = readFileSync(fileURLToPath(new URL("../public/buzzy/cloud.html", import.meta.url)), "utf8");
-  const script = page.slice(page.lastIndexOf("<script>") + 8, page.lastIndexOf("</script>"));
+  const from = page.lastIndexOf("<script>") + 8, script = page.slice(from, page.indexOf("</script>", from));   // its own one; nav.js comes after it
   const element = () => {
     const classes = new Set<string>();
     const on: Record<string, () => void> = {};

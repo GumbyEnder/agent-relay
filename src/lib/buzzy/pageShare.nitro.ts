@@ -5,6 +5,7 @@
  *                             turn off
  *   /buzzy/p/<token>          anyone with the link — no sign-in, no nav, no analytics —
  *                             served with the crawler headers the "Block searches" tick chose
+ *   /buzzy/p/<token>/files/…  a picture, song or video on that page
  *
  * Its own handler (registered before the /api/buzzy/** and /buzzy/** wildcards in
  * vite.config.ts) so the one public door beside the document links in chat.nitro.ts is
@@ -14,7 +15,8 @@ import { defineEventHandler, getMethod } from "h3";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getSql } from "@/lib/db";
 import { fromOurPages } from "./door";
-import { pageShareRoute, publicHeaders, readPublicPage } from "./pageShare";
+import { fileAnswer } from "./filePart";
+import { pageShareRoute, publicFileHeaders, publicHeaders, readPublicFile, readPublicPage } from "./pageShare";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -38,10 +40,15 @@ export default defineEventHandler(async (event) => {
   const path = (fullPath.split("?")[0] ?? "").replace(/\/+$/, "");
 
   // ── The public address ────────────────────────────────────────────────
-  const pub = /^\/buzzy\/p\/([^/]+)$/.exec(path);
+  const pub = /^\/buzzy\/p\/([^/]+)(?:\/files\/(\d{1,15}))?$/.exec(path);
   if (pub) {
     if (method !== "GET" && method !== "HEAD") {
       return new Response("Use GET.", { status: 405, headers: { allow: "GET, HEAD", "x-robots-tag": "noindex, nofollow" } });
+    }
+    if (pub[2]) {
+      const f = await readPublicFile(await getSql(), pub[1]!, Number(pub[2]));
+      if (!f) return new Response("There is nothing here.", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" } });
+      return fileAnswer(method, headersFromEvent(event).get("range"), f.body, publicFileHeaders(f));
     }
     const page = await readPublicPage(await getSql(), pub[1]!);
     return new Response(method === "HEAD" ? null : page.html, {

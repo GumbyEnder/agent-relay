@@ -850,6 +850,14 @@ jobs:
           NODE_ENV: production
         run: npm run test:eval-live
 
+      # CR-60 (#738): the nightly job wrapper is hermetic — stand-in runners
+      # and a local stand-in bus prove the gate exit codes, the HOLD marker,
+      # the secrets audit and the signed bus body without a server, a password
+      # or a route to production. The real nightly run is an approval-lane
+      # schedule; see docs/evals.md "Scheduling the nightly".
+      - name: Probe — the CR-60 nightly job gates, marks and audits (#738)
+        run: npm run test:eval-nightly
+
       - name: Upload build output on failure
         if: failure()
         uses: actions/upload-artifact@v7

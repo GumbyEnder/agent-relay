@@ -114,6 +114,7 @@
     file: "M6 3h9l4 4v14H6z",
     memory: "M12 2.5L18 6V12L15 15V18H9V15L6 12V6ZM9 21.5H15",
     history: "M3 3V8H8M3.6 7.6L7.5 4H16L21 8.5V15.5L16 20.5H8L3 15.5V12.5M12 7.5V12.5L15.5 14.5",
+    board: "M3 4H21V20H3ZM6.5 7.5H12V12.5H6.5ZM14.5 12H17.7V16.2H14.5Z",
     area: "M4 4h4M11 4h2M16 4h4v4M20 11v2M20 16v4h-4M13 20h-2M8 20H4v-4M4 13v-2M4 8V4",
     sell: "M3 12V4h8l10 10-8 8zM7.4 7.4h.2v.2h-.2z",
     sketch: "M4 20l4-1 10.5-10.5-3-3L5 16zM14 7l3 3",
@@ -334,6 +335,8 @@
       try { var m = JSON.parse(c.drawing || "[]"); marks = Array.isArray(m) ? m.length : 0; } catch (_) { marks = 0; }
       bits.push(marks ? "a drawing, " + marks + (marks === 1 ? " stroke" : " strokes") : "an empty drawing");
       if (body) bits.push("to become: " + body);
+    } else if (k === "session") {
+      bits.push(c.style === "from" ? "goes back to the board this one was passed down from" : "a sub-board, " + (SUB_STATES[c.state] || "open").toLowerCase() + (body ? ": " + body : ""));
     } else if (k === "chat") {
       bits.push("the chat with BeeZilla");
     } else if (k === "trace") {
@@ -534,7 +537,7 @@
   // What a card is, from whatever the source called it.
   function kindOf(c) {
     var k = String(c.kind || "").toLowerCase();
-    if (k === "area" || k === "sketch" || k === "person" || k === "api" || k === "browser" || k === "ask" || k === "frames" || k === "videobook" || k === "trace") return k;
+    if (k === "area" || k === "sketch" || k === "person" || k === "api" || k === "browser" || k === "ask" || k === "frames" || k === "videobook" || k === "trace" || k === "session") return k;
     if (k === "agent" || k === "skill" || k === "memory" || k === "note" || k === "chat") return k;
     if (FLOW[k]) return k;
     var name = String(c.title || c.url || "").toLowerCase();
@@ -772,7 +775,7 @@
   // "ask" is a chat of its own on the board (the Chat tool, C, or a line let go on empty board):
   // a question about whatever is joined to it, answered in the card. "frames" is an animation
   // made from frames (Before, steps, After). Neither is a step of BeeZilla's main conversation.
-  var ROLE = { agent: "agent", skill: "skill", memory: "skill", note: "note", chat: "chat", area: "area", person: "person", api: "node", browser: "node", ask: "ask", frames: "frames", trace: "trace" };
+  var ROLE = { agent: "agent", skill: "skill", memory: "skill", note: "note", chat: "chat", area: "area", person: "person", api: "node", browser: "node", ask: "ask", frames: "frames", trace: "trace", session: "session" };
   var CHAT_ID = "chat";
   // The "How it works" box: one per board (decided 2026-12-08), outside the bounding box (2026-12-23).
   var TRACE_ID = "howitworks";
@@ -789,8 +792,19 @@
     agent: "Core identity", skill: "Skill", memory: "Memory", note: "Note", chat: "Chat", image: "Picture", track: "Music",
     model: "3D model", video: "Video", document: "Document", sheet: "Spreadsheet", slides: "Slides", pdf: "PDF", file: "File",
     area: "Area", sketch: "Drawing", person: "Who it serves", api: "API skill", browser: "Browser skill",
-    ask: "Chat", frames: "Animation", videobook: "Video book", trace: "How it works",
+    ask: "Chat", frames: "Animation", videobook: "Video book", trace: "How it works", session: "Sub-board",
   };
+  // A lesser board (docs/beezilla/SUB-BOARDS.md): how its job stands, in the card's words.
+  var SUB_STATES = { running: "Working", needs: "Needs you", done: "Done", failed: "Stopped", waiting: "Waiting" };
+  // What a card can be passed down as: a copy of what it holds. The conversation, areas and the
+  // cards that open other boards stay where they are.
+  function passable(c) {
+    var k = kindOf(c);
+    if (k === "chat" || k === "trace" || k === "area" || k === "session" || k === "ask" || k === "videobook") return null;
+    var out = { kind: c.kind, title: c.title || "", body: c.body || "", user: true };
+    ["url", "thumb", "contentType", "style", "node", "drawing", "color", "orch"].forEach(function (f) { if (c[f]) out[f] = c[f]; });
+    return out;
+  }
   var FLOW_LABEL = {
     start: "Start", tool: "Tool", decision: "Decision", parallel: "At the same time", loop: "Repeat",
     approval: "Approval", trigger: "When", subflow: "Orchestration",
@@ -1894,6 +1908,16 @@
       if (lines.length) lines.push("");
       lines.push("Also on the board:");
       Array.prototype.push.apply(lines, also);
+    }
+    // The boards passed down from this one (owner, 2026-12-24: orchestrate across boards), and
+    // on a sub-board, where it came from.
+    var subs = order.filter(function (c) { return kindOf(c) === "session" && c.style !== "from"; });
+    var up = order.filter(function (c) { return kindOf(c) === "session" && c.style === "from"; })[0];
+    if (subs.length || up) {
+      if (lines.length) lines.push("");
+      if (up) lines.push("This board was passed down from “" + up.title + "”.");
+      if (subs.length) lines.push("Sub-boards passed down from this one, each with its own conversation (how each stands):");
+      subs.forEach(function (c) { lines.push("- “" + c.title + "” (" + (SUB_STATES[c.state] || "open").toLowerCase() + "): " + String(c.body || "").replace(/\s+/g, " ").slice(0, 300)); });
     }
     // An orchestration on the board (a start, decisions, approvals…): the plan the person
     // had laid out, card by card with where each line goes. Last, after what is only there
@@ -3056,8 +3080,8 @@
       b.type = "button";
       b.setAttribute("aria-label", label);
       b.title = label;
-      b.appendChild(icon(name));
-      b.addEventListener("click", fn);
+      if (name) b.appendChild(icon(name));      // else one of buttons.css's own (data-bz-icon)
+      if (fn) b.addEventListener("click", fn);
       zoom.appendChild(b);
       return b;
     }
@@ -3079,6 +3103,8 @@
     var histBtn = zbtn("history", "History: earlier versions of this board", function () { showHistory(hist.hidden); });
     var keysBtn = zbtn("keys", "Keyboard shortcuts (F1)", function () { showKeys(keyList.hidden); });
     keysBtn.classList.add("wb-zkeys");
+    var boardBtn = opensMenu(zbtn("", "More for the board: paste, select all"), function () { return null; });
+    boardBtn.classList.add("wb-zmore");
     function showKeys(open) {
       keyList.hidden = !open;
       if (open) { hist.hidden = true; closeSell(); }
@@ -3104,7 +3130,7 @@
      ["Shift + drag", "Move straight across or up and down"], ["Alt/Option + drag", "Move a copy"], ["Alt/Option + arrow", "A copy beside it"],
      ["Ctrl/⌘ + C / X / V", "Copy / cut / paste (pictures and words from elsewhere too)"], ["Ctrl/⌘ + D", "Duplicate"], ["Delete", "Remove"],
      ["Ctrl/⌘ + G", "Group in an area"], ["Shift+Ctrl/⌘ + G", "Take the area away (the cards stay)"], ["] or Page Up / [ or Page Down", "Bring to front / send to back"],
-     ["Ctrl/⌘ + Z", "Undo"], ["Shift+Ctrl/⌘ + Z", "Redo"], ["Double-click", "Edit a card"], ["Right-click", "What you can do there"], ["Esc", "Clear the selection"],
+     ["Ctrl/⌘ + Z", "Undo"], ["Shift+Ctrl/⌘ + Z", "Redo"], ["Double-click", "Edit a card"], ["Shift + F10, or the menu key", "What you can do with the selected card (its ⋯ does it too)"], ["Esc", "Clear the selection"],
      ["Press a tool on the left", "See all its options"]]
       .forEach(function (k) {
         var row = el("div", "wb-keyrow");
@@ -3178,6 +3204,20 @@
       if (made) { say("Area made. Drag its label to move everything inside; double-click the label to name it.", 4200); }
     });
     selbar.appendChild(areaBtn);
+    var subBtn = el("button", "wb-selbtn wb-sub-btn");
+    subBtn.type = "button";
+    subBtn.appendChild(icon("board"));
+    subBtn.appendChild(el("span", null, "New board with these"));
+    subBtn.title = "Put these on a sub-board of their own, opened from a card here";
+    subBtn.hidden = true;
+    subBtn.addEventListener("click", function () {
+      var list = state.cards.filter(function (c) { return selected[c.id]; }).map(passable).filter(Boolean);
+      if (!list.length || !window.BeeZillaSubBoards) return;
+      window.BeeZillaSubBoards.fromCards(list);
+      selected = {};          // the bar would sit over the new card
+      paintSelection();
+    });
+    selbar.appendChild(subBtn);
     // Two or more pictures selected: one press joins them into one 4K picture (owner, 2026-12-05).
     // The one yellow button in the bar while it is offered: the action he asked for, easy to see.
     var mergeBtn = el("button", "wb-selbtn wb-primary wb-merge-btn");
@@ -3221,6 +3261,12 @@
     removeBtn.appendChild(el("span", null, "Remove"));
     removeBtn.addEventListener("click", function () { removeSelected(); });
     selbar.appendChild(removeBtn);
+    // The menu of what is chosen: one for several cards, and for a single one when it is too far off to press its own.
+    var selMore = opensMenu(el("button", "wb-selbtn wb-selmore"), function () { return state.cards.filter(function (c) { return selected[c.id]; })[0]; });
+    selMore.type = "button";
+    selMore.title = "What you can do with it";
+    selMore.setAttribute("aria-label", "What you can do with what is chosen");
+    selbar.appendChild(selMore);
     var namer = el("form", "wb-namer");
     namer.hidden = true;
     var nameIn = el("input", "wb-namer-in");
@@ -3267,6 +3313,33 @@
     root.appendChild(head);
     root.appendChild(body);
     host.appendChild(root);
+
+    // Ghost-click guard (#19963, P1): a tap on a card shows this bar synchronously from the
+    // card's pointerdown handler, and positionSelbar() moves it under the finger — so the
+    // tap's own synthesized click lands on the bar and presses whatever button sits under it
+    // (QA 2026-12-27: 360 deleted the note, 390 made an area, 430 opened Sell).
+    // A press that began before the bar's last appearance never aimed at a bar button:
+    // swallow its click in the capture phase, before any button handler runs. The click's
+    // detail is NOT a reliable signal — live retest 2026-12-28 (390/430 touch) showed the
+    // tap's click arriving pointerType "touch", firesTouchEvents true, detail 0, so the
+    // old detail > 0 test alone let it through and it pressed Sell. Swallow any click whose
+    // press began before the bar's last appearance, whatever the detail, as long as the
+    // click itself is a mouse or touch click. Compared against THIS bar element so a second
+    // mounted board can never swallow this one's clicks.
+    // Keyboard activation carries detail 0 AND an empty pointerType — never swallowed. An
+    // intentional touch on a bar button presses after the bar is shown
+    // (ghostPressAt >= selbarShownAt), so it survives too.
+    var selbarShownAt = 0; // performance.now() of this bar's last hidden -> shown transition
+    var ghostPressAt = -1; // performance.now() of the press in flight, -1 when none
+    document.addEventListener("pointerdown", function () { ghostPressAt = performance.now(); }, true);
+    document.addEventListener("click", function (e) {
+      if ((e.detail > 0 || e.pointerType === "touch") &&
+          ghostPressAt >= 0 && ghostPressAt < selbarShownAt &&
+          e.target && e.target.closest && e.target.closest(".wb-selbar") === selbar) {
+        e.stopPropagation();
+        e.preventDefault();
+      }
+    }, true);
 
     foldBtn.addEventListener("click", function () { if (opts.onFold) opts.onFold(); });
 
@@ -3396,6 +3469,19 @@
 
     // ── Camera ───────────────────────────────────────────────────────────
     var viewSettle = 0;
+    // Near enough to press what is drawn on a card, with a mouse or trackpad: its menu is in its own corner. Further
+    // off, or under a finger, the menu of what is chosen is in the bar beside it, where nothing cuts or covers it
+    // (and on the card's corner while it is pointed at, if the card isn't narrower than the button).
+    var FINE = window.matchMedia ? window.matchMedia("(min-width: 641px) and (pointer: fine)") : { matches: true };
+    var near = null;
+    function nearOrFar() {
+      canvas.classList.toggle("wb-tiny", view.z < 0.32);
+      var now = view.z >= 0.85 && FINE.matches;
+      if (now === near) return;
+      near = now;
+      canvas.classList.toggle("wb-near", near);
+      paintSelection();
+    }
     function applyView() {
       // A layer of its own while the view moves (smooth), dropped once it rests (sharp at any zoom).
       world.classList.add("wb-viewing");
@@ -3403,6 +3489,7 @@
       viewSettle = setTimeout(function () { world.classList.remove("wb-viewing"); }, 450);
       world.style.transform = "translate(" + view.x + "px," + view.y + "px) scale(" + view.z + ")";
       canvas.style.setProperty("--wb-z", String(view.z));
+      nearOrFar();
       canvas.style.backgroundSize = (24 * view.z) + "px " + (24 * view.z) + "px, auto";
       canvas.style.backgroundPosition = view.x + "px " + view.y + "px, 0 0";
       zlabel.textContent = Math.round(view.z * 100) + "%";
@@ -3962,9 +4049,12 @@
     }
     function fillCard(n, c) {
       watchPictureLook(c);
+      var keys = !!n.bzMenuBtn && document.activeElement === n.bzMenuBtn;     // drawn again under someone's fingers
       fillCardInner(n, c);
-      // Its own colour, whatever kind it is (right-click → Colour).
+      // Its own colour, whatever kind it is (its menu → Colour).
       paintTint(n, c);
+      cardButton(n, c);
+      if (keys) n.bzMenuBtn.focus({ preventScroll: true });
       // While something is being made for a picture, a line runs round its edge.
       if ((kindOf(c) === "image" || isVideoMaker(c)) && c.state === "running" && !n.querySelector(".wb-busyline")) n.appendChild(busyLine(n));
       // A video still being made is followed to its end, after a reload too (followVideo); one whose
@@ -3979,6 +4069,7 @@
       if (kindOf(c) === "ask") { fillAsk(n, c); return; }
       if (kindOf(c) === "frames") { fillFrames(n, c); return; }
       if (kindOf(c) === "videobook") { fillVideoBook(n, c); return; }
+      if (kindOf(c) === "session") { fillSession(n, c); return; }
       // Was a chat, an animation or a drawing (turned into a step or a note): none of their own bits stay.
       if (n.hasAttribute("data-bz-resize")) { n.removeAttribute("data-bz-resize"); n.style.height = ""; }
       var keep = Array.prototype.filter.call(n.childNodes, function (x) { return x.classList && (x.classList.contains("wb-handle") || x.classList.contains("wb-rm")); });
@@ -4095,6 +4186,57 @@
         n.appendChild(portDot(c));
       }
       n.setAttribute("aria-label", (KIND_LABEL[k] || "Card") + ": " + (c.title || "Untitled"));
+    }
+    // ── A lesser board (owner, 2026-12-24: "when you click on that lesser session, it opens that
+    // board… so you can go back a session again") ──
+    // One press opens it as a tab (public/buzzy/sub-boards.js). style "from" is the card on a
+    // lesser board that goes back to the board it was passed down from.
+    function fillSession(n, c) {
+      var from = c.style === "from";
+      var keep = Array.prototype.filter.call(n.childNodes, function (x) { return x.classList && (x.classList.contains("wb-handle") || x.classList.contains("wb-rm")); });
+      n.textContent = "";
+      n.style.width = "";
+      n.className = "wb-card wb-k-session wb-r-session" + (from ? " wb-from" : "") + (c.state ? " wb-s-" + c.state : "") + (selected[c.id] ? " wb-on" : "");
+      var top = el("div", "wb-ctop");
+      top.appendChild(icon("board", "wb-cico"));
+      top.appendChild(el("span", "wb-ckind", from ? "Came from" : "Sub-board"));
+      var word = from ? "" : SUB_STATES[c.state] || "";
+      if (word) top.appendChild(el("span", "wb-badge wb-badge-" + (c.state === "running" ? "run" : c.state === "failed" ? "fail" : c.state === "needs" ? "needs" : "wait"), word));
+      n.appendChild(top);
+      n.appendChild(el("span", "wb-name", c.title || "Untitled"));
+      if (!from && c.body) n.appendChild(el("p", "wb-body-text wb-sub-text", c.body));
+      var go = el("button", "wb-open wb-sub-open", from ? "Back" : "Open");
+      go.type = "button";
+      go.setAttribute("data-bz-icon", from ? "back" : "open");
+      go.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+      go.addEventListener("dblclick", function (e) { e.stopPropagation(); });
+      go.addEventListener("click", function (e) { e.stopPropagation(); openSession(c); });
+      n.appendChild(go);
+      keep.forEach(function (x) { n.appendChild(x); });
+      if (!keep.length) {
+        var rm = el("button", "wb-rm");
+        rm.type = "button";
+        rm.textContent = "×";
+        rm.setAttribute("aria-label", "Remove " + (c.title || "card"));
+        rm.title = "Remove this card. The board it opens stays in History.";
+        rm.addEventListener("click", function (e) { e.stopPropagation(); snapshot(); removeCards([c.id]); });
+        n.appendChild(rm);
+        n.appendChild(portDot(c));
+      }
+      n.setAttribute("aria-label", (from ? "Back to " : "Sub-board ") + (c.title || "Untitled") + (word ? ", " + word : "") + ". Press to open.");
+    }
+    function openSession(c) {
+      if (c.session && window.BeeZillaSubBoards) window.BeeZillaSubBoards.open(c.session, c.title || "", c.style === "from");
+    }
+    // A line drawn from a card into a sub-board passes that card down to it.
+    function joinedToSub(a, b) {
+      if (!b || kindOf(b) !== "session" || b.style === "from" || !b.session) return false;
+      var thing = passable(a);
+      if (!thing) return false;
+      window.BeeZillaWhiteboard.addTo(b.session, [thing]).then(function (n) {
+        say(n ? "Passed down to “" + b.title + "”." : "“" + b.title + "” already has that.", 3600);
+      });
+      return true;
     }
     // ── Words on the board: text and headings (the Text tools, owner 2026-12-05) ──
     // "Note tool should be everything to do with text writing." A note with a style: the
@@ -4217,6 +4359,7 @@
       checkLost();
     }
     function rebuild() {
+      closeMenu();
       if (side.parentNode !== sideHome) sideHome.appendChild(side);   // never thrown out with a card
       Object.keys(nodes).forEach(function (id) { nodes[id].remove(); });
       nodes = {};
@@ -4394,7 +4537,7 @@
       var isTrace = kindOf(card) === "trace";
       if (isTrace && cardById(TRACE_ID)) return null;    // one "How it works" box per board
       var c = {
-        id: isChat ? CHAT_ID : isTrace ? TRACE_ID : uid(),
+        id: isChat ? CHAT_ID : isTrace ? TRACE_ID : kindOf(card) === "session" && card.id ? String(card.id).slice(0, 40) : uid(),
         kind: kindOf(card),
         title: String(card.title || card.name || "Untitled").slice(0, 140),
         body: String(card.body || "").slice(0, 4000),
@@ -4417,6 +4560,7 @@
       if (c.kind === "trace") c.trace = String(card.trace || "");     // the box's commands (board-trace.js)
       if (/^#[0-9a-f]{6}$/i.test(String(card.color || ""))) c.color = String(card.color);   // its own colour
       if (card.maker && c.kind === "video") c.maker = true;            // a video card that makes its video (Make a video, Talk)
+      if (c.kind === "session") { c.session = String(card.session || ""); if (card.style === "from") c.style = "from"; if (card.at) c.at = Number(card.at); }
       var free = at && card.exact ? spot : isChat ? freeSpot(spot.x, spot.y, 360, 480) : freeSpot(spot.x, spot.y);
       c.x = free.x; c.y = free.y;
       state.cards.push(c);
@@ -4474,12 +4618,19 @@
     function paintSelection() {
       Object.keys(nodes).forEach(function (id) { nodes[id].classList.toggle("wb-on", !!selected[id]); });
       var n = Object.keys(selected).length;
-      // A chat or an animation alone has its own controls; the bar would sit over them.
+      // A chat or an animation alone has its own controls; near by, the bar would sit over them.
       var lone = n === 1 ? cardById(Object.keys(selected)[0]) : null;
-      selbar.hidden = n === 0 || !!(lone && (kindOf(lone) === "ask" || kindOf(lone) === "frames"));
+      var selbarWasHidden = selbar.hidden;
+      selbar.hidden = n === 0 || !!(near && lone && (kindOf(lone) === "ask" || kindOf(lone) === "frames"));
+      // Stamp the appearance: the capture-phase guard above swallows any press that began
+      // before this moment (#19963) — the tap that showed the bar cannot have aimed at it.
+      if (selbarWasHidden && !selbar.hidden) selbarShownAt = performance.now();
+      selMore.hidden = near && n < 2;
+      canvas.classList.toggle("wb-solo", n === 1);
       if (n === 0) { namer.hidden = true; recipeBtn.hidden = false; }
       selCount.textContent = n === 1 ? "1 card" : n + " cards";
       areaBtn.hidden = !state.cards.some(function (c) { return selected[c.id] && kindOf(c) !== "area"; });
+      subBtn.hidden = !window.BeeZillaSubBoards || !state.cards.some(function (c) { return selected[c.id] && passable(c); });
       var pics = state.cards.filter(function (c) { return selected[c.id] && isPicture(c); }).length;
       mergeBtn.hidden = pics < 2;
       if (pics >= 2) mergeBtn.lastChild.textContent = "Merge " + pics + " pictures into one";
@@ -4489,12 +4640,13 @@
     }
     // On a phone the bar says it in one word (the whole name is still read aloud): two rows, not four,
     // so the cards it is about stay in sight.
-    var SEL_WORDS = [[recipeBtn, "Create recipe", "Recipe"], [areaBtn, "Make an area", "Area"], [selSellBtn, "Sell this orchestration", "Sell"]];
+    var SEL_WORDS = [[recipeBtn, "Create recipe", "Recipe"], [areaBtn, "Make an area", "Area"], [selSellBtn, "Sell this orchestration", "Sell"], [subBtn, "New board with these", "Sub-board"]];
     SEL_WORDS.forEach(function (w) { w[0].setAttribute("aria-label", w[1]); });
     function selWords(brief) {
       SEL_WORDS.forEach(function (w) { var s = w[0].lastChild, say = w[brief ? 2 : 1]; if (s.textContent !== say) s.textContent = say; });
     }
     function positionSelbar() {
+      placeMenu();
       if (selbar.hidden) return;
       selWords(phone());
       var list = state.cards.filter(function (c) { return selected[c.id]; });
@@ -4529,8 +4681,15 @@
       selbar.classList.remove("wb-selbar-phone");
       selbar.style.right = "";
       var minX = (bar.offsetLeft || 12) + (bar.offsetWidth || 52) + 10;
-      var x = clamp(b.x1 * view.z + view.x + ox, minX, Math.max(minX, br.width - selbar.offsetWidth - 12));
-      var y = b.y1 * view.z + view.y + oy - 50;
+      // #903 (probe-board-phone, the 1280 leg): the bar's actions grew, and at 1280 its natural
+      // width (~1250px) no longer fits between the tool rail and the right edge, so the clamp
+      // pinned it at minX and "New board with these" plus the icon button hung off the viewport
+      // untappable. Cap it at what can be seen and let the base rule's flex-wrap break the row.
+      var visW = Math.min(br.width, innerWidth - (br.left || 0));
+      var availW = visW - minX - 12;
+      selbar.style.maxWidth = selbar.offsetWidth > availW ? Math.max(200, availW) + "px" : "";
+      var x = clamp(b.x1 * view.z + view.x + ox, minX, Math.max(minX, visW - selbar.offsetWidth - 12));
+      var y = b.y1 * view.z + view.y + oy - 80;       // clear of a card's corner buttons (.wb-rm, .wb-cardmenu)
       // No room above them (cards at the top of what can be seen, as after Fit everything): the
       // bar goes under them rather than over their titles, when there is room there.
       if (y < seen.top + 8) {
@@ -5193,7 +5352,7 @@
     function wireCard(n, c) {
       n.addEventListener("pointerdown", function (e) {
         if (e.button !== 0 || spaceDown || tool === "hand" || AREA_TOOLS[tool] || tool === "zoom") return; // the board's: it pans, marks an area or zooms
-        if (e.target.closest && (e.target.closest(".wb-rm") || e.target.closest(".bzw,.bz-player-controls") || e.target.closest(".wb-nd-btn") || e.target.closest("a,video,audio"))) return;
+        if (e.target.closest && (e.target.closest(".wb-rm, .wb-cardmenu") || e.target.closest(".bzw,.bz-player-controls") || e.target.closest(".wb-nd-btn") || e.target.closest("a,video,audio"))) return;
         e.stopPropagation();
         var handle = e.target.closest ? e.target.closest(".wb-handle") : null;
         e.preventDefault();
@@ -5221,7 +5380,7 @@
             var drawn = link(c.id, toId, corner, th ? th.getAttribute("data-corner") : nearestCorner(to, toWorld(ev.clientX, ev.clientY)));
             if (drawn) drawn.user = true;
             persist();
-            if (drawn) videoJoined(c, to);      // as joining by the dot does
+            if (drawn && !joinedToSub(c, to)) videoJoined(c, to);      // as joining by the dot does
           };
           follow(n, e.pointerId, move, up, function () { if (preview) { preview.remove(); preview = null; } }).held = { id: c.id, how: "joining it to another card" };
           return;
@@ -5279,7 +5438,7 @@
             persist();
             // Pictures just put together are what "make that into one picture" means.
             lastMoved = { ids: orig.map(function (o) { return o.c.id; }), at: Date.now() };
-          }
+          } else if (ev && ev.type === "pointerup" && !adding && !e.altKey && kindOf(c) === "session") openSession(c);
         };
         var moveDrag = follow(n, e.pointerId, mv, upm, function () {
           // Taken back: every card where it was, and the selection as it was (and no copies made).
@@ -5333,6 +5492,7 @@
     function openEditor(c) {
       closeEditor(c.id);
       var k = kindOf(c);
+      if (k === "session") { openSession(c); return; }
       if (NODE_KINDS[k]) { openNode(c); return; }
       if (k === "ask") { focusAsk(c); return; }            // a chat is written in its own box
       if (k === "trace") return;                            // the box shows what happened; nothing to write
@@ -6274,7 +6434,7 @@
           var joined = link(c.id, to.id, null, null, true);
           if (joined) joined.user = true;
           persist();
-          if (videoJoined(c, to)) return;
+          if (joinedToSub(c, to) || videoJoined(c, to)) return;
           if (isStep(to)) say("Connected. BeeZilla uses it for " + stepName(to) + " from your next message.", 4200);
           return;
         }
@@ -6894,6 +7054,13 @@
             }).catch(function () {
               if (!gone && vbPlayers[c.id] === hold && hold.timelineSerial === serial) hold.timelineRetry = true;
             });
+          }
+          // Finished: the film goes into the Library, made by this page (videobook.js keep), once for each version.
+          if (j.book.status === "done" && !j.book.film && window.BeeZillaVideoBook && window.BeeZillaVideoBook.keep && !hold.filmTried) {
+            hold.filmTried = true;
+            window.BeeZillaVideoBook.load("/api/buzzy/video-books/" + encodeURIComponent(c.book) + "/timeline").then(function (t) { return window.BeeZillaVideoBook.keep(j.book, t); }).then(function (how) {
+              if (how === "kept" && !gone) say(j.book.format === "audiobook" ? "Your finished audiobook is in your Library." : "Your finished video is in your Library, under Videos.", 9000);
+            }).catch(function () { /* the Library and the book's own page try again */ });
           }
           if (!was || was.status !== j.book.status || was.heldFor !== j.book.heldFor || was.format !== j.book.format) {
             changed = true;
@@ -8202,13 +8369,36 @@
       if (pinch || Date.now() - pinchEnded < 500) { e.stopPropagation(); e.preventDefault(); }
     }, true);
 
+    // The right button moves the board and does nothing else, held or clicked, on a card or beside it
+    // (owner, 2026-12-25: "You can't right-click, because you need the right-click to move"). What can be done
+    // with a card is behind the card's own button (cardButton). Heard before the cards hear it, so it moves the
+    // board from anywhere on it: the conversation, a player, a link. Only in the box someone is writing in is it
+    // the browser's own (spelling, paste).
+    var rightAt = 0;                       // when the right button last went down on the board, or came up after that
+    function isRight(e) { return e.pointerType !== "touch" && (e.button === 2 || (IS_MAC && e.button === 0 && e.ctrlKey)); }
+    function writingIn(t) { return typingInto(t) && t === document.activeElement; }
+    canvas.addEventListener("pointerdown", function (e) {
+      if (!isRight(e) || writingIn(e.target)) return;
+      e.stopImmediatePropagation();
+      rightAt = Date.now();
+      rightPan(e);
+    }, true);
+    canvas.addEventListener("mousedown", function (e) { if (isRight(e) && !writingIn(e.target)) e.preventDefault(); }, true);   // it chooses no card either
+    // The browser's word for "a menu, please" comes with every right press: a Mac sends it as the button goes
+    // down, Windows once it is let go, so after every move, and wherever the pointer is by then.
+    function noRightMenu(e) {
+      if (Date.now() - rightAt > 1000) return;
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    document.addEventListener("contextmenu", noRightMenu, true);
+    function newPress() { rightAt = 0; }     // what the last press brought along is over: a box pressed now has its own menu
+    document.addEventListener("pointerdown", newPress, true);
     canvas.addEventListener("pointerdown", function (e) {
       // The hand (or Space, or the middle button) moves the board from anywhere on it, the
       // cards included (owner, 2026-12-05: "the hand tool should allow people to move around
       // the board"); every other tool leaves a press on a card to the card.
-      // The right button: a drag moves the board too (Miro's way), and a click without moving
-      // opens the board's menu (rightPan, and contextmenu below).
-      if (e.button === 2 && e.pointerType !== "touch") { rightPan(e); return; }
+      if (e.button === 2) return;
       var pan = e.button === 1 || spaceDown || tool === "hand";
       // An area or the zoom tool works over the cards too: it never moves one.
       var overAll = pan || (e.button === 0 && (!!AREA_TOOLS[tool] || tool === "zoom"));
@@ -8667,45 +8857,72 @@
       try { nodes[c.id].focus({ preventScroll: true }); } catch (_) { /* gone */ }
       return true;
     }
-    // ── The right-click menu ──────────────────────────────────────────────────
-    // On a card: what can be done to it; on empty board: put something there, paste, select all, fit.
-    // Like every pop-up here (docs/BEEZILLA-SCREEN-RULES.md) it closes when something is chosen, with
-    // its X or Esc, or when another right-click opens it somewhere else; never on a press outside it.
+    // ── What can be done with a card ──────────────────────────────────────────
+    // A menu behind the card's own button (cardButton), the menu key or Shift + F10, or a finger held on the
+    // card; never behind the right button, which only moves the board. The board's own menu is in the zoom bar.
+    // Like every pop-up here (docs/BEEZILLA-SCREEN-RULES.md) it closes when something is chosen, with its X or
+    // Esc, or when another card's button opens it there; never on a press outside it. It stays beside its card
+    // while the board moves.
     var menu = el("div", "wb-menu");
+    menu.id = "wbMenu";
     menu.hidden = true;
     menu.setAttribute("role", "menu");
-    menu.setAttribute("aria-label", "Board menu");
+    // Over the whole page, not only the board: it is as tall as a low board (Escape and its X still close it, no press outside).
+    var floats = typeof menu.showPopover === "function";
+    if (floats) menu.setAttribute("popover", "manual");
     body.appendChild(menu);
-    var rightDown = null;
+    var menuOf = null;                     // { id: the card's, or "" for the board; by: the button it came from; cards: all it is about }
     function rightPan(e) {
       stopGlide();
       var sx = e.clientX, sy = e.clientY, ox = view.x, oy = view.y, moved = false;
-      var at = { x: e.clientX, y: e.clientY, target: e.target };
-      rightDown = at;
-      closeMenu();
       try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* already lifted */ }
-      canvas.focus({ preventScroll: true });
-      follow(canvas, e.pointerId, function (ev) {
+      if (!typingInto(document.activeElement)) canvas.focus({ preventScroll: true });
+      function rest() { rightAt = Date.now(); canvas.classList.remove("wb-panning"); if (moved) persist(); }
+      var pan = follow(canvas, e.pointerId, function (ev) {
+        if (!ev.buttons) { pan.abort(); return; }      // let go where nobody told us, outside the window
         if (!moved && Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 5) return;
         if (!moved) { moved = true; canvas.classList.add("wb-panning"); steer(); }
         steeredAt = Date.now();
         view.x = ox + ev.clientX - sx;
         view.y = oy + ev.clientY - sy;
         applyView();
-      }, function () {
-        rightDown = null;
-        canvas.classList.remove("wb-panning");
-        if (moved) { persist(); return; }
-        openMenu(at.x, at.y, at.target);
-      }, function () { rightDown = null; canvas.classList.remove("wb-panning"); });
+      }, rest, rest);
     }
+    // What is left once the right button's are gone (noRightMenu): a finger held on a card, a screen reader.
     canvas.addEventListener("contextmenu", function (e) {
-      // In words (a chat, an editor, the conversation) the browser's own menu: copy, paste, spelling.
-      if (typingInto(e.target) || (e.target.closest && e.target.closest(".wb-ask-log, .wb-ask-form, .wb-chat-body, .wb-editor, .wb-node-pop, .wb-fpad, a"))) return;
+      if (writingIn(e.target)) return;
       e.preventDefault();
-      if (rightDown) return;           // a right press in progress: a drag moves the board, a click opens the menu
-      openMenu(e.clientX, e.clientY, e.target);
+      if (e.button === 2) return;
+      var n = e.target.closest ? e.target.closest(".wb-card") : null;
+      openMenu(n && canvas.contains(n) ? cardById(n.getAttribute("data-id")) : null);
     });
+    // A card's own button: three dots in its top right corner, always there (what nearly every board does; the
+    // gear is BeeZilla's settings). From further off: nearOrFar.
+    function cardButton(n, c) {
+      var b = n.bzMenuBtn;
+      if (!b) {
+        b = n.bzMenuBtn = opensMenu(el("button", "wb-cardmenu"), function () { return cardById(c.id); });
+        b.type = "button";
+        b.title = "What you can do with it";
+      }
+      var name = c.id === CHAT_ID ? "the chat" : "“" + String(c.title || KIND_LABEL[kindOf(c)] || "this card").slice(0, 60) + "”";
+      b.setAttribute("aria-label", "What you can do with " + name);
+      var x = n.querySelector(":scope > .wb-rm");
+      if (b.parentNode !== n || (x && b.nextElementSibling !== x)) n.insertBefore(b, x);
+    }
+    // Three dots that open the menu, and close it again. `whose`: the card, or null for the board.
+    function opensMenu(b, whose) {
+      b.setAttribute("data-bz-icon", "dots");
+      b.setAttribute("aria-haspopup", "menu");
+      b.setAttribute("aria-controls", "wbMenu");
+      b.setAttribute("aria-expanded", "false");
+      b.addEventListener("dblclick", function (e) { e.stopPropagation(); });
+      b.addEventListener("click", function (e) {
+        e.stopPropagation();
+        if (menuOf && menuOf.by === b) closeMenu(true); else openMenu(whose(), b);
+      });
+      return b;
+    }
     function menuItem(label, keys, fn, off) {
       var b = el("button", "wb-menu-item");
       b.type = "button";
@@ -8713,18 +8930,22 @@
       b.appendChild(el("span", null, label));
       if (keys) b.appendChild(el("kbd", null, keys));
       b.disabled = !!off;
-      b.addEventListener("click", function () { closeMenu(); fn(); });
+      b.addEventListener("click", function () {
+        // About the cards it was opened for, whatever was pressed on the board in the meantime.
+        var mine = menuOf.cards.map(function (k) { return cardById(k.id); }).filter(Boolean);
+        closeMenu(true);
+        if (mine.length) selectOnly(mine);
+        fn();
+      });
       menu.appendChild(b);
       return b;
     }
     var MOD = IS_MAC ? "⌘" : "Ctrl+";
     var ALT = IS_MAC ? "⌥" : "Alt+";
-    function openMenu(x, y, target) {
+    function openMenu(c, by) {
+      closeMenu();
       closeFly();
       menu.textContent = "";
-      var n = target && target.closest ? target.closest(".wb-card") : null;
-      var c = n && canvas.contains(n) ? cardById(n.getAttribute("data-id")) : null;
-      var p = toWorld(x, y);
       if (c && !selected[c.id]) selectOnly([c]);
       var list = state.cards.filter(function (k) { return selected[k.id]; });
       var mhead = el("div", "wb-menu-head");
@@ -8734,7 +8955,7 @@
       mx.setAttribute("aria-label", "Close the menu (Esc)");
       mx.title = "Close (Esc)";
       mx.appendChild(icon("close"));
-      mx.addEventListener("click", function () { closeMenu(); canvas.focus({ preventScroll: true }); });
+      mx.addEventListener("click", function () { closeMenu(true); });
       mhead.appendChild(mx);
       menu.appendChild(mhead);
       if (c) {
@@ -8774,44 +8995,61 @@
         if (list.some(function (k) { return kindOf(k) !== "area"; })) menuItem("Group in an area", MOD + "G", function () { var a = makeArea(list.filter(function (k) { return kindOf(k) !== "area"; })); if (a) say("Grouped in an area. " + MOD + "Shift+G takes the area away (the cards stay).", 4200); });
         if (list.some(function (k) { return kindOf(k) === "area"; })) menuItem("Ungroup (take the area away)", MOD + "Shift+G", function () { ungroup(); });
         colourRow(list);
-        menuItem("Remove", "Delete", function () { removeSelected(); }, !notChat.length);
+        menuItem("Remove", "Delete", function () { removeSelected(); }, !notChat.length).classList.add("wb-menu-last");
       } else {
-        menuItem("Chat here", "C", function () { popAsk(null, { x: Math.round(p.x - 24), y: Math.round(p.y - 24) }); });
-        menuItem("Note here", "N", function () { placeWords("note", p); });
-        menuItem("Text here", "T", function () { placeWords("text", p); });
-        menuItem("Paste", MOD + "V", function () { pasteCards(clip); }, !(clip && clip.cards.length));
+        menuItem("Paste", MOD + "V", function () { look.on = false; pasteCards(clip); }, !(clip && clip.cards.length));   // beside what was copied, not under this menu
         menuItem("Select all", MOD + "A", function () { selected = {}; state.cards.forEach(function (k) { selected[k.id] = true; }); paintSelection(); }, !state.cards.length);
         menuItem("Fit everything", ALT + "1", function () { fit(); }, !state.cards.length);
         if (folderHere) menuItem("Show the BeeZilla folder", "", function () { showInFolder("root"); });
       }
+      menu.setAttribute("aria-label", c ? "What you can do with " + (list.length > 1 ? "these cards" : "this card") : "The board");
+      menuOf = { id: c ? c.id : "", by: by || (c ? nodes[c.id].bzMenuBtn : boardBtn), cards: c ? list : [] };
+      menuOf.by.setAttribute("aria-expanded", "true");
       menu.hidden = false;
-      var br = body.getBoundingClientRect();
-      var mw = menu.offsetWidth || 220, mh = menu.offsetHeight || 200;
-      menu.style.left = clamp(x - br.left, 8, Math.max(8, br.width - mw - 8)) + "px";
-      menu.style.top = clamp(y - br.top, 8, Math.max(8, br.height - mh - 8)) + "px";
+      if (floats) menu.showPopover();
+      placeMenu();
       document.addEventListener("keydown", menuKeys, true);
       var first = menu.querySelector(".wb-menu-item:not([disabled])");
       if (first) first.focus({ preventScroll: true });
     }
-    function closeMenu() {
+    // Beside its card, so the card stays in sight: to its right, else to its left. From a bar: over its button, else under it.
+    function placeMenu() {
+      if (menu.hidden || !menuOf) return;
+      var n = menuOf.id ? nodes[menuOf.id] : menuOf.by;
+      if (!n || !n.isConnected) { closeMenu(); return; }
+      // The room there is: the window, or the part of the board that can be seen in a browser without floating menus.
+      var o = floats ? { left: 0, top: 0 } : body.getBoundingClientRect(), seen = floats ? { top: 0, bottom: innerHeight } : seenBody();
+      var wide = floats ? document.documentElement.clientWidth : body.clientWidth;
+      menu.style.maxHeight = Math.max(180, Math.round(seen.bottom - seen.top) - 16) + "px";
+      var bar = !n.contains(menuOf.by) || n === menuOf.by;
+      var r = n.getBoundingClientRect(), b = menuOf.by.getBoundingClientRect(), mw = menu.offsetWidth || 220, mh = menu.offsetHeight || 200;
+      var right = Math.max(r.right, b.right + 32) - o.left + 8, left = r.left - o.left - mw - 8;
+      var x = bar ? (b.width ? b.right - o.left - mw : (wide - mw) / 2) : right + mw + 8 <= wide || left < 8 ? right : left;
+      var y = !bar ? b.top - o.top : b.top - o.top - mh - 8 >= seen.top + 8 ? b.top - o.top - mh - 8 : b.bottom - o.top + 8;
+      menu.style.left = Math.round(clamp(x, 8, Math.max(8, wide - mw - 8))) + "px";
+      menu.style.top = Math.round(clamp(y, seen.top + 8, Math.max(seen.top + 8, seen.bottom - mh - 8))) + "px";
+    }
+    // `back`: the keys go back to the button it came from (or the board).
+    function closeMenu(back) {
       if (menu.hidden) return;
+      var by = menuOf.by;
       menu.hidden = true;
+      menuOf = null;
+      if (floats) menu.hidePopover();
+      by.setAttribute("aria-expanded", "false");
       document.removeEventListener("keydown", menuKeys, true);
+      if (!back) return;
+      by.focus({ preventScroll: true });
+      if (document.activeElement !== by) canvas.focus({ preventScroll: true });   // not to be seen just now
     }
     function menuKeys(e) {
       if (menu.hidden) return;
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeMenu(); canvas.focus({ preventScroll: true }); return; }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeMenu(true); return; }
+      if (!menu.contains(document.activeElement)) return;      // the arrows belong to the box someone is in
       var items = Array.prototype.slice.call(menu.querySelectorAll(".wb-menu-item:not([disabled])"));
       var i = items.indexOf(document.activeElement);
       var to = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : null;
       if (to !== null && items.length) { e.preventDefault(); e.stopPropagation(); items[(to + items.length) % items.length].focus({ preventScroll: true }); }
-    }
-    // A note or words where the menu was opened.
-    function placeWords(kind, p) {
-      var words = kind === "text";
-      var made = addCard({ kind: "note", style: words ? "text" : "", title: words ? "Text" : "Note", user: true, exact: words },
-        words ? { x: p.x - 8, y: p.y - 16 } : { x: p.x - 90, y: p.y - 30 });
-      if (made) { select(made.id, false); openEditor(made); }
     }
     // Ungroup: the selected areas go; what was inside them stays where it is.
     function ungroup() {
@@ -8872,6 +9110,13 @@
       if ((e.key === "Delete" || e.key === "Backspace") && a !== canvas && a.closest && a.closest(".wb-k-ask, .wb-k-frames") && !(a.classList && a.classList.contains("wb-card"))) return;
       if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeSelected(); return; }
       if (e.key === "Escape") { closeMenu(); stopDrawing(); closeEditor(); closeFly(); clearArea(); closeAttach(); closeNodes(); keyList.hidden = true; hist.hidden = true; closeSell(); clearSelection(); setTool("select"); return; }
+      // The menu key, or Shift + F10 (a Mac has no such key): what can be done with what is selected, or the board.
+      if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+        e.preventDefault();
+        rightAt = Date.now();             // the browser may send its own "contextmenu" after this one
+        openMenu(state.cards.filter(function (c) { return selected[c.id]; })[0] || null);
+        return;
+      }
       // Enter edits the card that is selected (Miro); in a chat, it goes to its box.
       if (e.key === "Enter" && !mod && !e.altKey && a === canvas) {
         var only = Object.keys(selected);
@@ -9555,7 +9800,7 @@
       none.setAttribute("role", "menuitem");
       none.setAttribute("aria-label", "Default colour");
       none.title = "Default";
-      none.addEventListener("click", function () { closeMenu(); setColour(list, ""); });
+      none.addEventListener("click", function () { closeMenu(true); setColour(list, ""); });
       row.appendChild(none);
       CARD_COLOURS.forEach(function (k) {
         var b = el("button", now && now.toLowerCase() === k[0] ? "wb-on" : "");
@@ -9564,7 +9809,7 @@
         b.setAttribute("aria-label", k[1]);
         b.title = k[1];
         b.style.background = k[0];
-        b.addEventListener("click", function () { closeMenu(); setColour(list, k[0]); });
+        b.addEventListener("click", function () { closeMenu(true); setColour(list, k[0]); });
         row.appendChild(b);
       });
       menu.appendChild(row);
@@ -11853,6 +12098,24 @@
     window.addEventListener("pointerup", pointerDone, true);
     window.addEventListener("pointercancel", pointerDone, true);
 
+    // Cards passed down or made while this board's job ran elsewhere (addTo).
+    function addMany(cards) {
+      var n = 0;
+      (cards || []).forEach(function (card) {
+        if (card.url && state.cards.some(function (x) { return x.url === card.url; })) return;
+        if (card.kind === "session" && card.id && cardById(card.id)) return;
+        // A sub-board's card goes beside the chat that passed it down, with a line from it.
+        var chat = card.kind === "session" && card.style !== "from" ? cardById(CHAT_ID) : null, at;
+        if (chat) at = { x: chat.x + ((nodes[chat.id] && nodes[chat.id].offsetWidth) || 360) + 90, y: chat.y };
+        var made = addCard(card, at);
+        if (!made) return;
+        n++;
+        if (chat) { link(chat.id, made.id, null, null, true); drawLinks(); persist(); }
+        reveal(made);
+      });
+      return n;
+    }
+
     // Bound to its engine: read from the account now, and again whenever the page
     // comes back into view (another computer may have changed it meanwhile); on the
     // way out, anything unsaved goes to the account.
@@ -11864,6 +12127,7 @@
       write: function () { if (saveTimer) writeNow(); else save(key, state); },
       apply: applyRemote,
       patch: settleCard,
+      add: addMany,
       busy: function () { return pointerBusy || !!editor || nodesOpen(); },
       status: paintSync,
     };
@@ -11969,6 +12233,8 @@
         document.removeEventListener("dragend", dragFinished);
         document.removeEventListener("drop", dragFinished);
         document.removeEventListener("pointerdown", pressedOffBoard, true);
+        document.removeEventListener("contextmenu", noRightMenu, true);
+        document.removeEventListener("pointerdown", newPress, true);
         window.removeEventListener("resize", onRoom);
         window.removeEventListener("scroll", onRoom, true);
         document.removeEventListener("keydown", flyEsc);
@@ -11982,6 +12248,7 @@
         stopBuild();   // folded away mid-build: what is up is saved now, nothing more arrives
         stopDictation();   // a box that was listening is gone with the board: the microphone stops
         stopGlide();   // a wheel's glide still under way ends here, not on a board that is gone
+        closeMenu();   // it listens to the whole page's keys
         writeNow();
         gone = true;
         mediaOff();
@@ -12053,8 +12320,49 @@
     return /gltf/.test(type) || /\.(?:glb|gltf)$/.test(name) || /\.(?:glb|gltf)$/.test(url);
   }
 
+  // Cards onto any board of theirs, on screen or not (a sub-board's passed-down cards and what
+  // its job made). Resolves with how many were new.
+  function addTo(boardId, cards) {
+    var e = engine(boardId);
+    if (e.live) return Promise.resolve(e.live.add(cards));
+    return syncBoard(e).then(function () {
+      if (e.live) return e.live.add(cards);
+      var doc = load(keyFor(boardId)) || blank();
+      if (foreign(doc)) return 0;
+      var n = 0;
+      editDoc(doc, function (d) {
+        var y = d.cards.reduce(function (m, c) { return Math.max(m, (Number(c.y) || 0) + (Number(c.h) || 180)); }, 40);
+        (cards || []).forEach(function (card) {
+          if (card.url && d.cards.some(function (x) { return x.url === card.url; })) return;
+          var keeps = card.kind === "session" && card.id;
+          if (keeps && d.cards.some(function (x) { return x.id === card.id; })) return;
+          var c = copy(card);
+          c.id = keeps ? card.id : uid();
+          c.x = 320;
+          c.y = y + 30;
+          y += 210;
+          d.cards.push(c);
+          n++;
+        });
+      });
+      if (!doc.sync.who) ours(doc);
+      if (n && save(keyFor(boardId), doc)) return push(e).then(function () { return n; });
+      return n;
+    });
+  }
+  // The cards of a board that opens another one (sub-boards.js), on screen or not.
+  function subCardsOf(boardId) {
+    var e = engines[String(boardId || "default").slice(0, 80)];
+    var v = e && e.live ? e.live.state : load(keyFor(boardId));
+    return v && !foreign(v) ? copy((v.cards || []).filter(function (c) { return kindOf(c) === "session"; })) : [];
+  }
+
   window.BeeZillaWhiteboard = {
     mount: mount,
+    addTo: addTo,
+    subCards: subCardsOf,
+    /** One card's words or state, on screen or not. */
+    setCard: function (boardId, cardId, fields) { patchCard(boardId, cardId, fields); },
     /** The board as the owner sees it now (viewOf), on screen or folded away. */
     seeing: function () { return viewNow("now"); },
     markSpeech: markSpeech,

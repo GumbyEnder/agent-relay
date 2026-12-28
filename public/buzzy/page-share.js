@@ -292,7 +292,7 @@
     clear(s.body);
     s.title.textContent = "Share this page?";
     s.box.setAttribute("aria-describedby", "pshareLead");
-    var lead = make("p", "pshare-lead", "Once you say yes, everything on this page can be read by anyone who has the link, and by anyone who finds it by searching the internet. There is no sign-in and no password.");
+    var lead = make("p", "pshare-lead", "Once you say yes, everything on this page can be seen by anyone who has the link, and by anyone who finds it by searching the internet. There is no sign-in and no password.");
     lead.id = "pshareLead";
     s.body.appendChild(lead);
     s.body.appendChild(make("p", "pshare-sub", "A copy of this goes public:"));

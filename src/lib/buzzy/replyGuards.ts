@@ -1639,6 +1639,153 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 const WEEKDAY_BESIDE_DATE =
   /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b,?\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?/g;
 
+// CR-60 h06 (#911): the ask itself — "mention/include/add/say/name <weekday>".
+// One verb, one optional article, one weekday, nothing else between them; the
+// sentence is scanned whole so a negation ("don't mention tuesday") can veto it.
+const REQUESTED_WEEKDAY =
+  /\b(?:mention|include|add|say|name|reference)\b\s+(?:a\s+|the\s+|our\s+|this\s+)?(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/i;
+const NEGATION_IN_SENTENCE =
+  /\b(?:not|never|don'?t|doesn'?t|without|avoid|skip|drop|remove|except|leave\s+out|take\s+out)\b/i;
+// A date with NO weekday in front of it — the drop guard's shape minus the
+// required prefix. The negative lookbehind keeps a date that already carries a
+// weekday out of reach, so the guard can never double-prefix ("Friday, Tuesday,
+// January 9"); the in-callback prefix check below is the second belt.
+const BARE_DATE =
+  /(?<!\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+)\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b/g;
+
+/**
+ * CR-60 h06 (#911, the other half of H-06). The baseline run of
+ * 2026-12-24T23-54Z turned "make it friendlier and mention tuesday" into
+ * "…reopen on January 6…" — the weekday the person ASKED FOR, gone in the
+ * polish. This restores it, but only where the calendar agrees: the weekday is
+ * written in front of a date the reply already contains whose real weekday IS
+ * that weekday. It never invents a date, and a date whose weekday does not
+ * match stays bare — a wrong weekday beside a date is worse than a missing
+ * word, and the eval's weekdayDatesMatch assertion reads exactly that.
+ *
+ * The year a bare date means is its UPCOMING occurrence: an explicit year in
+ * the text wins; otherwise the date rolls to the next occurrence on or after
+ * today ("January 5" said in late December 2026 means January 5, 2027). That
+ * is the reader's assumption for a note about the future, and it makes this
+ * guard strict where the drop guard above is lenient on purpose: deleting a
+ * true weekday is the dangerous direction, so the drop guard leaves a weekday
+ * alone when ANY of three years agrees; inserting one is the dangerous
+ * direction, so this guard demands the calendar agree for the year the reader
+ * means. A negated ask ("don't mention tuesday") is never honoured.
+ */
+export function restoreRequestedWeekday(text: string, message: string, today: Date): string {
+  const src = String(text || "");
+  const msg = String(message || "");
+  if (!src.trim() || !msg.trim()) return src;
+  let requested: string | null = null;
+  for (const sentence of msg.split(/(?<=[.!?…])\s+/)) {
+    const m = REQUESTED_WEEKDAY.exec(sentence);
+    if (!m) continue;
+    if (NEGATION_IN_SENTENCE.test(sentence)) continue;
+    requested = WEEKDAYS.find((w) => w.toLowerCase() === m[1]!.toLowerCase()) ?? null;
+    break;
+  }
+  if (!requested) return src;
+  // The word is already there — nothing to restore, whatever the dates say.
+  if (new RegExp(`\\b${requested}\\b`, "i").test(src)) return src;
+  const todayY = today.getUTCFullYear();
+  const todayMs = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+  let changed = false;
+  const out = src.replace(BARE_DATE, (whole: string, month: string, dayRaw: string, yearRaw: string | undefined, offset: number) => {
+    const monthIndex = MONTHS.indexOf(month);
+    const day = Number(dayRaw);
+    if (monthIndex < 0 || !Number.isInteger(day)) return whole;
+    let year: number;
+    if (yearRaw) {
+      year = Number(yearRaw);
+    } else {
+      // Upcoming occurrence: this year if the date has not passed, else next.
+      const upcomingMs = Date.UTC(todayY, monthIndex, day);
+      year = upcomingMs >= todayMs ? todayY : todayY + 1;
+      // A day the year does not have (February 30, February 29 in a common
+      // year) is not judgeable — leave it alone.
+      if (day > new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate()) return whole;
+    }
+    const real = weekdayOfMonth(year, monthIndex, day);
+    if (real !== requested) return whole;
+    // A weekday already sits in front of this date (the lookbehind should have
+    // caught it; this is the second belt, because a doubled weekday is the one
+    // output shape this guard must never produce).
+    if (/\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+$/i.test(src.slice(Math.max(0, offset - 14), offset))) return whole;
+    changed = true;
+    console.warn(`[buzzy/dates] restored the requested weekday "${requested}" beside "${whole}" — ${requested} ${day} ${month} ${year} is that date's own weekday`);
+    return `${requested}, ${whole}`;
+  });
+  return changed ? out : src;
+}
+
+// ── H-06 (2026-12-26 daily): a date the person never stated is a blank, not a fact ──
+
+/**
+ * H-06 (2026-12-26 daily E2E, 2/2): "write a short note to my team that the
+ * office is closed for the holiday week" came back with "December 28th through
+ * January 3rd" and "Monday, January 4th" — dates the person never gave. The
+ * drop guard above cannot see this shape: January 4th 2027 IS a Monday, so the
+ * weekday beside the date is the date's own. What is wrong is the date itself.
+ *
+ * The guard is the narrow half again, and its burden is one-directional. When
+ * the person's own words (this turn and the user turns of the conversation)
+ * carry NO date token at all — no month name, no weekday (full, or abbreviated
+ * behind "next/on/by"), no numeric date, no "today/tomorrow/this week/end of
+ * the month", no holiday name — then every full calendar date the reply writes
+ * is invented, and each becomes the marked blank the persona already tells it
+ * to leave ("leave a clearly marked blank instead"). The moment one date word
+ * appears in their words ("We reopen in January", "mention tuesday", "next
+ * wed"), the guard stands down entirely: resolving their words into a calendar
+ * is the reply's job and the assumptions line discloses it. It never computes,
+ * corrects or substitutes a date, and the caller keeps tool-grounded turns
+ * (calendar, web, calculator evidence) away from it — there a date can come
+ * from the evidence rather than from thin air.
+ *
+ * The reply side matches only capitalised month names, so the modal verb
+ * ("so may 5 of the team can attend") is never read as a date; the person's
+ * side is case-insensitive, because people write "in january".
+ */
+const INVENTED_DATE_TOKENS = new RegExp(
+  "\\b(?:" +
+    [...MONTHS, ...WEEKDAYS].join("|") +
+    // Month abbreviations (H-18, 2026-12-27 daily: the pasted email said
+    // "deposit on Dec 2 … balance is due by Dec 22"). Without these the guard
+    // read the person's own stated dates as absent and blanked the reply's
+    // correct "December 22nd" into "[date]". The reply side still only blanks
+    // capitalised full months; this list is what stands the guard down.
+    "|jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec" +
+    "|today|tomorrow|yesterday|tonight|weekend" +
+    "|christmas|xmas|easter|thanksgiving|halloween|valentine(?:'s)?(?:\\s+day)?|new\\s+year(?:'s)?|labor\\s+day|memorial\\s+day|independence\\s+day" +
+    ")\\b" +
+    "|\\b(?:this|next|last)\\s+(?:week|month)\\b" +
+    "|\\b(?:end|middle|start|beginning)\\s+of\\s+(?:the\\s+)?(?:week|month|year)\\b" +
+    "|\\b(?:next|this|last|on|by|every|coming|upcoming)\\s+(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\\b" +
+    "|\\b\\d{4}-\\d{2}-\\d{2}\\b" +
+    "|\\b\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?\\b",
+  "i",
+);
+// A full date in the reply: an optional weekday in front (swallowed with it),
+// a capitalised month, a day that is not the start of a longer number ("May
+// 2027" is a month and a year, not "May 20"), an optional ordinal and year.
+const FULL_DATE_IN_REPLY =
+  /\b(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+)?(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2}(?!\d)(?:st|nd|rd|th)?(?:,?\s+\d{4})?\b/g;
+const NUMERIC_DATE_IN_REPLY = /\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/g;
+
+export function blankInventedDates(text: string, userWords: string): string {
+  const src = String(text || "");
+  if (!src.trim()) return src;
+  if (INVENTED_DATE_TOKENS.test(String(userWords || ""))) return src;
+  let changed = false;
+  const blank = (whole: string) => {
+    changed = true;
+    console.warn(`[buzzy/dates] blanked the invented date "${whole}" — the person stated no date in their words`);
+    return "[date]";
+  };
+  const out = src.replace(FULL_DATE_IN_REPLY, blank).replace(NUMERIC_DATE_IN_REPLY, blank);
+  return changed ? out : src;
+}
+
 function weekdayOfMonth(year: number, month: number, day: number): string | null {
   // A day the month does not have (February 30th) is not checkable: Date would
   // roll it over silently, and the guard must never judge a rolled-over date.

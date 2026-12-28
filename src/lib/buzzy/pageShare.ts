@@ -19,13 +19,17 @@
  *                                                      `confirm: true` nothing is made.
  *   DELETE /api/buzzy/page-shares/<id>                 turns it off and empties the copy
  *   GET    /buzzy/p/<token>                            the public page (pageShare.nitro.ts)
+ *   GET    /buzzy/p/<token>/files/<id>                 a picture, song or video on it
  *
  * What a link shows is a COPY made at the moment of confirming, built here from the
  * person's own rows (never from what the browser sends): the cards on the Idea Board in
- * front of them and the conversation beside it, as text. Nothing is read from their account
- * when someone opens the link, so what is public is what the window listed; later changes
- * stay private until they choose Update. Left out, and said so in the window: pictures,
- * music, 3D models, files and drawings (only their names show), the Memory and the Library,
+ * front of them and the conversation beside it, as text, and the numbers of the pictures, songs
+ * and videos on those cards. Those files, and no others, are served beside the page
+ * (/buzzy/p/<token>/files/<id>) while the link opens, without where, when and with what they were made
+ * (plainMedia.ts); a board without its pictures is not that board (owner, 2026-12-25: "there is a
+ * QR code on each board where you can share the individual board"). So what is public is what the
+ * window listed; later changes stay private until they choose Update. Left out, and said so in the
+ * window: 3D models, other files and drawings (only their names show), the Memory and the Library,
  * the "Who it serves" and "How it works" cards, and anything about the account.
  *
  * The "Block searches" tick is on unless the request says `searchBlocked: false`. While it
@@ -42,6 +46,7 @@ import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { getWhiteboard, ownsBoard, SCRATCH_BOARD } from "./whiteboards";
 import { CONSUMER_HOST_LABEL, readMode, staysPrivate } from "./openBoards";
+import { PLAIN_TYPE, plainMedia, type PlainMedia } from "./plainMedia";
 
 /** Live links one person may hold at once: a public host is not free storage. */
 export const MAX_LIVE_SHARES = 20;
@@ -50,6 +55,10 @@ export const MAX_SNAPSHOT_BYTES = 600_000;
 const MAX_MESSAGES = 200;
 const MAX_MESSAGE_CHARS = 6000;
 const MAX_CARDS = 400;
+/** The biggest picture, song or video a page shows: a public address reads it from the database each time. */
+export const MAX_PUBLIC_FILE_BYTES = 60 * 1024 * 1024;
+/** A card that holds one of the person's own stored files. */
+const OWN_FILE = /^\/api\/buzzy\/assets\/(\d{1,15})(?:[/?#].*)?$/;
 const BOARD_ID = /^[A-Za-z0-9_-]{1,80}$/;
 export const TOKEN_RE = /^ps_[A-Za-z0-9_-]{43}$/;
 
@@ -62,6 +71,9 @@ export interface SharedCard {
   url: string;
   /** Titles of the cards this one leads to. */
   to: string[];
+  /** The picture, song or video on it: its number in the owner's account, and what it is. */
+  file?: number;
+  type?: string;
 }
 export interface SharedMessage { who: "Owner" | "BeeZilla"; text: string; at: string }
 export interface PageSnapshot {
@@ -79,7 +91,7 @@ export interface IncludeLine { key: "board" | "conversation"; label: string; det
 /** Said in the window, word for word, and held true by test-page-share.ts. */
 export const NOT_INCLUDED = [
   "your other boards",
-  "pictures, music, 3D models, files and drawings (only their names show)",
+  "3D models, documents, other files and drawings (only their names show)",
   "your Memory and your Library",
   "the “Who it serves” and “How it works” cards",
   "your account details",
@@ -100,14 +112,21 @@ function outsideLink(v: unknown): string {
   return /^https?:\/\/[^\s<>"']+$/i.test(s) ? s : "";
 }
 const n = (count: number, one: string, many = one + "s") => `${count} ${count === 1 ? one : many}`;
+const typeOf = (v: unknown) => clip(v, 120).toLowerCase().split(";")[0]!.trim();
 
+/** ", with 2 pictures, 1 song and 1 video": the same file on two cards is one. */
+function withMedia(cards: SharedCard[]): string {
+  const of = (what: string) => new Set(cards.filter((c) => c.file && c.type?.startsWith(what + "/")).map((c) => c.file)).size;
+  const parts = [[of("image"), "picture"], [of("audio"), "song"], [of("video"), "video"]].filter(([k]) => k).map(([k, w]) => n(Number(k), String(w)));
+  return parts.length ? ", with " + (parts.length > 1 ? parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1] : parts[0]) : "";
+}
 export function includesOf(s: PageSnapshot): IncludeLine[] {
   const out: IncludeLine[] = [];
   if (s.cards.length) {
     out.push({
       key: "board",
       label: "Your Idea Board",
-      detail: n(s.cards.length, "card") + (s.lines ? ` and ${n(s.lines, "line")} between them` : ""),
+      detail: n(s.cards.length, "card") + (s.lines ? ` and ${n(s.lines, "line")} between them` : "") + withMedia(s.cards),
     });
   }
   if (s.messages.length) {
@@ -132,9 +151,14 @@ export async function buildSnapshot(sql: Sql, userId: string, boardId: string, n
   const titleOf = new Map<string, string>();
   for (const c of raw) titleOf.set(String(c.id), clip(c.title, 200));
   const lines = (stored?.state?.links ?? []).filter((l) => titleOf.has(String(l.from)) && titleOf.has(String(l.to)));
+  const fileOf = (c: { url?: unknown }) => Number(OWN_FILE.exec(clip(c.url, 2048).trim())?.[1] ?? 0);
+  const ids = [...new Set(raw.slice(0, MAX_CARDS).map(fileOf).filter(Boolean))];
+  const media = new Map((ids.length ? await sql<{ id: number | string; content_type: string | null }>`
+    SELECT id, content_type FROM buzzy_assets WHERE user_id = ${userId} AND id = ANY(${ids}::bigint[]) AND bytes <= ${MAX_PUBLIC_FILE_BYTES}` : [])
+    .map((r) => [Number(r.id), typeOf(r.content_type)] as const).filter(([, type]) => PLAIN_TYPE.test(type)));
   const cards: SharedCard[] = raw.slice(0, MAX_CARDS)
     .map((c) => {
-      const id = String(c.id);
+      const id = String(c.id), file = fileOf(c), type = media.get(file);
       const to = [...new Set(lines.filter((l) => l.from === id).map((l) => titleOf.get(String(l.to)) || "").filter(Boolean))].slice(0, 20);
       return {
         id,
@@ -143,6 +167,7 @@ export async function buildSnapshot(sql: Sql, userId: string, boardId: string, n
         body: clip(c.body, 4000),
         url: outsideLink(c.url),
         to,
+        ...(type ? { file, type } : {}),
         // Reading order for the page: top to bottom, left to right (x/y are the board's).
         y: Number(c.y) || 0,
         x: Number(c.x) || 0,
@@ -376,6 +401,8 @@ h2{margin:2rem 0 .6rem;font-size:1rem;letter-spacing:.08em;text-transform:upperc
 .card h3{margin:0 0 .2rem;font-size:1.05rem}
 .card p{margin:.3rem 0 0;white-space:pre-wrap}
 .card a{color:var(--accent)}
+.card img,.card video{display:block;max-width:100%;max-height:80vh;margin:.4rem 0 0;border:1px solid var(--line);background:var(--bg)}
+.card audio{display:block;width:100%;margin:.5rem 0 0}
 .to{margin:.5rem 0 0;font-size:.85rem;color:var(--muted)}
 .chat{display:grid;gap:.6rem}
 .msg{border:1px solid var(--line);padding:.6rem .9rem;background:var(--panel)}
@@ -401,13 +428,25 @@ function shell(title: string, searchBlocked: boolean, inner: string): string {
   );
 }
 
+/** What is on a card, to look at or listen to. `at` is the page's own address. */
+function mediaOf(c: SharedCard, at: string): string {
+  if (!at || !Number.isInteger(c.file) || !c.type) return "";
+  const src = `${at}/files/${c.file}`;
+  if (c.type.startsWith("image/")) return `<img src="${esc(src)}" alt="${esc(c.title)}" loading="lazy">`;
+  if (c.type.startsWith("audio/")) return `<audio controls preload="none" src="${esc(src)}"></audio>`;
+  return c.type.startsWith("video/") ? `<video controls playsinline preload="metadata" src="${esc(src)}"></video>` : "";
+}
+/** "shop-window.png" under the picture itself says nothing more. */
+const isFileName = (t: string) => /^\S+\.(?:png|jpe?g|gif|webp|mp3|m4a|aac|wav|ogg|flac|mp4|webm)$/i.test(t.trim());
+
 /** A shared page as HTML. Every word from the person goes through esc(); links are web addresses only. */
-export function renderSharedPage(s: PageSnapshot, searchBlocked: boolean): string {
+export function renderSharedPage(s: PageSnapshot, searchBlocked: boolean, at = ""): string {
   // Copies made before 24 December 2026 can still hold what stays private: it is not drawn either.
   const cards = s.cards.filter((c) => !staysPrivate(c)).map((c) =>
     '<li class="card">' +
     `<span class="kind">${esc(c.kind)}</span>` +
-    (c.title ? `<h3>${esc(c.title)}</h3>` : "") +
+    (c.title && !(mediaOf(c, at) && isFileName(c.title)) ? `<h3>${esc(c.title)}</h3>` : "") +
+    mediaOf(c, at) +
     (c.body ? `<p>${esc(c.body)}</p>` : "") +
     (c.url ? `<p><a href="${esc(c.url)}" target="_blank" rel="nofollow ugc noopener noreferrer">${esc(c.url)}</a></p>` : "") +
     (c.to.length ? `<p class="to">Leads to: ${c.to.map(esc).join(", ")}</p>` : "") +
@@ -425,7 +464,7 @@ export function renderSharedPage(s: PageSnapshot, searchBlocked: boolean): strin
     `<p class="note">${esc(NOT_INCLUDED_PUBLIC)} BeeZilla did not write or check what is on this page.</p>`;
   return shell(s.title, searchBlocked, inner);
 }
-const NOT_INCLUDED_PUBLIC = "Pictures, music, 3D models, files and drawings are not part of this copy.";
+const NOT_INCLUDED_PUBLIC = "3D models, documents, other files and drawings are not part of this copy.";
 
 function gonePage(status: 404 | 410): string {
   return shell(
@@ -437,22 +476,69 @@ function gonePage(status: 404 | 410): string {
   );
 }
 
+interface Shown { snapshot: PageSnapshot; blocked: boolean; owner: string }
+/** The copy behind an address, if it opens right now. The page and every file on it ask this. */
+async function opened(sql: Sql, token: string): Promise<Shown | 404 | 410> {
+  if (!TOKEN_RE.test(token)) return 404;
+  const rows = await sql.query(`
+    SELECT s.user_id, s.snapshot, s.search_blocked, ${OPENS} AS opens FROM buzzy_page_shares s
+    LEFT JOIN buzzy_privacy_mode p ON p.user_id = s.user_id WHERE s.token = $1 LIMIT 1`, [token]) as unknown as Array<{ user_id: string; snapshot: unknown; search_blocked: boolean; opens: boolean }>;
+  const r = rows[0];
+  if (!r) return 404;
+  if (r.opens !== true) return 410;
+  const snapshot = (typeof r.snapshot === "string" ? JSON.parse(r.snapshot) : r.snapshot) as PageSnapshot;
+  if (!snapshot || snapshot.v !== 1 || !Array.isArray(snapshot.cards) || !Array.isArray(snapshot.messages)) return 410;
+  return { snapshot, blocked: r.search_blocked !== false, owner: r.user_id };
+}
+
 /** What anyone with the link gets. No sign-in; the token is the only key. */
 export async function readPublicPage(sql: Sql, token: string): Promise<PublicRead> {
-  if (!TOKEN_RE.test(token)) return { status: 404, searchBlocked: true, html: gonePage(404) };
-  const rows = await sql.query(`
-    SELECT s.snapshot, s.search_blocked, ${OPENS} AS opens FROM buzzy_page_shares s
-    LEFT JOIN buzzy_privacy_mode p ON p.user_id = s.user_id WHERE s.token = $1 LIMIT 1`, [token]) as unknown as Array<{ snapshot: unknown; search_blocked: boolean; opens: boolean }>;
-  const r = rows[0];
-  if (!r) return { status: 404, searchBlocked: true, html: gonePage(404) };
-  if (r.opens !== true) return { status: 410, searchBlocked: true, html: gonePage(410) };
-  const snap = (typeof r.snapshot === "string" ? JSON.parse(r.snapshot) : r.snapshot) as PageSnapshot;
-  if (!snap || snap.v !== 1 || !Array.isArray(snap.cards) || !Array.isArray(snap.messages)) {
-    return { status: 410, searchBlocked: true, html: gonePage(410) };
-  }
-  const blocked = r.search_blocked !== false;
-  return { status: 200, searchBlocked: blocked, html: renderSharedPage(snap, blocked) };
+  const o = await opened(sql, token);
+  if (typeof o === "number") return { status: o, searchBlocked: true, html: gonePage(o) };
+  return { status: 200, searchBlocked: o.blocked, html: renderSharedPage(o.snapshot, o.blocked, "/buzzy/p/" + token) };
 }
+
+/**
+ * The files asked for last, cleaned, for a few minutes: a phone asks for one video in dozens of pieces, and anybody can
+ * press a public address as often as they like. It is only ever asked for a file that may be seen at that moment.
+ */
+const RECENT_MS = 5 * 60_000, RECENT_BYTES = 80 * 1024 * 1024;
+const recent = new Map<string, { until: number; bytes: number; file: Promise<PlainMedia | null> }>();
+function cleaned(sql: Sql, owner: string, id: number): Promise<PlainMedia | null> {
+  const now = Date.now(), key = `${owner} ${id}`;
+  for (const [k, v] of recent) if (v.until < now) recent.delete(k);
+  const had = recent.get(key);
+  if (had) return had.file;
+  const file = (async () => {
+    const r = (await sql<{ content_type: string | null; body: Buffer | Uint8Array }>`SELECT content_type, body FROM buzzy_assets WHERE id = ${id} AND user_id = ${owner} LIMIT 1`)[0];
+    return r ? plainMedia(new Uint8Array(r.body), typeOf(r.content_type)) : null;
+  })();
+  const entry = { until: now + RECENT_MS, bytes: 0, file };
+  recent.set(key, entry);
+  file.then((f) => {
+    entry.bytes = f?.body.byteLength ?? 0;
+    let sum = 0;
+    for (const [k, v] of [...recent].reverse()) if ((sum += v.bytes) > RECENT_BYTES && v !== entry) recent.delete(k);
+  }, () => recent.delete(key));
+  return file;
+}
+
+export interface PublicFile { type: string; searchBlocked: boolean; body: Uint8Array }
+/** A picture, song or video that is on the page behind this address right now, without where it was taken. Else null. */
+export async function readPublicFile(sql: Sql, token: string, id: number): Promise<PublicFile | null> {
+  const o = await opened(sql, token);
+  if (typeof o === "number" || !o.snapshot.cards.some((c) => c.file === id && !staysPrivate(c))) return null;
+  // Is it still in its owner's Library? Asked each time, and without reading it.
+  const there = await sql`SELECT 1 FROM buzzy_assets WHERE id = ${id} AND user_id = ${o.owner} AND bytes <= ${MAX_PUBLIC_FILE_BYTES} LIMIT 1`;
+  const f = there.length ? await cleaned(sql, o.owner, id) : null;
+  return f ? { ...f, searchBlocked: o.blocked } : null;
+}
+/** A file is shown in place, never run, and says to a crawler what its page says. */
+export const publicFileHeaders = (f: PublicFile): Record<string, string> => ({
+  "content-type": f.type, "content-disposition": "inline", "x-content-type-options": "nosniff", "cache-control": "private, no-store",
+  "x-robots-tag": f.searchBlocked ? "noindex, nofollow, noarchive, nosnippet" : "index, follow",
+  "content-security-policy": "default-src 'none'; sandbox; frame-ancestors 'none'", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "cross-origin-resource-policy": "same-origin",
+});
 
 /** The headers that tell a crawler what to do, and keep the page from being framed or leaked on. */
 export function publicHeaders(status: number, searchBlocked: boolean): Record<string, string> {
@@ -464,6 +550,6 @@ export function publicHeaders(status: number, searchBlocked: boolean): Record<st
     "referrer-policy": "no-referrer",
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY",
-    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "content-security-policy": "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   };
 }

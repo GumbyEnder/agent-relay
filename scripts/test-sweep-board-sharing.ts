@@ -39,9 +39,12 @@ await member("tm_cat", "cat", "invited");
 await member("tm_dan", "dan", "revoked");
 
 let sha = 0;
+// (A real one: only what can be cleaned of where and when it was made leaves a shared board, plainMedia.ts.)
+const { PNG } = await import("pngjs");
+const png = PNG.sync.write(Object.assign(new PNG({ width: 2, height: 2 }), {}));
 const picture = async (u: string) => Number((await sql<{ id: number }>`
   INSERT INTO buzzy_assets (user_id, sha256, filename, rel_path, content_type, bytes, body)
-  VALUES (${u}, ${"sha" + ++sha}, 'cake.png', 'cake.png', 'image/png', 4, ${Buffer.from([1, 2, 3, 4])}) RETURNING id`)[0]!.id);
+  VALUES (${u}, ${"sha" + ++sha}, 'cake.png', 'cake.png', 'image/png', ${png.length}, ${png}) RETURNING id`)[0]!.id);
 const conversation = (id: string, u: string, title: string) => sql`INSERT INTO buzzy_sessions (id, user_id, title) VALUES (${id}, ${u}, ${title})`;
 const card = (id: string, more: Json = {}) => ({ id, kind: "note", title: id, body: "", url: "", x: 0, y: 0, ...more });
 const put = async (u: string, id: string, cards: Json[]) => {
