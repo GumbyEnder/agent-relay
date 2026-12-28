@@ -506,6 +506,75 @@ await test("a guess is believed for “stop” and for nothing else", async () =
   }
 });
 
+await test("a slow answer: a second after the word, with no “stop” back, the whole clip is asked for once more, and its “stop” ends the count", async () => {
+  const c = counted();
+  await c.quiet(1000); await c.speak(480); await c.quiet(80);
+  assert.deepEqual(c.asked.map(([soon]) => soon), [true, true, true], "in the middle of it twice, and as it ends");
+  await c.quiet(220);   // quiet 300: the pause asks for the whole clip, as ever
+  assert.deepEqual(c.asked.map(([soon]) => soon), [true, true, true, false]);
+  await c.quiet(700);   // quiet 1000: a second after the word ended, and nothing has come back
+  assert.equal(c.asked.length, 5, "one extra transcription, of the whole clip");
+  const tail = c.asked[4];
+  assert.equal(tail[0], false, "not another guess");
+  assert.ok(tail[1] >= c.asked[3][1], "at least the pause's clip, the silence and all");
+  await tail[2]("Stop.");
+  assert.equal(c.stopped(), true, "the extra ask ends the count; nobody waits for the slow guesses");
+  // The others say the same, later: nobody is told anything twice, and it is no message.
+  for (const i of [0, 1, 2, 3]) await c.asked[i][2]("Stop.");
+  assert.deepEqual([c.stopped(), c.log], [true, ["counted:Stop."]], "the late answers change nothing");
+  await c.quiet(1500);
+  assert.equal(c.asked.length, 5, "and nothing more is asked for");
+});
+
+await test("a misheard guess: “Ciao.” is no stop, a later “stop” still counts, and with every answer a mishear the one extra comes and its “stop” ends the count", async () => {
+  const c = counted();
+  await c.quiet(1000); await c.speak(480); await c.quiet(80);
+  await c.asked[0][2]("Ciao.");
+  await c.asked[1][2]("Stop.");
+  assert.equal(c.stopped(), false, "the word still waits for its end");
+  await c.quiet(120);
+  assert.equal(c.stopped(), true, "the later “stop” counts, whatever came before it");
+  await c.asked[2][2]("Ciao.");
+  assert.deepEqual([c.stopped(), c.log], [true, ["counted:Stop."]], "and a mishear after the stop changes nothing");
+  // And when every answer is a mishear: the extra ask comes about a second after the word, and its "stop" ends the count.
+  const d = counted();
+  await d.quiet(1000); await d.speak(480); await d.quiet(80);
+  for (const a of d.asked.slice(0, 3)) await a[2]("Ciao.");
+  await d.quiet(920);   // quiet 1000: the pause asked at 300, the extra at 1000
+  assert.deepEqual(d.asked.map(([soon]) => soon), [true, true, true, false, false], "the pause's ask and the one extra");
+  await d.asked[4][2]("Stop.");
+  assert.equal(d.stopped(), true, `${d.log}`);
+  await d.asked[3][2]("Stop.");
+  assert.deepEqual([d.stopped(), d.log], [true, ["counted:Stop."]], "the late pause ask changes nothing");
+});
+
+await test("the extra ask is at most one per utterance, and none over a reply, for a breath or once the guesses are spent: the caps stand", async () => {
+  const c = counted();
+  await c.quiet(1000); await c.speak(480); await c.quiet(1000);
+  assert.deepEqual(c.asked.map(([soon]) => soon), [true, true, true, false, false], "three guesses, the pause's ask, and the one extra");
+  await c.quiet(5000);
+  assert.equal(c.asked.length, 5, "and nothing more, however long the silence lasts");
+  await c.asked[4][2]("Ciao.");
+  // A second word in the same breath gets its guesses as ever, but no second extra.
+  const before = c.asked.length;
+  await c.speak(240); await c.quiet(1100);
+  assert.equal(c.asked.length, before + 3, "the second word is guessed and asked for as ever, with no second extra");
+  // Not when the guesses are spent, either.
+  const g = counted();
+  for (let i = 0; i < 2; i++) { await g.speak(400); await g.quiet(200); }
+  await g.speak(400); await g.quiet(1100);
+  assert.equal(g.asked.filter(([soon]) => !soon).length, 1, "the pause's ask as ever, and no extra once the guesses are spent");
+  // Over a reply being said, no extra either: the clip may be its own words.
+  const f = counted();
+  f.live.playing(true);
+  await f.quiet(1000); await f.speak(480); await f.quiet(1100);
+  assert.deepEqual(f.asked.map(([soon]) => soon), [false], "the pause's ask as ever, and nothing over the reply");
+  // A breath gets no extra: it is not a word.
+  const e = counted();
+  await e.quiet(1000); await e.breath(1200); await e.quiet(1100);
+  assert.equal(e.asked.length, 0, "a breath is not asked about, early or late");
+});
+
 await test("guesses cost next to nothing: none for a breath, for counting along, over a reply or without a count, and never too many", async () => {
   const c = talk(Array(200).fill("Two."), "in two three four hold two three four");
   await c.quiet(1000); await c.speak(500); await c.quiet(1000);
