@@ -14,10 +14,15 @@
  *      measurement invalid", and no ratio anywhere in the output (issue 299: a
  *      deaf-ring number must never be read as attenuation);
  *   5. the cut is never guessed silently: without --cut/--auto-cut the script
- *      exits non-zero and prints the ring instead of a number.
+ *      exits non-zero and prints the ring instead of a number;
+ *   6. the ticket's peak half: with lastTurn.ringPeak the script prints
+ *      20*log10(headPeak/postCutPeak) beside the RMS ratio without moving the
+ *      verdict, a zeroed head is -inf there too, and a snapshot without the
+ *      field says so instead of inventing one.
  *
  * The fixtures are shaped exactly like `BeeZillaVoice.state()`: lastTurn.ring /
- * ringZero / ringMs / takeId / why / probe. 15 bins x 250 ms = the 3.5 s ring.
+ * ringZero / ringPeak / ringMs / takeId / why / probe. 15 bins x 250 ms = the
+ * 3.5 s ring.
  *
  *   run: npx tsx scripts/test-aec-doubletalk.ts
  */
@@ -50,57 +55,66 @@ const round4 = (x: number) => Math.round(x * 1e4) / 1e4;
  */
 const ampAtDb = (d: number) => POST_RMS * Math.pow(10, d / 20);
 
-function fixture(headDb: number | null, opts: { deaf?: boolean } = {}) {
+function fixture(headDb: number | null, opts: { deaf?: boolean; headPeak?: number; postPeak?: number } = {}) {
   const head = headDb === null ? 0 : round4(ampAtDb(headDb));
+  const withPeak = opts.headPeak !== undefined && opts.postPeak !== undefined;
   const ring: number[] = [];
   const ringZero: number[] = [];
+  const ringPeak: number[] = [];
   for (let i = 0; i < BINS; i++) {
     if (opts.deaf) {
       ring.push(0);
       ringZero.push(1);
+      ringPeak.push(0);
     } else if (i < 2) {
       ring.push(PRE_HEAD_RMS);
       ringZero.push(0);
+      ringPeak.push(round4(PRE_HEAD_RMS * 4));
     } else if (i < CUT) {
       ring.push(head);
       ringZero.push(head === 0 ? 1 : 0); // a zeroed head is exactly zero: it was handed silence
+      ringPeak.push(opts.headPeak !== undefined ? opts.headPeak : round4(head * 4));
     } else {
       ring.push(POST_RMS);
       ringZero.push(0);
+      ringPeak.push(opts.postPeak !== undefined ? opts.postPeak : round4(POST_RMS * 4));
     }
   }
-  return {
-    lastTurn: {
-      takeId: 7,
-      headMs: 980,
-      why: "edge-low",
-      clipMs: 2897,
-      leadMs: 60,
-      clipPeak: 0.9,
-      headPeak: head,
-      headPeakSpanMs: 240,
-      bodyPeak: 0.9,
-      aec: { ec: true, ns: true, agc: true, sr: 48000, ch: 1, dev: "1a2b3c4d" },
-      ringMs: BINS * 250,
-      ring,
+  const lastTurn: Record<string, unknown> = {
+    takeId: 7,
+    headMs: 980,
+    why: "edge-low",
+    clipMs: 2897,
+    leadMs: 60,
+    clipPeak: 0.9,
+    headPeak: head,
+    headPeakSpanMs: 240,
+    bodyPeak: 0.9,
+    aec: { ec: true, ns: true, agc: true, sr: 48000, ch: 1, dev: "1a2b3c4d" },
+    ringMs: BINS * 250,
+    ring,
+    ringZero,
+    rebuiltAt: null,
+    probe: {
+      ms: BINS * 250,
+      ring: ring.map((v) => round4(v * 1.2)),
       ringZero,
-      rebuiltAt: null,
-      probe: {
-        ms: BINS * 250,
-        ring: ring.map((v) => round4(v * 1.2)),
-        ringZero,
-        frames: 82,
-        peak: 0.31,
-        agoMs: 340,
-        settings: { ec: false, ns: false, agc: false, sr: 48000, ch: 1, dev: "1a2b3c4d" },
-        ecApplied: false,
-        err: null,
-        verdict: headDb === null ? "aec-floor" : "separate-capture",
-        medAbsDb: 3.2,
-        deltas: [3.1, 3.2, 3.4],
-      },
+      frames: 82,
+      peak: 0.31,
+      agoMs: 340,
+      settings: { ec: false, ns: false, agc: false, sr: 48000, ch: 1, dev: "1a2b3c4d" },
+      ecApplied: false,
+      err: null,
+      verdict: headDb === null ? "aec-floor" : "separate-capture",
+      medAbsDb: 3.2,
+      deltas: [3.1, 3.2, 3.4],
     },
   };
+  // ringPeak rides along only when the caller asks for it: the default fixture
+  // is then a snapshot from a build WITHOUT the field, which is the backward-
+  // compatibility case the probe must handle.
+  if (withPeak) lastTurn.ringPeak = ringPeak;
+  return { lastTurn };
 }
 
 function run(dir: string, name: string, doc: unknown, args: string[] = []) {
@@ -112,6 +126,11 @@ function run(dir: string, name: string, doc: unknown, args: string[] = []) {
 
 function measuredDb(out: string): number | null {
   const m = out.match(/ratio\s+20\*log10\(headRms\/postCutRms\)\s*=\s*(-?\d+(?:\.\d+)?) dB/);
+  return m ? Number(m[1]) : null;
+}
+
+function measuredPeakDb(out: string): number | null {
+  const m = out.match(/peak\s+20\*log10\(headPeak\/postCutPeak\)\s*=\s*(-?\d+(?:\.\d+)?) dB/);
   return m ? Number(m[1]) : null;
 }
 
@@ -263,6 +282,42 @@ function main() {
       const r = run(dir, "nozero", broken, ["--cut", String(CUT)]);
       check("missing ringZero exits non-zero", r.code !== 0 && r.code !== null, `exit ${r.code}`);
       check("missing ringZero explains itself", /ringZero/.test(r.out), "no explanation");
+    }
+
+    // ── 10. the ticket's peak half: lastTurn.ringPeak ──────────────────────
+    {
+      // head peak 0.02 vs post-cut peak 0.4: 20*log10(0.05) = -26.0 dB by hand,
+      // while the RMS ratio stays at the -20 dB boundary — peak is descriptive,
+      // the verdict is the ticket's RMS rule and must not move.
+      const r = run(dir, "peak", fixture(-20, { headPeak: 0.02, postPeak: 0.4 }), ["--cut", String(CUT)]);
+      check("peak fixture exits 0", r.code === 0, `exit ${r.code}: ${r.out}`);
+      const pk = measuredPeakDb(r.out);
+      check("peak fixture computes the peak ratio", pk !== null, "no peak line");
+      check("peak ratio is -26.0 dB by hand (20*log10(0.02/0.4))", pk !== null && Math.abs(pk - -26) <= 0.5, `got ${pk}`);
+      check("peak does not move the RMS verdict", measuredVerdict(r.out) === "head present", `got ${measuredVerdict(r.out)}`);
+      const rms = measuredDb(r.out);
+      check("peak does not move the RMS ratio", rms !== null && Math.abs(rms - -20) <= 0.5, `got ${rms}`);
+      check("peak column is in the table", /rms\s+peak\s+dBFS/.test(r.out), "no peak column");
+    }
+    {
+      // A zeroed head has a zero peak too: -inf, like the RMS ratio.
+      const r = run(dir, "peak-zero", fixture(null, { headPeak: 0, postPeak: 0.4 }), ["--cut", String(CUT)]);
+      check("zero-peak head reports -inf", /peak\s+20\*log10\(headPeak\/postCutPeak\) = -inf dB/.test(r.out), "peak not -inf");
+      check("zero-peak head still gets the floor verdict", measuredVerdict(r.out) === "floor only during double-talk", `got ${measuredVerdict(r.out)}`);
+    }
+    {
+      // An older snapshot without the field: say so, measure nothing extra.
+      const r = run(dir, "nopeak", fixture(-6), ["--cut", String(CUT)]);
+      check("snapshot without ringPeak still measures the RMS ratio", r.code === 0 && measuredDb(r.out) !== null, `exit ${r.code}`);
+      check("snapshot without ringPeak says peak is missing", /ringPeak/.test(r.out) && /will not invent/.test(r.out), "no explanation");
+    }
+    {
+      // ringPeak beside a different-length ring: refuse, like ringZero's.
+      const bad = fixture(-6, { headPeak: 0.05, postPeak: 0.4 });
+      (bad.lastTurn.ringPeak as number[]).pop();
+      const r = run(dir, "peak-mismatch", bad, ["--cut", String(CUT)]);
+      check("mismatched ringPeak exits non-zero", r.code !== 0 && r.code !== null, `exit ${r.code}`);
+      check("mismatched ringPeak explains itself", /ringPeak/.test(r.out), "no explanation");
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

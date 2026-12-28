@@ -4321,7 +4321,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // Rolling tail of mic audio kept while the stream is open (see preRoll*):
       // the head of a turn is spoken before we can possibly notice it.
       preRoll: null, lastPreRollMs: 0, lastPreRollSamples: 0, lastPreRollWhy: null, pendingPre: null, ringDead: false,
-      lastRingZero: null, lastHead: null, takeSeq: 0,
+      lastRingZero: null, lastRingPeak: null, lastHead: null, takeSeq: 0,
       // What the ring itself held at the moment of the take: how long it was and
       // its level every 250 ms. headMs alone cannot tell "the head was dropped"
       // from "the head was never in the signal", and that difference is a code
@@ -5286,6 +5286,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // Exact-zero fraction per bin: 1 means the ring was handed silence in that
         // 250 ms, which is a starved capture, not a canceller ducking a live voice.
         ringZero: (h && h.ringZero) || voice.lastRingZero || null,
+        // Per-bin max |sample| beside the RMS bins (issue 299 asks for head RMS
+        // *and peak*). Same take, same binning; the RMS ratio stays the decision
+        // rule, the peak only describes how the head was ducked.
+        ringPeak: (h && h.ringPeak) || voice.lastRingPeak || null,
         rebuiltAt: h ? h.rebuiltAt : null,
         probe: (h && h.probe) || voice.probeLast || null,
       };
@@ -5695,17 +5699,22 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // that was handed silence (starved ScriptProcessor), not a canceller that
       // ducked a live voice. Reading a flat profile as "the canceller ate it" is
       // the mistake walk 3187 made, so the distinction is now measured, not argued.
-      var prof = [], profZero = [];
+      var prof = [], profZero = [], profPeak = [];
       var bin = Math.max(win, Math.round(p.rate * 0.25));
       for (s = 0; s < flat.length && prof.length < 15; s += bin) {
-        var e = Math.min(flat.length, s + bin), sq = 0, zeros = 0;
-        for (j = s; j < e; j++) { sq += flat[j] * flat[j]; if (flat[j] === 0) zeros++; }
+        var e = Math.min(flat.length, s + bin), sq = 0, zeros = 0, pk = 0;
+        for (j = s; j < e; j++) { sq += flat[j] * flat[j]; if (flat[j] === 0) zeros++; var a = flat[j] < 0 ? -flat[j] : flat[j]; if (a > pk) pk = a; }
         prof.push(Math.round(Math.sqrt(sq / Math.max(1, e - s)) * 1e4) / 1e4);
         profZero.push(Math.round((zeros / Math.max(1, e - s)) * 100) / 100);
+        profPeak.push(Math.round(pk * 1e4) / 1e4);
       }
       voice.lastRingMs = Math.round((flat.length / p.rate) * 1000);
       voice.lastRingProfile = prof;
       voice.lastRingZero = profZero;
+      // Per-bin peak (issue 299): the ticket asks for the head's RMS *and peak*
+      // per 250 ms bin. Same loop, same rounding — max |sample| of the bin.
+      // Descriptive only: nothing downstream gates on it.
+      voice.lastRingPeak = profPeak;
       // Read the low edge off this ring, not off a remembered device: three
       // times the quietest fifth of it. A canceller that ducks the first second
       // of a barge-in by 40 dB then still leaves a head that stands clear of
@@ -5783,6 +5792,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         ringMs: voice.lastRingMs,
         ring: prof,
         ringZero: profZero,
+        ringPeak: profPeak,
         rebuiltAt: p.builtAt ? Date.now() - p.builtAt : null,
       };
     }
@@ -5910,7 +5920,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           // head must be judged by is the one it was cut from, and a later take
           // overwrites the globals setLastTurn used to read.
           voice.pendingPre = { at: performance.now(), rate: head.rate, samples: head.samples, why: head.why,
-            takeId: head.takeId, ringMs: head.ringMs, ring: head.ring, ringZero: head.ringZero, rebuiltAt: head.rebuiltAt };
+            takeId: head.takeId, ringMs: head.ringMs, ring: head.ring, ringZero: head.ringZero,
+            ringPeak: head.ringPeak, rebuiltAt: head.rebuiltAt };
       } catch (_) {}
       restartTurnCapture();
       bargeDisarm();
