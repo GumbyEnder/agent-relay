@@ -924,6 +924,14 @@ async function installUpdater() {
   } catch (err) {
     logLine(`[update] feed config unreadable: ${err?.message ?? err}`);
   }
+  updater.on("update-available", (info) => {
+    updateState = { ...updateState, available: info?.version ?? null, error: null };
+    logLine(`[update] ${info?.version} available (installed ${app.getVersion()})`);
+  });
+  updater.on("update-not-available", () => {
+    updateState = { ...updateState, available: null, checkedAt: Date.now() };
+    logLine(`[update] up to date (${app.getVersion()})`);
+  });
   updater.on("download-progress", (p) => {
     updateState = { ...updateState, downloading: Math.round(p?.percent ?? 0) };
   });
@@ -932,7 +940,9 @@ async function installUpdater() {
     logLine(`[update] ${info?.version} downloaded (installed ${app.getVersion()}) — waiting for the owner`);
   });
   updater.on("error", (err) => {
-    updateState = { ...updateState, downloading: null };
+    // A dead download must not leave the percentage stuck on the line (#785),
+    // and the error itself lands in state so Settings can say so (#840/#289).
+    updateState = { ...updateState, downloading: null, error: String(err?.message ?? err) };
     logLine(`[update] error: ${err?.message ?? err}`);
   });
   return updater;
@@ -956,8 +966,12 @@ async function runDesktopUpdateCheck() {
       updateState = { ...updateState, error: "Updates are unavailable in this build." };
       return;
     }
-    // Use the result from this check. Late events from a timed-out check
-    // must not replace the failure with an unrelated "up to date" state.
+    // Validate the answer and bound the wait. State is owned by the updater
+    // events above (#840/#289 architecture — the acceptance test pins them):
+    // update-available / update-not-available stamp `available` and `checkedAt`
+    // and write the version-pair log lines. A check that never answers reads as
+    // "no answer", and a late event cannot mask the failure: update-line.js
+    // ranks error above checkedAt, and the catch below nulls the stamp.
     const result = await Promise.race([
       updaterRef.checkForUpdates(),
       new Promise((_, reject) => {
@@ -966,8 +980,6 @@ async function runDesktopUpdateCheck() {
     ]);
     const available = result?.isUpdateAvailable === true ? result?.updateInfo?.version : null;
     if (result?.isUpdateAvailable !== false && !available) throw new Error("no usable update result");
-    updateState = { ...updateState, available, checkedAt: Date.now(), error: null };
-    logLine(available ? `[update] ${available} available` : "[update] up to date");
   } catch (err) {
     updateState = { ...updateState, available: null, checkedAt: null, error: "Could not check for updates. Try again." };
     logLine(`[update] check failed: ${err?.message ?? err}`);
