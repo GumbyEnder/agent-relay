@@ -97,7 +97,8 @@ where the page probe proves only the state machine.
 Wire shape, for reading the output: `POST /chat/completions` with
 `modalities:["text","audio"]`, `audio:{voice,format}`, `stream:true` →
 `choices[0].delta.content` (text), `delta.audio.data` (base64 PCM16 24 kHz mono),
-`delta.audio.transcript`. Defaults: `BZ_VOICE_MODEL=openai/gpt-audio-mini`,
+`delta.audio.transcript`. Defaults: `BZ_VOICE_MODEL` from
+`src/lib/buzzy/voiceModel.ts`,
 `BZ_VOICE_NAME=alloy`, `BZ_VOICE_FORMAT=pcm16`. Audio output **requires**
 `stream:true` on this provider — a non-streaming call returns 400 "Audio output
 requires stream: true", which reads like an auth failure and is not.

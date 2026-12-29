@@ -20,11 +20,11 @@ const cases: Array<[string, string]> = [
   ["A short video of a squirrel running up a tree", "video"],
   ["Clip art of a bee, please", "pictures"],
   ["Make a clip of a squirrel", "video"],
-  ["Make a budget and check the invoice and tax", "money"],
+  ["Make a budget and check the invoice and tax", "chat"],
   ["Explain this lesson so I can learn for my homework quiz", "learning"],
   ["I want to buy a gift, find a good deal in the store", "shopping"],
   ["Plan a trip: flight, hotel and itinerary for our vacation", "travel"],
-  ["Help me with a workout, my diet and sleep", "health"],
+  ["Help me with a workout, my diet and sleep", "chat"],
   ["A recipe for the kitchen, and the garden needs cleaning", "home"],
   ["Hello there", "chat"],
   ["", "chat"],
@@ -43,7 +43,9 @@ check("publicCategories has no words", Object.keys(publicCategories()[1]!).sort(
 check("fenced JSON", parseSummaryReply('```json\n{"title":"Trip to Rome","summary":"Planning flights.","category":"travel"}\n```'),
   { title: "Trip to Rome", summary: "Planning flights.", category: "travel" });
 check("JSON with text around it", parseSummaryReply('Sure! {"title":"\\"Budget review.\\"","summary":"Q3 numbers","category":"MONEY"} hope it helps'),
-  { title: "Budget review", summary: "Q3 numbers", category: "money" });
+  { title: "Budget review", summary: "Q3 numbers", category: null });
+check("a category in capitals", parseSummaryReply('{"title":"Hello","summary":"x","category":"TRAVEL"}').category, "travel");
+check("an old category still has its name", [categoryOf("health").label, categoryOf("money").label], ["Health", "Money"]);
 check("invalid category", parseSummaryReply('{"title":"Hello","summary":"x","category":"astrology"}').category, null);
 check("overlong title (chars)", parseSummaryReply(`{"title":"${"a".repeat(61)}","summary":"x","category":"chat"}`).title, null);
 check("overlong title (words)", parseSummaryReply('{"title":"one two three four five six seven eight nine","summary":"x"}').title, null);

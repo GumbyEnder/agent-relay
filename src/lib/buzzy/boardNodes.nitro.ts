@@ -47,6 +47,7 @@ import { recordToolCall } from "./toolTelemetry";
 import { lastRunFor, openMeteredBrowser, runForCard, runNode } from "./browserRun";
 import { withLlmOverride } from "./llm";
 import { overrideFor } from "./userKeys";
+import { OwnKeyUnusable, theirAiRunner, type AiRunner } from "./theirAi";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -108,8 +109,8 @@ async function lockState(userId: string, fresh = true): Promise<LockState> {
   lockSeen.set(userId, { v, at: Date.now() });
   return v;
 }
-const LOCKDOWN_SAYS = "Lockdown is on, and nothing leaves BeeZilla in that mode. The privacy control on the Talk bar switches it back.";
-const LOCK_UNKNOWN_SAYS = "BeeZilla can't read your privacy setting right now, and nothing leaves it until it can. Try again in a moment.";
+const LOCKDOWN_SAYS = "Lockdown is on, so this is off: it would reach outside BeeZilla. The privacy control on the Talk bar switches it back.";
+const LOCK_UNKNOWN_SAYS = "BeeZilla can't read your privacy setting right now, so this is off until it can. Try again in a moment.";
 /** Null when the state permits an outbound call; the refusal response otherwise. */
 function lockRefusal(state: LockState): Response | null {
   if (state === "off") return null;
@@ -192,7 +193,8 @@ async function browserInfo(userId: string): Promise<Response> {
     idleSeconds: idleSeconds(),
     open: open ? { id: open.id, recording: open.recording, busy: open.busy() } : null,
     // BeeZilla's browser remembers the sites the person signed in to (they can make it forget).
-    signIns: configured ? await signInsKept(userId) : false,
+    // Asking the browser service about them is a request too, so in Lockdown only what is known here counts.
+    signIns: configured ? await signInsKept(userId, (await lockState(userId)) === "off") : false,
     // How the last run ended: a board that missed the end of a long one picks it up from here.
     lastRun: last ? { nodeId: last.nodeId ?? null, at: new Date(last.at).toISOString(), run: runForCard(last.result) } : null,
   });
@@ -350,7 +352,12 @@ async function browserCall(event: any, method: string, userId: string, id: strin
     if (!node || typeof node !== "object") return json(400, { ok: false, error: "Which job? The node didn't come with it.", code: "bad_request" });
     // On the person's own AI key when they saved one, like their conversations.
     const own = await getSql().then((sql) => overrideFor(sql, userId)).catch(() => null);
-    const job = withLlmOverride(own, () => runNode({
+    let onAi: AiRunner = (fn) => withLlmOverride(own, fn);
+    try { onAi = await theirAiRunner(await getSql(), userId, onAi); } catch (err) {
+      if (err instanceof OwnKeyUnusable) return json(409, { ok: false, error: err.message, code: err.code });
+      throw err;
+    }
+    const job = onAi(() => runNode({
       userId, spec: node, by: "you", session,
       details: typeof b.details === "string" ? b.details : undefined,
       fill: b.fill && typeof b.fill === "object" ? (b.fill as Record<string, string>) : undefined,

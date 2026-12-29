@@ -47,22 +47,37 @@ function decodeEntities(s: string): string {
     .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number(d)));
 }
 
+/**
+ * Everything below walks over a page once, from front to back. A regex that looks for "<svg … </svg>" starts over at
+ * every "<svg", so 2 MB of "<svg <svg <svg" (which anybody can put on a page) kept the whole server busy for over an hour.
+ */
+const next = (re: RegExp, s: string, from: number): RegExpExecArray | null => { re.lastIndex = from; return re.exec(s); };
+
 /** The document's <title>, decoded and trimmed ("" when there is none). */
 export function pageTitle(html: string): string {
-  const m = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
-  return m ? decodeEntities(m[1]).replace(/\s+/g, " ").trim().slice(0, 200) : "";
+  const at = html.search(/<title/i);
+  const from = at < 0 ? -1 : html.indexOf(">", at);
+  const end = from < 0 ? null : next(/<\/title>/gi, html, from);
+  return end ? decodeEntities(html.slice(from + 1, Math.min(end.index, from + 5000))).replace(/\s+/g, " ").trim().slice(0, 200) : "";
 }
 
 /** The page's http(s) links, absolute and de-duplicated, with their visible text. */
 export function pageLinks(html: string, base: string): Array<{ href: string; text: string }> {
   const out: Array<{ href: string; text: string }> = [];
   const seen = new Set<string>();
-  const re = /<a\s[^>]*?href\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a>/gi;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(html)) && out.length < 80) {
+  const [opens, closes] = [/<a\s/gi, /<\/a>/gi];
+  for (let m = next(opens, html, 0); m && out.length < 80; m = opens.exec(html)) {
+    const end = html.indexOf(">", m.index);
+    if (end < 0) break;
+    opens.lastIndex = end + 1;
+    const said = /\shref\s{0,20}=\s{0,20}(?:"([^"]*)"|'([^']*)')/i.exec(html.slice(m.index, Math.min(end, m.index + 8000)));
+    if (!said) continue;
+    const close = next(closes, html, end + 1);
+    if (!close) break;
+    opens.lastIndex = closes.lastIndex;
     let href: string;
     try {
-      const u = new URL(decodeEntities(m[2]).trim(), base);
+      const u = new URL(decodeEntities(said[1] ?? said[2] ?? "").trim(), base);
       if (!/^https?:$/.test(u.protocol)) continue;
       u.hash = "";
       href = u.href;
@@ -70,7 +85,7 @@ export function pageLinks(html: string, base: string): Array<{ href: string; tex
       continue;
     }
     if (seen.has(href)) continue;
-    const text = htmlToText(m[3]).replace(/\s+/g, " ").trim().slice(0, 120);
+    const text = htmlToText(html.slice(end + 1, close.index)).replace(/\s+/g, " ").trim().slice(0, 120);
     if (!text) continue;
     seen.add(href);
     out.push({ href, text });
@@ -78,17 +93,36 @@ export function pageLinks(html: string, base: string): Array<{ href: string; tex
   return out;
 }
 
+/** The page without everything from each `opens` to the `closes` after it. One that is never closed stays. */
+function without(html: string, opens: RegExp, closes: RegExp): string {
+  let out = "", from = 0;
+  for (let m = next(opens, html, 0); m; m = next(opens, html, from)) {
+    const end = next(closes, html, opens.lastIndex);
+    if (!end) break;
+    out += html.slice(from, m.index) + " ";
+    from = closes.lastIndex;
+  }
+  return out + html.slice(from);
+}
+/** Every tag gone: a line break where a line or a block ends, else a space. */
+function withoutTags(html: string): string {
+  let out = "", from = 0;
+  for (let at = html.indexOf("<"); at >= 0; at = html.indexOf("<", from)) {
+    const end = html.indexOf(">", at);
+    if (end < 0) break;
+    out += html.slice(from, at) + (/^<(?:br|\/p|\/div|\/li|\/h[1-6]|\/tr)/i.test(html.slice(at, at + 6)) ? "\n" : end === at + 1 ? "<>" : " ");
+    from = end + 1;
+  }
+  return out + html.slice(from);
+}
+
 /** Visible text of an HTML document, with scripts/styles/nav chrome removed. */
 export function htmlToText(html: string): string {
-  const body = html
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
-    .replace(/<svg[\s\S]*?<\/svg>/gi, " ")
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(br|\/p|\/div|\/li|\/h[1-6]|\/tr)[^>]*>/gi, "\n")
-    .replace(/<[^>]+>/g, " ");
-  return decodeEntities(body)
+  let body = html;
+  for (const [opens, closes] of [
+    [/<script/gi, /<\/script>/gi], [/<style/gi, /<\/style>/gi], [/<noscript/gi, /<\/noscript>/gi], [/<svg/gi, /<\/svg>/gi], [/<!--/g, /-->/g],
+  ] as const) body = without(body, opens, closes);
+  return decodeEntities(withoutTags(body))
     .replace(/[ \t\f\v]+/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .split("\n")

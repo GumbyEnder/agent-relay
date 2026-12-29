@@ -63,8 +63,9 @@ const baseAgentLabelRule = agentStyles.match(/html\[data-bz-agent\] #micBtn \.tb
 assert.ok(baseAgentLabelRule, 'agent label rule exists');
 assert.doesNotMatch(baseAgentLabelRule[1], /display\s*:/, 'agent label cannot override the phone hide rule');
 assert.match(agentStyles, /@media\s*\(min-width:\s*641px\)\s*\{\s*html\[data-bz-agent\] #micBtn \.tb-label\s*\{\s*display:\s*inline-block/, 'agent label returns above phone width');
-// The Hive is gone (owner, 2026-11-30: bots talking to each other are kept in sessions, with both faces).
-assert.doesNotMatch(agentStyles, /--hive-h|#bzHive|\.bzag-hive|\.bzag-peek/, 'no Hive: nothing waits above BeeZilla in the strip');
+// The Hive is back above BeeZilla (decided 2026-12-23: docs/decisions/the-hive-window-is-back.md).
+assert.match(agentStyles, /min-height:\s*calc\(100% \+ var\(--hive-h/, 'the strip always has room for the Hive above BeeZilla');
+assert.match(agentStyles, /#bzAgents \.bzag-peek\s*\{[^}]*--bz-tip:\s*0px/, 'the piece of the Hive that always shows is a plain square-cornered bar');
 assert.match(agentStyles, /scrollbar-width:\s*none/, 'the strip scrolls without a visible bar');
 assert.match(agentStyles, /ctx-meter[^}]*warn[\s\S]*?#ffc107/i, 'context warning retains its meaning colour');
 assert.match(read('public/buzzy/calm.css'), /\.ws-busy\s*\{[^}]*#ffc107/i, 'busy warning retains its meaning colour');
@@ -75,7 +76,9 @@ assert.match(agentStyles, /inset:\s*0 0 0 var\(--bz-phone-rail\)\s*!important/, 
 assert.match(agentStyles, /width:\s*calc\(100vw - var\(--bz-phone-rail\)\)\s*!important/, 'sheets end at the viewport edge');
 assert.match(agentScript, /left:"0px"[\s\S]*?width:window\.innerWidth/, 'the agent sheet covers the page');
 assert.match(agentStyles, /#bzAgentPanel\s*\{\s*left:\s*0\s*!important;\s*width:\s*100vw\s*!important/, 'agent sheet covers the rail');
-assert.doesNotMatch(agentScript, /hiveWin|openHive|\/api\/buzzy\/hive/, 'no Hive window: pressing BeeZilla opens her panel like any bot');
+assert.match(agentStyles, /html\.bz-agents-drawer #bzAgents \.bzag-close\s*\{\s*display:\s*flex/, 'the phone drawer shows its X: a plain rule loses to the desktop one that hides it');
+assert.match(agentScript, /list\.appendChild\(hiveRow\(\)\);\s*if \(S\.bzilla\)/, 'the Hive is the first row, above BeeZilla');
+assert.match(agentScript, /BeeZillaPanels\.register\("hive", closeHive\)/, 'the Hive is one of the side panels: opening another closes it');
 assert.match(shapeScript, /attributeFilter:\['data-bz-agent'\]/, 'outline colours refresh when the active agent or the accent variables change');
 assert.match(shapeScript, /queueMicrotask\(refresh\)/, 'the refresh runs right after the change, even in a tab that draws no frames');
 assert.match(shapeScript, /matches\('link\[rel="stylesheet"\]'\)\) scheduleRefresh\(\)/, 'a late stylesheet re-reads every marked control, not only new ones');

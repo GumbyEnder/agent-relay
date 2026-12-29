@@ -123,22 +123,42 @@ await hop("/buzzy/library");
 const fbOnLibrary = await feedbackOpens();
 const analyticsAfterHops = { requests: analyticsRequests, ...(await analyticsState()) };
 const analyticsErrors = errors.filter((e) => /op1\.js|openpanel/i.test(e));
+
+// Lockdown: no page carries the tag, on a full load or after hops, and nothing is asked of its
+// host. Only for the throwaway account made above: a real account's mode is not ours to change.
+let lockdown = null;
+if (!process.env.BZ_PROBE_COOKIE) {
+  const saved = await fetch(`${ORIGIN}/api/buzzy/privacy`, {
+    method: "PUT", headers: { "content-type": "application/json", origin: ORIGIN, cookie }, body: JSON.stringify({ mode: "lockdown" }),
+  });
+  if (!saved.ok) throw new Error(`could not switch the probe's account to Lockdown: ${saved.status}`);
+  const before = analyticsRequests;
+  await page.goto(`${ORIGIN}/buzzy/sketch`, { waitUntil: "load" });
+  await page.waitForFunction(() => window.BeeZillaShell && document.getElementById("bzChrome"));
+  const atLoad = await analyticsState();
+  await hop("/buzzy/talk");
+  await hop("/buzzy/library");
+  lockdown = { atLoad, afterHops: await analyticsState(), requests: analyticsRequests - before };
+}
 await context.close();
 if (!process.env.BZ_PROBE_CDP) await browser.close();
 
 const result = {
   origin: ORIGIN, talkStrip, sketch,
   feedback: { sketch: fbOnSketch, talk: fbOnTalk, library: fbOnLibrary },
-  analytics: { atLoad: analyticsAtLoad, afterHops: analyticsAfterHops, errors: analyticsErrors },
+  analytics: { atLoad: analyticsAtLoad, afterHops: analyticsAfterHops, errors: analyticsErrors, lockdown },
   pageErrors: errors,
 };
 console.log(JSON.stringify(result, null, 2));
 const analyticsOnce = analyticsAfterHops.requests === analyticsAtLoad.requests &&
   analyticsAfterHops.tags === 1 && analyticsAfterHops.tags === analyticsAtLoad.tags &&
   analyticsErrors.length === 0;
+const lockdownClean = !lockdown || (lockdown.requests === 0 &&
+  [lockdown.atLoad, lockdown.afterHops].every((s) => s.tags === 0 && s.snippet === 0));
 const pass = talkStrip.own && talkStrip.parent === "BODY" && !talkStrip.inPage &&
   sketch.board >= 200 && sketch.talkStrays === 0 && fbOnSketch && fbOnTalk && fbOnLibrary &&
-  analyticsOnce;
+  analyticsOnce && lockdownClean;
 if (!analyticsOnce) console.log("FAIL: analytics ran again on a soft nav", JSON.stringify(result.analytics));
+if (!lockdownClean) console.log("FAIL: a page in Lockdown carries the outside page-view tag", JSON.stringify(lockdown));
 console.log("VERDICT:", pass ? "PASS" : "FAIL");
 process.exit(pass ? 0 : 1);

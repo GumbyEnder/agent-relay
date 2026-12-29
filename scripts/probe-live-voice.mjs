@@ -62,7 +62,9 @@ function transcript(wav) {
 
 // ── The stand-in provider ─────────────────────────────────────────────────────
 const seen = { asr: [], voice: [], other: 0 };
+let voiceIs = "well";   // "gone": no such model; "breaking": drops the line after a few words
 const REPLY = "Bees live in colonies of thousands. Each one has a job, from nursing to guarding the door. In summer a worker lives about six weeks, and in that time she makes a twelfth of a teaspoon of honey.";
+const WRITTEN = "In writing: bees make honey.";
 const provider = createServer((req, res) => {
   let raw = "";
   req.on("data", (c) => (raw += c));
@@ -78,6 +80,10 @@ const provider = createServer((req, res) => {
       return json({ choices: [{ message: { content: text } }] });
     }
     if (body.modalities?.includes("audio")) {
+      if (voiceIs === "gone") {
+        res.writeHead(404, { "content-type": "application/json" });
+        return res.end(JSON.stringify({ error: { message: `No endpoints found for ${body.model}.`, code: 404 } }));
+      }
       const call = { messages: body.messages, chunks: 0, stopped: false };
       seen.voice.push(call);
       res.on("close", () => { if (!res.writableFinished) call.stopped = true; });
@@ -87,6 +93,7 @@ const provider = createServer((req, res) => {
       await sleep(100);
       for (const word of REPLY.match(/\S+\s*/g)) {
         if (call.stopped) return;
+        if (voiceIs === "breaking" && call.chunks === 6) return res.destroy();
         const pcm = Buffer.alloc(24000 * 0.3 * 2);
         for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(Math.round(6000 * Math.sin(i / 20)), i * 2);
         say({ audio: { transcript: word, data: pcm.toString("base64") } });
@@ -98,7 +105,7 @@ const provider = createServer((req, res) => {
       return res.end();
     }
     seen.other++;
-    json({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }] });
+    json({ choices: [{ message: { content: raw.includes("LIVE CONVERSATION") ? WRITTEN : "{}" }, finish_reason: "stop" }] });
   });
 });
 
@@ -445,6 +452,13 @@ async function trouble({ open, say, live, mine }) {
   assert.deepEqual(await mine(p), ["What about wasps?"]);
   ok("page: the connection lost in the middle of a sentence is said, and the next sentence goes");
 
+  // Lockdown chosen elsewhere while it speaks, and it leaves no voice (privacy.js says so with this event).
+  await p.evaluate(() => { window.bzVoiceOff = () => "No voice in Lockdown."; window.dispatchEvent(new CustomEvent("bz:voice-off")); });
+  assert.equal(await live(p), null);
+  assert.equal(await note(p), "No voice in Lockdown.");
+  await until("the provider to be told", () => seen.voice.at(-1).stopped, 5000);
+  await micOff(p);
+  ok("page: Lockdown that leaves no voice, switched on while it speaks: it stops there and then");
   await p.context().close();
 
   // A phone locked while it speaks: the sound and the microphone stop with it, and both come back.
@@ -516,4 +530,22 @@ async function trouble({ open, say, live, mine }) {
   ok("page: another page of BeeZilla keeps Live on, and says so; leaving altogether stops the answer");
   assert.deepEqual(p.errors, []);
   await ctx.close();
+
+  // The voice breaks off, and the voice is gone: the answer is on screen and Live goes on.
+  // Last, because the server then leaves that voice alone for ten minutes (voiceModel.ts).
+  p = await start();
+  voiceIs = "breaking";
+  await say(p, ["Tell me about bees."]);
+  const theirs = () => p.locator("#chatMessages").innerText();
+  await until("the written answer", async () => (await theirs()).includes(WRITTEN));
+  assert.match(await theirs(), /Voice may have missed part/);
+  voiceIs = "gone";
+  await until("it to be free", async () => { const v = await live(p); return v && !v.busy && !v.playing; });
+  await say(p, ["What about wasps?"]);
+  await until("the second written answer", async () => (await theirs()).split(WRITTEN).length === 3);
+  await until("the reason", async () => /can't speak right now/.test(await note(p)));
+  assert.ok(await live(p), "it still hears");
+  ok("page: a voice that breaks off or is gone: the answer is on screen, with why, and Live goes on");
+  assert.deepEqual(p.errors, []);
+  await p.context().close();
 }

@@ -132,6 +132,10 @@ const server = createServer(async (req, res) => {
     if (current === me) current = null;
     return res.end();
   }
+  if (p === "/api/buzzy/privacy") {
+    if (req.method === "PUT") server.mode = JSON.parse(await body(req)).mode ?? server.mode;
+    return json({ ok: true, owner: "u1", mode: server.mode ?? "advocate", lockdownVoice: server.noVoice ?? "" });
+  }
   if (p.startsWith("/api/")) { await body(req); return json({ ok: true }); }
   const f = path.join(root, "public", p === "/buzzy/talk" ? "/buzzy/talk.html" : p);
   if (!f.startsWith(path.join(root, "public")) || !existsSync(f)) { res.writeHead(404); return res.end(); }
@@ -339,6 +343,45 @@ try {
   await sleep(2500);
   check("Talk to BeeZilla still waits for Send", sends.length === n && (await js(`document.getElementById("chatInput").value`)).includes("sign the quote"), await js(`document.getElementById("chatInput").value`));
 
+  // ── Lockdown ──
+  const NO_VOICE = "Voice is off in Lockdown: your own AI key can't do voice.";
+  await cdp("Emulation.clearDeviceMetricsOverride");
+  const open = async () => { await cdp("Page.navigate", { url: origin + "/buzzy/talk.html" }); await sleep(2500); await load(); };
+  const status = () => js(`document.getElementById("voiceStatus").textContent`);
+  // BeeZilla's own voice may be used: the conversation goes on, and each turn says it is in Lockdown.
+  server.mode = "lockdown";
+  await open();
+  await js(`document.getElementById("liveBtn").click()`);
+  await until("listening", `${PHASE} === "listening"`, 4000);
+  await sleep(600);
+  n = sends.length;
+  await sleep(await js(`__rig.say("ask")`));
+  await until("speaking", `${PHASE} === "speaking"`);
+  check("Lockdown: a conversation works, and the turn says it is in Lockdown", sends.length === n + 1 && sends[n].privacy === "lockdown", JSON.stringify(sends[n]));
+  check("…and never the browser maker's own listening", (await js("__rig.sr")) === 0);
+  await js(`document.getElementById("liveBtn").click()`);
+  // An own key that can't do voice: the microphone never opens, and the page says why.
+  server.noVoice = NO_VOICE;
+  await open();
+  await js(`document.getElementById("liveBtn").click()`);
+  await sleep(700);
+  check("Lockdown with no voice of their own: no microphone, and it says why", (await js("__rig.mics")) === 0 && (await live()) === null && (await status()).includes("Lockdown"), await status());
+  // …and Lockdown chosen in the middle of a conversation closes it at once.
+  server.mode = "advocate";
+  await open();
+  await js(`document.getElementById("liveBtn").click()`);
+  await until("listening", `${PHASE} === "listening"`, 4000);
+  await sleep(600);
+  await sleep(await js(`__rig.say("ask")`));
+  await until("speaking", `${PHASE} === "speaking"`);
+  await js(`BeeZillaMode.pick("lockdown")`);
+  await sleep(700);
+  n = sends.length;
+  const heardBefore = clips.length;
+  check("Lockdown chosen mid-reply: silent, and the microphone is closed", (await live()) === null && (await level(200)) < 0.001 && (await status()).includes("Lockdown"), await status());
+  await js(`__rig.say("ask")`);
+  await sleep(4000);
+  check("and nothing said after that leaves the page", sends.length === n && clips.length === heardBefore);
   check("no page errors", errors.length === 0, errors.join(" | "));
 } catch (e) {
   failed++;

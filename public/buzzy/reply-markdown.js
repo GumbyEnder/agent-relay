@@ -43,7 +43,9 @@
     // Chip first, bold second, leftmost match wins. The chip alternative is the
     // documentLinkChips regex — same character sets, literal ( and ) around the
     // href; bold is non-greedy on a single line.
-    var re = /\[([^[\]\n]{1,90})\]\((\/api\/buzzy\/documents\/[^)\s]+)\)|\*\*(.+?)\*\*/g;
+    // Besides documents: something BeeZilla got on the Hive (boardRecipes.ts opensAt). Those two places and no
+    // other, so a stranger's words in a reply can't lead anywhere else.
+    var re = /\[([^[\]\n]{1,90})\]\((\/api\/buzzy\/documents\/[^)\s]+|\/buzzy\/(?:talk\?recipe=|hive#skill-)[\w-]{1,80})\)|\*\*(.+?)\*\*/g;
     var last = 0;
     var m;
     while ((m = re.exec(src)) !== null) {

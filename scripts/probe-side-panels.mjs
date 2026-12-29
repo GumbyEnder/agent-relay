@@ -84,11 +84,11 @@ try {
   console.log('Workshop board geometry (immediate, settled)', JSON.stringify({immediate,settled}));
   check('Code Monkey opens exactly one panel', settled.count === 1);
   check('Idea Board remains visible beside the workshop', settled.boardVisible && settled.boardRight <= settled.workshopLeft + 1);
-  // There is no Hive any more (2026-11-30: bots talking to each other are kept in sessions);
-  // BeeZilla's own panel is the other side panel that takes the workshop's place.
+  // The Hive's window is a side panel too (2026-12-23); probe-agent-talk.mjs checks it.
+  // BeeZilla's own panel is another one that takes the workshop's place.
   await page.locator('#bzAgents .bzag-item[data-agent="bzilla"]').click();
   await page.waitForSelector('#bzAgentPanel:not([hidden])');
-  check("BeeZilla's panel closes the workshop", await page.locator('#bzCodeMonkey.is-open').count() === 0 && await page.locator('#bzHive, .bzag-hive').count() === 0);
+  check("BeeZilla's panel closes the workshop", await page.locator('#bzCodeMonkey.is-open').count() === 0 && await page.locator('#bzHive').count() === 0);
   const created = await page.evaluate(async () => {
     const r = await fetch('/api/buzzy/sessions', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({fresh:true})});
     return r.ok;

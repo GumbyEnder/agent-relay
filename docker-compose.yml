@@ -47,6 +47,9 @@ services:
       # Demo-friendly defaults — override in production.
       BETTER_AUTH_URL: http://127.0.0.1:8080
       BETTER_AUTH_SECRET: local-compose-only-change-me-in-prod-32b
+      # Lets people save their own AI key: a long random value of yours, kept the same.
+      # The printed value above is not accepted for that.
+      BZ_KEY_SEAL_SECRET: ${BZ_KEY_SEAL_SECRET:-}
       # Uncomment to require a global agent key:
       # AGENT_RELAY_API_KEY: dev-secret
     healthcheck:

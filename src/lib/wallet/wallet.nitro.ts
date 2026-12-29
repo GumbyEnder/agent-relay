@@ -55,12 +55,14 @@ export default defineEventHandler(async (event) => {
 
   // ── GET /api/wallet ─────────────────────────────────────────────────────────
   if (rest.length === 0 && method === "GET") {
-    const [summary, entries, owned] = await Promise.all([
+    const [summary, entries, owned, coming] = await Promise.all([
       walletSummary(q, user.id),
       ledger(q, user.id, 25),
       ownedHashes(q, user.id),
+      // What was earned on the Hive, or came back as change, reaches the wallet a little later (docs/beezilla/HIVE.md).
+      q<{ n: number }>("SELECT COALESCE(sum(worth), 0) AS n FROM buzzy_advocate_purse WHERE user_id = $1 AND kind = 'note'", [user.id]),
     ]);
-    return { ok: true, ...summary, entries, owned_count: owned.length, currency: "honey_drops" };
+    return { ok: true, ...summary, coming: Number(coming[0]?.n ?? 0), entries, owned_count: owned.length, currency: "honey_drops" };
   }
 
   // ── GET /api/wallet/owned ───────────────────────────────────────────────────

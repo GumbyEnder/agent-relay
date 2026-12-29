@@ -24,7 +24,7 @@ async function main() {
       await db.exec(`CREATE TABLE ${table} (user_id TEXT, source_user_id TEXT, source_state JSONB, source_title TEXT)`);
       await db.query(`INSERT INTO ${table} VALUES ($1,$1,'{"cards":[1]}'::jsonb,'private'),($2,$1,'{"cards":[2]}'::jsonb,'private')`, ['alice','bob']);
     } else {
-      const columns = [...new Set([...statement.matchAll(/\b(?:from_user_id|to_user_id|owner_user_id|member_user_id|user_id)\b/g)].map(m => m[0]))];
+      const columns = [...new Set([...statement.matchAll(/\b(?:from_user_id|to_user_id|owner_user_id|member_user_id|user_id|account)\b/g)].map(m => m[0]))];
       await db.exec(`CREATE TABLE ${table} (${columns.map(c => `${c} TEXT`).join(', ')}${name === 'buzzy_assets' ? ', body BYTEA' : ''})`);
       for (const id of ['alice','bob']) await db.query(`INSERT INTO ${table} (${columns.join(', ')}${name === 'buzzy_assets' ? ', body' : ''}) VALUES (${columns.map(() => '$1').join(', ')}${name === 'buzzy_assets' ? ", decode('010203','hex')" : ''})`, [id]);
     }

@@ -125,6 +125,7 @@ Pass `DATABASE_URL`, `BETTER_AUTH_URL` and `BETTER_AUTH_SECRET` with `gg deploy 
 | `AGENT_RELAY_ADMIN_EMAILS` | Optional | Comma-separated admin emails |
 | `BETTER_AUTH_URL` | Prod UI | Public origin (session + email links) |
 | `BETTER_AUTH_SECRET` | Prod UI | Session signing (≥32 chars) |
+| `BZ_KEY_SEAL_SECRET` | To save people's own AI keys | Locks the keys people save under "Your AI key" (see below). Falls back to `BETTER_AUTH_SECRET` |
 | `BETTER_AUTH_TRUSTED_ORIGINS` | Optional | Extra allowed origins |
 | `PORT` / `HOST` | Optional | Listen address (default often 8080 / 0.0.0.0) |
 | `SMTP_*` / `RESEND_API_KEY` | Optional | Outbound mail |
@@ -133,6 +134,22 @@ Pass `DATABASE_URL`, `BETTER_AUTH_URL` and `BETTER_AUTH_SECRET` with `gg deploy 
 | `GITHUB_WEBHOOK_SECRET` | Optional | Issue → mission ingest |
 
 Full sample: [.env.example](../.env.example).
+
+### The secret that locks people's own AI keys
+
+A key someone saves under "Your AI key" is locked with `BZ_KEY_SEAL_SECRET`, or with
+`BETTER_AUTH_SECRET` when that is not set. With neither, or with an example value printed in this
+repo (`docker-compose.yml` sets one), saving a key is refused and the answer names the setting.
+Keys that were saved before still open.
+
+```bash
+export BZ_KEY_SEAL_SECRET="$(openssl rand -hex 32)"   # once; keep it and set the same one every time
+```
+
+`startup.sh` makes a new `BETTER_AUTH_SECRET` at every start when none is set, so a key saved
+there stops opening at the next start: set `BZ_KEY_SEAL_SECRET` (or `BETTER_AUTH_SECRET`) yourself.
+The BeeZilla app on a computer needs no setting: it makes its own secret in its data folder, in the
+file `key-seal`, and locks new keys with that one even when one of these is set. Leave that file where it is, and out of any copy of the database you pass on.
 
 ## First operator flow (core)
 

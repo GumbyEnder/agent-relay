@@ -468,7 +468,7 @@ export async function reserveInference(opts: {
   jti?: string;
 }): Promise<InferenceReservation> {
   const quota = await checkQuota({ ...opts, scope: "inference" });
-  if (!quota.ok) return { ...quota, ok: false };
+  if (!quota.ok) return (quota.code === "quota_exhausted" && (await headStart(opts, quota))) || { ...quota, ok: false };
   try {
     const sql = await sqlImpl();
     const rows = await sql<{ reservation_id: string | number | null; used: string | number }>`
@@ -480,7 +480,7 @@ export async function reserveInference(opts: {
     if (rows[0].reservation_id != null) {
       return { ...quota, ok: true, used, reservationId: String(rows[0].reservation_id) };
     }
-    return {
+    return (await headStart(opts, { ...quota, used })) || {
       ...quota, ok: false, used, code: "quota_exhausted",
       error: `inference quota for the ${quota.plan} plan is ${quota.limit} requests per day — it resets on a rolling 24 h window`,
     };
@@ -489,6 +489,18 @@ export async function reserveInference(opts: {
       ok: false, code: "usage_unknown", plan: quota.plan,
       error: "BeeZilla can't read how much chat is left today, so it won't start more until it can — try again in a moment",
     };
+  }
+}
+
+/** A new person whose day is used up goes on from what others gave (generousPool.ts), or null. */
+async function headStart(opts: { userId: string; model?: string }, quota: QuotaVerdict): Promise<InferenceReservation | null> {
+  try {
+    const { takeHeadStart } = await import("./generousPool");
+    const id = await takeHeadStart(await sqlImpl(), opts.userId, opts.model);
+    return id ? { ...quota, ok: true, code: undefined, error: undefined, reservationId: id } : null;
+  } catch (err) {
+    console.warn("[buzzy/usage] the head start could not be read:", err instanceof Error ? err.message : err);
+    return null;
   }
 }
 

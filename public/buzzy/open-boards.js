@@ -10,7 +10,7 @@
  * person sees and uses it, on the Inspiration page. `el` gets what waits for an answer:
  *   Changes sent to you  (See what changes · Accept · Decline)     every mode; without panels, nothing else
  * and the boards go into the page's three panels (inspiration.js), beside the person's own work:
- *   From your team                boards the people in your team share
+ *   From your team                boards the people in your team share, and those shared with your business
  *   From your history             boards you built on  (Open · Send back)
  *   From the greater community    everyone else's  (Look · Build on it), without end; in Advocate the
  *                                 ones that match your own work come first and say why
@@ -444,7 +444,7 @@
         if (!res.ok || !res.data.board) { d.body.appendChild(make("p", "obd-msg obd-msg--on", sentence(res))); return; }
         var bd = res.data.board;
         var cards = Array.isArray(bd.cards) ? bd.cards : [];
-        d.body.appendChild(make("p", "obd-by", "Shared by " + str(bd.owner || b.owner)));
+        d.body.appendChild(make("p", "obd-by", "Shared by " + str(bd.owner || b.owner) + (b.company ? " · " + str(b.company) : "")));
         // The pictures first, then everything else in the board's own order. A board that is all
         // steps (an orchestration) shows them: they are the work there.
         var seen = cards.filter(function (c) { return !CHAT.test(str(c.kind).toLowerCase()); });
@@ -507,7 +507,7 @@
     function itemOf(key, b, lead, makeCard) {
       return {
         key: key,
-        sig: JSON.stringify([b.title, b.owner, b.why, b.picture, b.video, b.song, b.canSend, b.lastSent]),
+        sig: JSON.stringify([b.title, b.owner, b.company, b.why, b.picture, b.video, b.song, b.canSend, b.lastSent]),
         kinds: Array.isArray(b.kinds) ? b.kinds : [],
         ts: Date.parse(b.updatedAt || b.createdAt) || 0,
         lead: lead,
@@ -524,7 +524,7 @@
         var look = button("Look", "", function () { lookDialog(b); });
         var build = button("Build on it", "primary");
         build.addEventListener("click", function () { buildOn(b.handle, b.board, build, msg, null); });
-        return cardOf(b, { key: key, icon: "eye", by: "Shared by", sub: str(b.owner), why: lead ? str(b.why) : "", press: function () { lookDialog(b); }, buttons: [look, build], msg: msg });
+        return cardOf(b, { key: key, icon: "eye", by: "Shared by", sub: str(b.owner) + (b.company ? " · " + str(b.company) : ""), why: lead ? str(b.why) : "", press: function () { lookDialog(b); }, buttons: [look, build], msg: msg });
       });
     }
 
@@ -610,11 +610,10 @@
     }
     function notInTeam() {
       var box = make("div", "insp-invite");
-      box.appendChild(make("p", "", "You're not in a team yet."));
-      if (window.BeeZillaShare) {
-        var ask = button("Invite someone", "", function () { window.BeeZillaShare.open({ title: "Team account", mode: "team", returnFocus: ask }); });
-        box.appendChild(ask);
-      }
+      box.appendChild(make("p", "", "You're not in a company with anyone yet."));
+      // Who you share with is who is in your company (companies.js; owner, 2026-12-25).
+      var ask = button("Add people", "", function () { if (window.BZCompanies && window.BZCompanies.openPeople) window.BZCompanies.openPeople(ask); });
+      box.appendChild(ask);
       return box;
     }
 

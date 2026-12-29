@@ -1,6 +1,6 @@
 // This computer and the cloud (src/lib/buzzy/cloudSync*.ts, owner 2026-11-30), in a real browser
 // against two built servers: one is the cloud (the website), one is the BeeZilla app on a computer
-// (BZ_RUNTIME=local, BZ_SYNC_CLOUD_URL=<the cloud>). The person signed in on both.
+// (BZ_RUNTIME=local, BZ_DATA_DIR=<an empty folder>, BZ_SYNC_CLOUD_URL=<the cloud>). The person signed in on both.
 //   1. The app's Cloud page says the rule; the computer isn't linked; Link this computer shows a code.
 //   2. On the website, the code link asks "Link this computer?"; Yes links it.
 //   3. A conversation, its message, an Idea Board with two boxes (one a picture) made on the

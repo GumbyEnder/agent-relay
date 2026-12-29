@@ -13,6 +13,7 @@ async function main() {
       await sql.query("INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES ($1, $1, 'user', $2), ($1, NULL, 'assistant', 'Legacy chat')", [user, `${user}: Hello, "BeeZilla"\nNext line`]);
       await sql.query("INSERT INTO buzzy_whiteboards (user_id, session_id, state) VALUES ($1, $1, $2::jsonb)", [user, JSON.stringify({ cards: [{ text: `${user} idea` }] })]);
       await sql.query("INSERT INTO buzzy_whiteboard_versions (user_id, session_id, rev, state) VALUES ($1, $1, 1, $2::jsonb)", [user, JSON.stringify({ cards: [{ text: `${user} previous idea` }] })]);
+      await sql.query("INSERT INTO buzzy_store_listings (id, user_id, board_id, area_id, snapshot) VALUES ($1, $2, $2, 'a1', $3::jsonb)", [`slst_${user}`, user, JSON.stringify({ v: 1, title: `${user} listed work`, nodes: [] })]);
       await sql.query("INSERT INTO buzzy_documents (id, user_id, title, current_version) VALUES ($1, $1, $2, 2)", [user, `${user} document`]);
       await sql.query("INSERT INTO buzzy_document_versions (doc_id, version, content) VALUES ($1, 1, $2), ($1, 2, $3)", [user, `${user} original document`, `${user} revised document`]);
       await sql.query("INSERT INTO buzzy_assets (user_id, sha256, filename, rel_path, bytes, body) VALUES ($1, 'a', '../same.txt', '../../private/same.txt', 4, decode('0001feff', 'hex')), ($1, 'b', '../same.txt', 'other/same.txt', 0, ''::bytea)", [user]);
@@ -40,6 +41,7 @@ async function main() {
     assert.equal((await text("chat_messages.csv")).match(/Paged message /g)?.length, 205, "every chat ID across decimal digit boundaries is exported");
     assert.match(await text("idea_boards.jsonl"), /export-owner idea/);
     assert.match(await text("idea_board_versions.jsonl"), /export-owner previous idea/);
+    assert.match(await text("store_listings.jsonl"), /export-owner listed work/);
     assert.match(await text("jobs.jsonl"), /older approved work/);
     assert.match(await text("documents.jsonl"), /export-owner document/);
     assert.equal(await text("documents/export-owner/v1.md"), "export-owner original document");

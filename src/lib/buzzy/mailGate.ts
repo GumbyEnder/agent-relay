@@ -13,6 +13,8 @@
  *   · cap        — `PLANS[plan].mailSendsPerDay`, counted as a rolling-24 h SUM
  *                  over `bz_usage` scope 'mail'. Free is 0: an unverified account
  *                  must not be able to send in BeeZilla's name at all.
+ *   · Lockdown   — nothing goes out while the account is in Lockdown, also not to the
+ *                  person's own address. Asked fresh here, before anything else.
  *   · no send    — `deliveryEnabled()` is false unless BZ_MAIL_DELIVERY=1. Until
  *                  then every approved action still records `not_sent`; what
  *                  changes is that it now says WHY, instead of a blanket reason.
@@ -22,6 +24,7 @@
  */
 import type { Sql } from "@/lib/db";
 import { PLANS, type PlanName } from "@/lib/buzzy/entitlements";
+import { LOCKDOWN_CODE, LOCKDOWN_WHERE, lockdownNow } from "@/lib/buzzy/lockdown";
 
 /** Ledger scope for a send. Never rename: existing rows are summed by this string. */
 export const MAIL_SCOPE = "mail";
@@ -30,6 +33,7 @@ export const MAIL_SCOPE = "mail";
 export const MAIL_WINDOW_HOURS = 24;
 
 export type MailRefusal =
+  | typeof LOCKDOWN_CODE
   | "plan_required"
   | "quota_exhausted"
   | "not_on_allowlist"
@@ -148,11 +152,16 @@ const asPlan = (raw: unknown): PlanName => {
  */
 export async function mailGate(
   sql: Sql,
-  opts: { userId: string; to: string; selfAddress?: string | null },
+  /** `userId`: whose document it is; `by`: who pressed Approve, when that is someone on their team. */
+  opts: { userId: string; to: string; selfAddress?: string | null; by?: string },
 ): Promise<MailVerdict> {
   const userId = String(opts.userId ?? "").trim();
   if (!userId) {
     return { ok: false, code: "not_on_allowlist", plan: "free", error: "no account to send from" };
+  }
+
+  if (await lockdownNow(sql, userId) || (opts.by && opts.by !== userId && await lockdownNow(sql, opts.by))) {
+    return { ok: false, code: LOCKDOWN_CODE, plan: "free", error: `Lockdown is on, so BeeZilla sends no mail. ${LOCKDOWN_WHERE}` };
   }
 
   let plan: PlanName = "free";

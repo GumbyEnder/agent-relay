@@ -1,0 +1,37 @@
+/* Sharing one board (board-share.js): three ways, each with how it stands and one button.
+ * Big text for low vision: 16px or more, 44px buttons. The window is a panel (shapes.css) and its
+ * buttons are the one button (buttons.css). Green, yellow and red are the three modes' own; the yellow here is the accent. */
+.bsh-back { position: fixed; inset: 0; z-index: 1200; display: flex; align-items: flex-start; justify-content: center; padding: 8px; background: rgba(0, 0, 0, 0.66); overflow: auto; }
+.bsh-box {
+  box-sizing: border-box; width: min(620px, 100%); margin: min(8vh, 72px) 0 auto; padding: 18px 20px 20px;
+  background: #141414; color: #f4f4f4; outline: none; --btn-h: 2.75rem; --btn-words: 1rem;
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+.bsh-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 10px; }
+.bsh-title { margin: 0; font-size: 1.35rem; line-height: 1.3; font-weight: 700; color: #fff; }
+.bsh-list { list-style: none; margin: 0; padding: 0; }
+.bsh-way { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; margin: 0; padding: 14px 0; border-top: 1px solid #333; }
+.bsh-ico { align-self: start; padding-top: 2px; color: #c4c4c4; }
+.bsh-ico svg { display: block; width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: square; }
+.is-on > .bsh-ico { color: var(--bz-accent); }
+.bsh-words { min-width: 0; }
+.bsh-name { margin: 0; font-size: 1.1rem; line-height: 1.35; font-weight: 700; color: #fff; }
+.bsh-state { margin: 0; font-size: 1rem; font-weight: 700; color: #c4c4c4; }
+.is-on .bsh-state { color: var(--bz-accent); }
+.bsh-says { margin: 2px 0 0; font-size: 1rem; line-height: 1.45; color: #dcdcdc; overflow-wrap: anywhere; }
+.bsh-btn { margin: 0; white-space: nowrap; }
+.bsh-go:hover:not(:disabled) { background: var(--bz-accent); color: var(--bz-accent-ink); }
+.bsh-btn:disabled { cursor: progress; }
+.bsh-ask { margin: 0; font-size: 1.1rem; line-height: 1.55; color: #f4f4f4; }
+.bsh-row { --btn-h: 3.125rem; --btn-words: 1.05rem; display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0 0; }
+.bsh-row .bsh-btn { flex: 1 1 10rem; }
+.bsh-main { margin: 0; padding: 14px 0 0; border-top: 1px solid #333; font-size: 1rem; color: #dcdcdc; }
+.bsh-link { display: inline-flex; align-items: center; min-height: 44px; color: #fff; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.bsh-link:focus-visible { outline: 3px solid var(--bz-accent); outline-offset: 2px; }
+.bsh-status { margin: 10px 0 0; font-size: 1rem; font-weight: 700; color: #fff; }
+.bsh-status:empty { display: none; }
+@media (max-width: 520px) {
+  .bsh-box { margin-top: 8px; padding: 14px 14px 16px; }
+  .bsh-way { grid-template-columns: 28px minmax(0, 1fr); gap: 8px 12px; }
+  .bsh-way > .bsh-btn { grid-column: 1 / -1; width: 100%; }
+}

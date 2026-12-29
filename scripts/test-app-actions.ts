@@ -37,6 +37,9 @@ const commands: [string, string, ("advocate" | "lockdown" | "open")?][] = [
   ["open the inspiration wall", "tab:inspiration"],
   ["take me to my library", "go:library"],
   ["go to recipes", "go:recipes"],
+  ["take me to the hive", "go:hive"],
+  ["go to the privacy page", "go:privacy"],
+  ["open getting started", "go:getting-started"],
   ["open my business profile", "go:profile"],
   ["switch to lockdown", "privacy:lockdown", "open"],
   ["lock it down", "privacy:lockdown", "advocate"],
@@ -128,7 +131,7 @@ check(/const partial = queryValue\(fullPath, "partial"\) === "1";[\s\S]{0,600}if
 // "Talk to <who>": BeeZilla unless the person is talking to one of their Zilla agents (talkWho()).
 // Since the one-colour pass (owner, 2026-11-30) the header on every page names the agent the
 // strip has selected too, before this Talk instance restores its own conversation.
-// In Live voice (owner, 2026-12-23) the same button mutes: test-live-voice.mjs, probe-live-voice.mjs.
+// In Live voice (decided 2026-12-23) the same button mutes: test-live-voice.mjs, probe-live-voice.mjs.
 // While BeeZilla counts out loud (docs/beezilla/ON-THE-BEAT.md) it is Stop.
 check(talk.includes('var word = voice.live ? (muted ? "Unmute" : "Mute") : counts ? "Stop" : voice.mic ? "Pause" : voice.paused ? "Continue" : "Talk to " + talkWho();') &&
   talk.includes('var current = bzAgent || (window.BeeZillaAgents && window.BeeZillaAgents.current());') &&

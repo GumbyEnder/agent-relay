@@ -14,7 +14,9 @@
  *   4. the Cloud page sends `confirm: true` other than right after the person's Yes;
  *   5. a conversation can push without the person's own press (cloudChoice from the request);
  *   6. BeeZilla (and every Zilla agent, which shares the persona) stops being told where
- *      things live, or the Cloud page stops reading its sentences from the server.
+ *      things live, or the Cloud page stops reading its sentences from the server;
+ *   7. Lockdown stops being asked: by pushUnits after the yes, before each file and each batch of
+ *      a push already running, and first of all by the website's two doors.
  *
  * Run: node scripts/test-cloud-sync-guard.mjs
  */
@@ -147,6 +149,21 @@ check(/words\.staysHere/.test(page) && /words\.comesDown/.test(page) && /words\.
   "the Cloud page says the server's own sentences for the rule and the question");
 const nav = read("public/buzzy/nav.js");
 check(/href="\/buzzy\/cloud"/.test(nav), "the settings gear leads to the Cloud page");
+
+// 7. In Lockdown nothing goes up, and the website takes nothing.
+const cloudSide = read("src/lib/buzzy/cloudSyncCloud.ts");
+const own = push.slice(0, push.indexOf("\n}"));
+check(/if \(await lockdownNow\(sql, userId\)\) return refuse\(403, LOCKDOWN_CODE, PUSH_OFF\);\n {2}return oneAtATime\(/.test(own),
+  "pushUnits asks for Lockdown after the yes, right before the work starts");
+const work = push.slice(push.indexOf("async function pushAfterYes"));
+check(/for \(const f of files\) \{[^{}]*if \(await lockdownNow\(sql, userId\)\) \{ locked = PUSH_OFF; break; \}[\s\S]*"\/api\/buzzy\/sync\/file"/.test(work),
+  "a running push asks again before each file");
+check(/from \+= PUSH_BATCH\) \{\s*if \(await lockdownNow\(sql, userId\)\) \{ locked = PUSH_OFF; break; \}[\s\S]*"\/api\/buzzy\/sync\/push"/.test(work),
+  "a running push asks again before each batch");
+for (const door of ["receiveFile", "receiveRows"]) {
+  check(/\{\n {2}if \(await lockdownNow\(sql, device\.userId\)\) return refuse\(403, LOCKDOWN_CODE, PUSH_OFF_THERE\);/.test(bodyOf(cloudSide, door)),
+    `the website's ${door} refuses first of all in Lockdown`);
+}
 
 console.log(failures ? `\ncloud-sync guard: ${failures} check(s) failed` : "\ncloud-sync guard: all checks passed");
 process.exit(failures ? 1 : 0);

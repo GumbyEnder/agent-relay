@@ -10,7 +10,8 @@
  */
 import { cutWords, loudness, TAKE_RATE, WORD_LOUDNESS, type WordCut } from "./beatCut";
 import { plain, type BeatPlan } from "./onBeat";
-import { VOICE_MODEL, VOICE_NAME, type voiceCompletion, type VoiceHandlers } from "./voice";
+import { VOICE_NAME, type voiceCompletion, type VoiceHandlers } from "./voice";
+import { voiceModelNow } from "./voiceModel";
 
 type Say = typeof voiceCompletion;
 
@@ -145,7 +146,7 @@ async function tries<T>(n: number, make: (n: number) => Promise<T>): Promise<T> 
  * each word by itself: plainer, but there is always a count.
  */
 function phrase(words: string[], say: Say, voice: string | undefined, shelf: Shelf | undefined): Promise<WordCut[]> {
-  const key = `${VOICE_MODEL}|${voice || VOICE_NAME}|`;
+  const key = `${voiceModelNow()}|${voice || VOICE_NAME}|`;
   const good = (list: string[], made: () => Promise<Take & Partial<Recording>>): Promise<Take> => keep(key + list.join(" "), async () => {
     const name = key + list.join(" "), old = await fromShelf(shelf, name);
     if (old) {
@@ -166,7 +167,7 @@ function phrase(words: string[], say: Say, voice: string | undefined, shelf: She
 
 /** A whole line: the silence around it gone, as loud as the words. */
 function line(text: string, say: Say, voice: string | undefined, shelf: Shelf | undefined, onAudio?: VoiceHandlers["onAudio"]): Promise<{ pcm: Int16Array; db: number }> {
-  const key = `${VOICE_MODEL}|${voice || VOICE_NAME}|line|${text}`;
+  const key = `${voiceModelNow()}|${voice || VOICE_NAME}|line|${text}`;
   const right = (words: string): boolean => !words || plain(words) === plain(text);
   return keep(key, async () => {
     const old = await fromShelf(shelf, key), ready = old?.words && right(old.words) ? alone(old.pcm) : null;

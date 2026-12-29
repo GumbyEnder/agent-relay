@@ -91,12 +91,14 @@ const PLACES: Record<string, string> = {
   studio: "studio",
   sketch: "sketch",
   profile: "profile", "business profile": "profile", "company profile": "profile",
+  hive: "hive", approvals: "privacy", "privacy page": "privacy", "getting started": "getting-started",
 };
 const PLACE_NAMES: Record<string, string> = {
   talk: "Talk", library: "your Library", memory: "Memory", experts: "Experts", recipes: "Recipes",
   capabilities: "Capabilities", studio: "Studio", sketch: "Sketch", profile: "your business profile",
+  hive: "the Hive", privacy: "Privacy and approvals", "getting-started": "Getting started",
 };
-const PLACE_WORDS = "talk(?: page)?|library|memory|experts|recipes|capabilities|studio|sketch|profile|business profile|company profile";
+const PLACE_WORDS = "talk(?: page)?|library|memory|experts|recipes|capabilities|studio|sketch|profile|business profile|company profile|hive|approvals|privacy page|getting started";
 
 const KINDS: Record<string, string> = {
   music: "audio", songs: "audio", audio: "audio", tracks: "audio",

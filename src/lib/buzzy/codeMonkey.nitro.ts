@@ -11,6 +11,8 @@
  *                                       → { action: "not-yet", jobId, slice, text }
  *                                       → { action: "add-budget", jobId, dollars }
  *
+ * In Lockdown a tick only reads (and says so in `paused`), and every other action is refused.
+ *
  * GET is a read and a read only: a poll must never release a slice, open a review
  * mission (which is spend), move a mission or count money. Every bit of movement lives
  * in POST { action: "tick" }, which is what the workshop page polls.
@@ -20,6 +22,10 @@ import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getSql } from "@/lib/db";
 import { advanceCodeProject, startCodeProject, readCodeProject, ownerActs, listCodeProjects } from "./codeMonkey.server";
 import type { Stakes } from "./codeMonkey";
+import { LOCKDOWN_CODE, LOCKDOWN_WHERE, lockdownNow } from "./lockdown";
+
+/** The agents that build use their own AI providers, so in Lockdown nothing new is handed to them. */
+const LOCKDOWN_SAYS = `Lockdown is on, so nothing new goes to the agents that build. What they already have, they may go on with. ${LOCKDOWN_WHERE}`;
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -68,10 +74,12 @@ export default defineEventHandler(async (event) => {
     // The workshop's poll. Progression is a write — new review missions are spend — so it
     // is reached here and never from GET.
     if (!jobId) return json(400, { error: "jobId is required", code: "bad_request" });
-    const project = await advanceCodeProject(sql, user.id, jobId);
+    const locked = await lockdownNow(sql, user.id);
+    const project = locked ? await readCodeProject(sql, user.id, jobId) : await advanceCodeProject(sql, user.id, jobId);
     if (!project) return json(404, { error: "No such coding project", code: "not_found" });
-    return json(200, { ok: true, project });
+    return json(200, { ok: true, project, ...(locked ? { paused: LOCKDOWN_SAYS } : {}) });
   }
+  if (await lockdownNow(sql, user.id)) return json(403, { ok: false, error: LOCKDOWN_SAYS, code: LOCKDOWN_CODE });
   if (action === "start") {
     // One mode's reading of the request, when the caller already has it: the card is
     // raised to it and never lowered (startCodeProject). A caller that has no reading

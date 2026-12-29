@@ -227,11 +227,14 @@
     { id: "experts", href: "/buzzy/experts", label: "Experts" },
     { id: "recipes", href: "/buzzy/recipes", label: "Recipes" },
     // CR-48: the Planner — the scheduled jobs a person can see, pause and
-    // remove. An extra place, not one of the owner's five main ones, and the one
-    // extra that stays under "More" only: Talk's places row is a phone row and
-    // seven is what it holds (the eighth wrapped to another line at 390 — room
-    // 14002). `more` puts a link under "More"; `places` also puts it in the row.
+    // remove. An extra place, not one of the five main ones. `more` puts a
+    // link under "More"; `places` also puts it in Talk's row, which is one line with
+    // a More of its own (places.js; decided 2026-12-23).
     { id: "planner", href: "/buzzy/planner", label: "Planner", more: true },
+    // Issue #874. Privacy and Getting started are in the gear and the account menu.
+    { id: "privacy", href: "/buzzy/privacy", label: "Privacy and approvals", more: true },
+    { id: "getting-started", href: "/buzzy/getting-started", label: "Getting started", more: true },
+    { id: "hive", href: "/buzzy/hive", label: "Hive", more: true, places: true },
     { id: "sketch", href: "/buzzy/sketch", label: "Sketch", more: true, places: true },
     { id: "orchestrate", href: "/buzzy/orchestrate", label: "Orchestrate", more: true, places: true },
     { id: "studio", href: "/buzzy/studio", label: "Music studio", more: true, places: true },
@@ -377,6 +380,23 @@
       "#bzGear[aria-expanded='true'] svg{transform:rotate(45deg)}",
       "#bzGear:focus-visible{outline:2px solid var(--bz-accent);outline-offset:3px}",
       "@media (prefers-reduced-motion:reduce){#bzGear svg,#bzSettings .bzs-bar span{transition:none}}",
+      // The mode's sign lies on the gear's own corner and takes no room of its own. Its shape says it as well as
+      // its colour: a lock, a shield, a globe.
+      "#bzModeSign{position:absolute;right:-7px;top:-9px;display:flex;align-items:center;justify-content:center;width:26px;height:26px;background:#0a0a0a;clip-path:polygon(50% 0%,93.3013% 25%,93.3013% 75%,50% 100%,6.6987% 75%,6.6987% 25%);pointer-events:none}",
+      "#bzModeSign svg{width:16px;height:16px}",
+      "#bzModeSign svg,#bzSettings .bzs-mode svg{display:block;fill:none;stroke:currentColor;stroke-width:2.4}",
+      "#bzModeSign[data-mode='lockdown'],#bzSettings .bzs-mode[data-mode='lockdown']{color:#ff8a80}",
+      "#bzModeSign[data-mode='advocate'],#bzSettings .bzs-mode[data-mode='advocate']{color:#ffc107}",
+      "#bzModeSign[data-mode='open'],#bzSettings .bzs-mode[data-mode='open']{color:#5fd38d}",
+      "#bzSettings .bzs-mode{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 4px;font-size:17px;font-weight:700}",
+      "#bzSettings .bzs-mode svg{width:22px;height:22px}",
+      "#bzSettings .bzs-mode .bzs-muted{flex:1 1 100%;font-weight:400}",
+      // The switch itself, moved in from the Talk bar: its window opens in the panel, under its button.
+      "#bzSettings .talk-privacy{position:static;align-self:flex-start;margin:4px 0 8px}",
+      "#bzSettings .privacy-pop{position:static;width:auto;max-width:100%;margin:8px 0 0}",
+      "#bzSettings #privacyMin{display:none}",
+      "@media (max-width:640px){html:has(#bzAskBar.on) #bzModeSign{display:none}}",   // with the gear (ask-bar.css)
+      "@media (forced-colors:active){#bzModeSign{clip-path:none;border:1px solid CanvasText}}",
       "#bzMicLive{display:inline-flex;align-items:center;gap:8px;box-sizing:border-box;height:36px;padding:0 6px 0 12px;border-radius:999px;border:1px solid color-mix(in srgb, var(--bz-accent) 30%, #141414);background:color-mix(in srgb, var(--bz-accent) 5%, #141414);color:var(--bzag-text, var(--bz-accent));font-size:13px;font-weight:700;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.45)}",
       "#bzMicLive .bz-mic-dot{width:8px;height:8px;border-radius:50%;background:#ff5a5a;box-shadow:0 0 0 3px rgba(255,90,90,.2)}",
       "#bzMicLive.paused .bz-mic-dot{background:#9a9a9a;box-shadow:none}",
@@ -394,7 +414,7 @@
       "#bzSettings .bzs-close:hover{color:var(--bzag-text, var(--bz-accent));background:#1c1c1c}",
       "#bzSettings .bzs-sec{padding:12px 0;border-top:1px solid #232323}",
       "#bzSettings .bzs-sec:last-child{padding-bottom:0}",
-      "#bzSettings .bzs-h{margin:0 0 8px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#8d8d8d}",
+      "#bzSettings .bzs-h{margin:0 0 6px;font-size:14px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#b5b5b5}",
       "#bzSettings .bzs-name{font-size:15px;font-weight:600;color:#f2f2f2;word-break:break-word}",
       "#bzSettings .bzs-email{font-size:13px;color:#9a9a9a;margin-top:2px;word-break:break-all}",
       "#bzSettings .bzs-row{display:flex;align-items:center;justify-content:space-between;gap:10px}",
@@ -405,6 +425,7 @@
       "#bzSettings .bzs-row > .bzs-btn{flex:0 0 auto;white-space:nowrap}",
       "#bzSettings .bzs-row:has(> .bzs-btn + .bzs-btn){flex-wrap:wrap}",   // two buttons: one under the other when the panel is narrow
       "#bzSettings .bzs-row > .bzs-muted{flex:1 1 auto;min-width:0}",
+      "@media (max-width:360px){#bzSettings .bzs-row{flex-wrap:wrap}#bzSettings .bzs-row > .bzs-muted{flex:1 1 9em}}",   // a wide font pushed Log out over the edge
       "#bzSettings .bzs-plan{display:inline-flex;align-items:center;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:800;letter-spacing:.04em;border:1px solid #3a3a3a;color:#cfcfcf}",
       "#bzSettings .bzs-plan.pro{background:var(--bz-accent);color:var(--bz-accent-ink);border-color:var(--bz-accent)}",
       "#bzSettings .bzs-plan.starter{background:#1d2b22;color:#a9f0c4;border-color:#2c5138}",
@@ -417,7 +438,9 @@
       "#bzSettings .bzs-bar.low span{background:#ff7a59}",
       "#bzSettings .bzs-note{margin:10px 0 0;font-size:12px;color:#7d7d7d}",
       "#bzSettings .bzs-honey{font-size:15px;font-weight:700;color:var(--bzag-text, var(--bz-accent))}",
-      "#bzSettings .bzs-muted{font-size:13px;color:#9a9a9a;margin:0}",
+      "#bzSettings .bzs-muted{font-size:16px;line-height:1.4;color:#bdbdbd;margin:0}",
+      // The narrowest phones: the kinds above the Inspiration wall stop short of the gear, which lay on one of them.
+      "@media (max-width:360px){.bz-insp-kinds{padding-inline-end:52px!important}}",
       // Phone width: the corner insets match the 16px page gutter.
       "@media (max-width:640px){#bzDock{right:16px;bottom:16px}#bzSettings{right:16px;bottom:72px;max-height:calc(100vh - 100px)}#bzMicLive button{height:32px}}",
       // The Feedback pill (CR-6) wears the class the Ask pill had, and its panel opens
@@ -523,7 +546,7 @@
       // under "More", and the link row is hidden on every page that carries the
       // website's header (html.bz-has-head #bzNav) — so "More" was a menu nobody
       // could open and the Planner had no visible door at all (room 14074).
-      "#bzChrome .account-menu .am-link{display:block;margin:0 0 .6rem;color:var(--bzag-text,var(--bz-accent));font-size:.82rem;font-weight:600;text-decoration:none;white-space:nowrap}",
+      "#bzChrome .account-menu .am-link{display:flex;align-items:center;min-height:44px;margin:0;color:var(--bzag-text,var(--bz-accent));font-size:1rem;font-weight:600;text-decoration:none;white-space:nowrap}",
       "#bzChrome .account-menu .am-link:hover{text-decoration:underline}",
       "#bzChrome .account-menu .am-signout{width:100%;font-size:.8rem;padding:.4rem .6rem;background:#1b1b1b;color:#e8e8e8;border:1px solid #333;border-radius:6px;cursor:pointer}",
       ".bz-chrome-scroll::-webkit-scrollbar{display:none}",
@@ -576,13 +599,13 @@
       // the face row.
       "html.bz-has-head #bzNav,html.bz-has-head .bz-navbar{display:none!important}",
       // (cited by the self-knowledge answer sk-036 — keep this sentence: Talk to BeeZilla is the voice switch on every page, so the Listening pill by the gear stays out of the way.)
+      // Once the board is open the button sits on it and scrolls off with it: then the pill shows (bz-talk-away, micPill).
       "html.bz-has-head header:has(#bzChrome){position:sticky!important;top:0!important;z-index:41;background:var(--bz-panel,#0A0A0A)!important}",
       // A phone with the keyboard up: the pinned bar must not eat the screen. Only the
       // Talk row stays; the name row goes so the composer sits at the top.
       "html.bz-kb .bz-chrome-head{display:none!important}",
       "html.bz-has-head .bz-brandrow .bz-brand img{width:44px;height:44px;border-radius:10px;object-fit:contain}",
       "html.bz-has-head .bz-brandrow .bz-brand strong{font-size:1.1rem;font-weight:800;letter-spacing:.01em}",
-      // Once the board is open the button sits on it and scrolls off with it: then the pill shows (bz-talk-away, micPill).
       "html.bz-has-head:not(.bz-talk-away) #bzMicLive{display:none!important}",
       // A phone on Orchestrate: the website's bar is ~515px tall at 360px wide (the
       // composer 183 + search 68 + the places row 224) and CR-14 pins it. Pinned, it
@@ -630,6 +653,13 @@
       // as the recipes shelf (15239) — static at every width; the recipes shelf is
       // long, the book list is not, but neither needs the head pinned over it.
       "html.bz-on-video-book .bz-head{position:static}",
+      // Getting started (issue #874) shows one thing at a time and has its own box to talk in, so the
+      // rest of the site waits while it is on: Talk's header, the row of places, the helpers down the
+      // side, the gear and the bar with a question from BeeZilla. The name row stays, and so does the live-mic pill when a microphone is on.
+      // (#bzAgentsTab is the helpers' thin strip on a phone: it lay over the Back button. The room for either is agents.css's,
+      // which comes later, hence the name three times.)
+      "html.bz-on-getting-started :is(#bzHead,#bzNav,#bzAgents,#bzAgentsTab,#bzGear,#bzModeSign,#bzSettings,#bzAskBar){display:none!important}",
+      "html.bz-on-getting-started.bz-on-getting-started.bz-on-getting-started{padding-left:0!important;scroll-padding-left:0!important}",
       // Memory, on a phone: the head is 441px of a 664px screen (the composer's wrapped
       // second row, See board, the search's status line, the twelve-link places row), and
       // the tree — the whole point of the page — started at y=657 with its first row at
@@ -729,7 +759,7 @@
         "html.bz-focus body > #bzPage{height:auto;min-height:100svh;max-height:none;overflow:visible;overflow-x:clip}}",
       "html.bz-focus #bzChromeHead,html.bz-focus header.bz-chrome-head,html.bz-focus #bzHead," +
         "html.bz-focus #bzDock,html.bz-focus #bzFeedback,html.bz-focus #bzTip,html.bz-focus #bzHeadSoon," +
-        "html.bz-focus #bzAgents,html.bz-focus #bzAgentsTab,html.bz-focus #bzAgentsModal,html.bz-focus #bzAgentPanel," +
+        "html.bz-focus #bzAgents,html.bz-focus #bzAgentsTab,html.bz-focus #bzAgentsModal,html.bz-focus #bzAgentPanel,html.bz-focus #bzHive," +
         "html.bz-focus .bz-dropstrip,html.bz-focus .bz-totop{display:none !important}",
       "html.bz-focus #bzPage > footer:not(:has(button,input,select,textarea))," +
         "html.bz-focus body > footer{display:none !important}",
@@ -938,8 +968,11 @@
       var api = window.BZCompanies;
       var known = !!api && api.ready();
       var name = (known && api.active() && api.active().name) || "";
+      var into = known && !name && api.joined ? api.joined()[0] : null;   // none of my own: the one I was added to
+      if (into) name = into.name;
       nameEl.textContent = name || (known ? "No company" : "Company");
-      sel.title = name ? "You are working for " + name + ". Press to change it or add another." : "Which company you are working for";
+      sel.title = into ? "You were added to " + name + ". Press to see it, or to add a company of your own."
+        : name ? "You are working for " + name + ". Press to change it, add people or add another." : "Which company you are working for";
       Array.prototype.forEach.call(document.querySelectorAll("#bzAgentsTab .bz-co-mark"), function (m) { letter(m, name); });
       letter(mark, name);
     }
@@ -957,10 +990,11 @@
       var list = api.list() || [];
       var activeId = api.activeId();
       sel.innerHTML = "";
+      var others = api.joined ? api.joined() : [];
       if (!list.length) {
         var o = document.createElement("option");
         o.value = "";
-        o.textContent = "No company yet";
+        o.textContent = others.length ? others[0].name : "No company yet";
         sel.appendChild(o);
       }
       list.forEach(function (c) {
@@ -970,10 +1004,16 @@
         if (c.id === activeId) o.selected = true;
         sel.appendChild(o);
       });
-      var add = document.createElement("option");
-      add.value = "__add";
-      add.textContent = "＋ Add a company…";
-      sel.appendChild(add);
+      function more(value, words) {
+        var o = document.createElement("option");
+        o.value = value;
+        o.textContent = words;
+        sel.appendChild(o);
+      }
+      var now = api.active();
+      if (now) more("__people", "People in " + (now.name || "this company") + "…");   // who you share with (companies.js)
+      if (others.length) more("__joined", "Companies you were added to…");
+      more("__add", "＋ Add a company…");
       sel.disabled = false;
       paintMarks();
       if (window.BZCompanies.onChange && !sel._wired) {
@@ -984,10 +1024,11 @@
 
     sel.addEventListener("change", function () {
       var id = sel.value;
-      if (id === "__add") {
+      if (/^__/.test(id)) {
         var co = window.BZCompanies;
         sel.value = (co && co.activeId()) || "";   // still the company you were in, until there is a new one
-        if (co && co.openAdd) co.openAdd(sel);
+        var open = co && (id === "__add" ? co.openAdd : id === "__people" ? co.openPeople : co.openJoined);
+        if (open) open(sel);
         return;
       }
       var api = window.BZCompanies;
@@ -1050,6 +1091,10 @@
       try {
         window.localStorage.removeItem("bz_plan");
         window.localStorage.removeItem("bz_honey");
+        // The mode (privacy.js) is kept with its account's id. Without one, nobody could tell later
+        // whose it was, so it isn't left for the next person who signs in here.
+        if (window.localStorage.getItem("bz.privacy.owed") === "1") window.localStorage.removeItem("bz.privacy.owed");
+        if (!window.localStorage.getItem("bz.privacy.for")) window.localStorage.removeItem("bz.privacy");
       } catch (err) { /* private mode: nothing was stored */ }
       window.location.href = "/buzzy/";
     }).catch(function () {
@@ -1112,6 +1157,14 @@
       planner.href = "/buzzy/planner";
       planner.textContent = "Planner — what BeeZilla repeats";
       m.appendChild(planner);
+      // The same two doors as the gear's list (issue #874).
+      [["/buzzy/privacy", "Privacy and approvals"], ["/buzzy/getting-started", "Getting started"]].forEach(function (p) {
+        var l = document.createElement("a");
+        l.className = "am-link";
+        l.href = p[0];
+        l.textContent = p[1];
+        m.appendChild(l);
+      });
       if (!window.beezilla) {
         var team = document.createElement("button");
         team.type = "button"; team.className = "am-link";
@@ -1791,9 +1844,13 @@
   function loadCodeMonkey() {
     if (window.BeeZillaCodeMonkey) return;
     if (document.querySelector('script[src="/buzzy/code-monkey.js"]')) return;
-    var s = document.createElement("script");
-    s.src = "/buzzy/code-monkey.js";
-    document.head.appendChild(s);
+    // outside-media.js first: it says whether a picture on another website may load (Lockdown).
+    ["/buzzy/outside-media.js", "/buzzy/code-monkey.js"].forEach(function (src) {
+      var s = document.createElement("script");
+      s.async = false;
+      s.src = src;
+      document.head.appendChild(s);
+    });
   }
 
   // Full screen for the workspace pages (CR-51). The two canvas pages load this in
@@ -1948,6 +2005,8 @@
     // other page had: 441px at 390x664, leaving an 84px band — the tree could not be
     // reached, only scrolled 84px at a time (see the bz-on-memory rule in style()).
     document.documentElement.classList.toggle("bz-on-memory", section() === "memory");
+    // Getting started: nothing but the step you are on (the rule is in style() above).
+    document.documentElement.classList.toggle("bz-on-getting-started", section() === "getting-started");
     // The website's header (#bzHead: Talk to BeeZilla, the search, the row of places)
     // is on every page that has it, so the old link row up here hides there too.
     document.documentElement.classList.toggle("bz-has-head", !!document.getElementById("bzHead"));
@@ -2275,6 +2334,13 @@
       '<div class="bzs-muted">You\u2019re not signed in.</div>',
       '<div class="bzs-row" style="margin-top:12px"><a class="bzs-btn primary" href="/buzzy/landing">Sign in</a></div>',
       "</div>",
+      // First: the main privacy setting, with the mode they are on, and what BeeZilla may do without
+      // asking (issue #874).
+      '<div class="bzs-sec" data-bzs="privacy">',
+      '<div class="bzs-h" role="heading" aria-level="3">Privacy and approvals</div>',
+      '<div class="bzs-mode" id="bzsMode" hidden></div>',
+      '<div class="bzs-row"><span class="bzs-muted">What stays private, and what BeeZilla asks first</span><a class="bzs-btn" data-bz-icon="shield" href="/buzzy/privacy">Open</a></div>',
+      "</div>",
       '<div class="bzs-sec" data-bzs="account">',
       '<div class="bzs-h" role="heading" aria-level="3">Account</div>',
       '<div class="bzs-name"></div>',
@@ -2312,6 +2378,11 @@
       '<div class="bzs-h" role="heading" aria-level="3">Planner</div>',
       '<div class="bzs-row"><span class="bzs-muted">What BeeZilla repeats, and when</span><a class="bzs-btn" data-bz-icon="calendar" href="/buzzy/planner">Open</a></div>',
       "</div>",
+      // Getting started, for whoever skipped it or wants to look again (gettingStarted.ts opens it by
+      // itself only once, and only for somebody new).
+      '<div class="bzs-sec" data-bzs="start">',
+      '<div class="bzs-row"><span class="bzs-muted">How BeeZilla works, step by step</span><a class="bzs-btn" data-bz-icon="next" href="/buzzy/getting-started">Getting started</a></div>',
+      "</div>",
       // Every option and setting on one page, with a search, for when one isn't where you looked.
       '<div class="bzs-sec" data-bzs="all">',
       '<div class="bzs-row"><span class="bzs-muted">Can’t find a setting?</span><a class="bzs-btn" data-bz-icon="sliders" href="/buzzy/options">All options</a></div>',
@@ -2338,9 +2409,20 @@
     }
     window.addEventListener("resize", function () { if (isOpen()) fitPanel(); });
 
+    // The main privacy setting is chosen here (owner, 24 December 2026: "that advocate button is going to the
+    // settings"). It is Talk's own switch, moved: privacy.js goes on working it wherever it stands.
+    function takePrivacy() {
+      var holder = document.querySelector(".talk-privacy"), mode = q("#bzsMode");
+      if (!holder || holder.parentElement === mode.parentElement) return;
+      holder.classList.add("bz-talk-own");   // on other pages Talk's styles reach only its header and what wears this
+      mode.parentElement.insertBefore(holder, mode.nextSibling);
+      var more = holder.querySelector(".pp-more");
+      if (more) more.remove();   // the panel has its own way to Privacy and approvals, just below
+    }
     function open() {
       if (isOpen()) return;
       window.BeeZillaPanels.open("settings");
+      takePrivacy();
       panel.hidden = false;
       fitPanel();
       gear.setAttribute("aria-expanded", "true");
@@ -2374,8 +2456,12 @@
       // mic in the one place that is all about keeping it. No fallback.
       var shell = window.BeeZillaShell;
       if (!shell || !shell.go) return;
-      Promise.resolve(shell.go("/buzzy/talk")).then(function () {
-        if (window.bzOpenKeyDialog) window.bzOpenKeyDialog();
+      // Talk can be on screen a moment before the script that holds the dialog has run (a press right
+      // after a page came in), so wait for it instead of landing on Talk with nothing open.
+      Promise.resolve(shell.go("/buzzy/talk")).then(function wait(left) {
+        if (window.bzOpenKeyDialog) { window.bzOpenKeyDialog(); return; }
+        left = typeof left === "number" ? left : 50;
+        if (left > 0) setTimeout(function () { wait(left - 1); }, 200);
       });
     });
     // Its links go somewhere (the shell soft-navigates /buzzy/ links), so the panel
@@ -2404,6 +2490,8 @@
       // broken promise (QA of 8a81b5ec, room 14107 §1 nit a — the other personal
       // sections were hidden here and this one was missed).
       sec("planner").hidden = !on;
+      sec("privacy").hidden = !on;
+      sec("start").hidden = !on;
       sec("all").hidden = !on;
     }
     function paintAccount(name, email) {
@@ -2522,10 +2610,50 @@
       });
     }
 
+    // ── The mode, on every page: a small sign on the gear's corner, and by name in its panel ──
+    // privacy.js holds it and says when it changes. The sign is a picture on the gear, not a button of
+    // its own: the gear says it in words and leads to where it is changed.
+    var sign = document.createElement("span");
+    sign.id = "bzModeSign";
+    sign.setAttribute("aria-hidden", "true");
+    sign.hidden = true;
+    dock.insertBefore(sign, gear.nextSibling);
+    function paintMode() {
+      var M = window.BeeZillaMode;
+      if (!M) return;
+      var mode = M.get(), name = M.words(mode).label, line = document.getElementById("bzsMode");
+      sign.setAttribute("data-mode", mode);
+      sign.innerHTML = M.icon(mode);
+      sign.hidden = gear.hidden;
+      gear.title = "Settings. Your mode is " + name;
+      gear.setAttribute("aria-label", "Settings. Your mode is " + name);
+      line.hidden = false;
+      line.setAttribute("data-mode", mode);
+      line.innerHTML = M.icon(mode);   // privacy.js's own drawing
+      line.appendChild(document.createTextNode("You\u2019re on " + name));
+      var unsaved = M.unsaved();
+      if (unsaved) {
+        var more = document.createElement("div");
+        more.className = "bzs-muted";
+        more.textContent = unsaved;
+        line.appendChild(more);
+      }
+    }
+    ["bz:mode-ready", "bz:privacy", "bz:mode-unsaved"].forEach(function (type) { window.addEventListener(type, paintMode); });
+    var modeAsked = false;
+    function loadMode() {
+      if (modeAsked || window.BeeZillaMode) return;
+      modeAsked = true;
+      var s = document.createElement("script");
+      s.src = "/buzzy/privacy.js";   // Talk has a tag of its own, early; it counts once either way
+      document.head.appendChild(s);
+    }
+
     dock.syncPage = function () {
       var hide = onSignInPage();
       gear.hidden = hide;
-      if (hide) close(false);
+      if (hide) { sign.hidden = true; close(false); }
+      else { loadMode(); paintMode(); }
     };
     dock.syncPage();
     micPill(live);
@@ -2667,9 +2795,9 @@
   // NOT talk, library, memory, experts or recipes. Those five are the main places
   // and they already have a home in #bzTabs — Talk is the talk bar, the other four
   // are its tabs. Adding them here would put eleven links beside the six tabs and
-  // crowd the phone row (the gear already overlaps the place labels there). The
-  // row is the same seven Talk ships: Sketch, Orchestrate, Music studio, What
-  // BeeZilla can do, Download, Honey, Publish.
+  // crowd the phone row. The row is the same eight Talk ships: Hive, Sketch,
+  // Orchestrate, Music studio, What BeeZilla can do, Download, Honey, Publish.
+  // Which of them are in sight and which wait under More is places.js's to say.
   //
   // Download is included by id, not by a `more` flag: #350 put it in the row on
   // purpose (a person who wants the installer should not open "More" to find it),
@@ -2687,9 +2815,8 @@
     // LINKS lives in the chrome IIFE above; read it through the one export rather
     // than re-declaring a second list here.
     var links = (window.BeeZillaChrome && window.BeeZillaChrome.links) || [];
-    // `places`, not `more`: "More" is reachability and can grow, the row is chrome
-    // and cannot (an eighth anchor wrapped to a new line at 390). Download is in by
-    // id because it belongs in the row without living under "More".
+    // `places`, not `more`: the Planner and the two settings pages have their own doors
+    // (Scheduled, the gear, the account menu). Download is in by id.
     var wanted = links.filter(function (l) { return l.places === true || l.id === "download"; });
     Array.prototype.forEach.call(list.querySelectorAll("a[data-place]"), function (a) {
       var id = a.getAttribute("data-place");
@@ -3264,7 +3391,7 @@
   // own ?job= address) would otherwise have adoptStrays sweep it into the stashed page,
   // the arriving header would replace the DETACHED node, and Talk's flushed scripts
   // would die on the #chatSend that never reached the live document.
-  var DOCUMENT_OWNED = ["bzPage", "bzPageCache", "bzDock", "bzFeedback", "bzHead", "bzHeadSoon", "bzTip", "bzAgents", "bzAgentsTab", "bzAgentsModal", "bzAgentPanel", "bzCoWindow"];
+  var DOCUMENT_OWNED = ["bzPage", "bzPageCache", "bzDock", "bzFeedback", "bzHead", "bzHeadSoon", "bzTip", "bzAgents", "bzAgentsTab", "bzAgentsModal", "bzAgentPanel", "bzCoWindow", "bzHive"];
   function adoptStrays(page) {
     if (!page) return;
     Array.prototype.slice.call(document.body.children).forEach(function (n) {
@@ -3290,6 +3417,12 @@
     // /buzzy/talk?agent=<id>: Talk as one of the person's Zilla agents (agents.js).
     var agent = params && params.get ? params.get("agent") : null;
     if (agent && window.BeeZillaAgents && window.BeeZillaAgents.open) window.BeeZillaAgents.open(agent);
+    // /buzzy/talk?ask=<id>: "Talk about it", from a question BeeZilla asked (ask-bar.js).
+    var ask = params && params.get ? params.get("ask") : null;
+    if (ask && window.BeeZillaAsk) window.BeeZillaAsk.talk(ask);
+    // /buzzy/talk?recipe=<id>: that recipe of theirs under Recipes, unfolded to read (browse.js).
+    var recipe = params && params.get ? params.get("recipe") : null;
+    if (recipe && window.bzShowRecipe) window.bzShowRecipe(recipe);
   }
 
   function go(href, opts) {
@@ -3311,7 +3444,16 @@
     // address has already changed, and comparing with it swapped the address but never
     // the page.
     if (busy) { pendingNavigation = { href: href, opts: opts }; return Promise.resolve(); }
-    if (key === currentKey) { handTalk(talkAsk); return Promise.resolve(); }
+    if (key === currentKey) {
+      // Its #part may be another one: "Read it" in Talk's bar on the Hive page itself did nothing at all.
+      if (url.hash && opts.push !== false) {
+        // The browser goes there, and says so ("hashchange") to a page that fills the part in itself.
+        if (url.hash !== location.hash) location.hash = url.hash;
+        else try { window.dispatchEvent(new Event("hashchange")); } catch (_) { /* it is there already */ }
+      }
+      handTalk(talkAsk);
+      return Promise.resolve();
+    }
     busy = true;
 
     ensurePageWrapper();
@@ -3321,7 +3463,8 @@
     stashCurrent();
     currentKey = key;
     // Default is to push; only popstate passes push:false (history already moved).
-    if (opts.push !== false) history.pushState({ bzShell: key }, "", url.pathname + url.search);
+    // With its #part, so a page that is filled in later can go to the part that was asked for (privacy-page.js).
+    if (opts.push !== false) history.pushState({ bzShell: key }, "", url.pathname + url.search + url.hash);
 
     function show() {
       if (cache[key]) { restore(key); handTalk(talkAsk); return Promise.resolve(); }
@@ -3701,6 +3844,26 @@
   var js = document.createElement("script");
   js.id = "bzAgentsJs";
   js.src = "/buzzy/agents.js";
+  js.defer = true;
+  (document.head || document.documentElement).appendChild(js);
+})();
+
+/**
+ * BeeZilla asks (ask-bar.js + ask-bar.css, issue #874): one question at a time, in a bar at the very top of
+ * every page with the website's header. It waits for that header and decides itself when a page is no place
+ * for a question.
+ */
+(function () {
+  "use strict";
+  if (window.BeeZillaAsk || document.getElementById("bzAskJs")) return;
+  var css = document.createElement("link");
+  css.rel = "stylesheet";
+  css.href = "/buzzy/ask-bar.css";
+  css.id = "bzAskCss";
+  (document.head || document.documentElement).appendChild(css);
+  var js = document.createElement("script");
+  js.id = "bzAskJs";
+  js.src = "/buzzy/ask-bar.js";
   js.defer = true;
   (document.head || document.documentElement).appendChild(js);
 })();

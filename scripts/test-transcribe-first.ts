@@ -44,6 +44,7 @@ assert.equal((await words).text, "A long story.");
 console.log("PASS a long clip is asked about once");
 
 // Where it is used: the clip somebody waits for, never the guesses in the middle of a word (?partial=1), which come several at a time.
+// The re-apply threads the listener's own speech account through both paths, so a privacy-aware clip is never transcribed on the server key.
 const route = readFileSync(new URL("../src/lib/buzzy/chat.nitro.ts", import.meta.url), "utf8");
-assert.match(route, /path === "\/api\/buzzy\/transcribe"[\s\S]{0,5000}const r = await \(partial \? transcribeAudio : transcribeFirst\)\(audio, format, vocab\);/);
+assert.match(route, /path === "\/api\/buzzy\/transcribe"[\s\S]{0,5000}const account = hears\.kind === "own" \? hears\.account : undefined;\s+const r = await \(partial \? transcribeAudio : transcribeFirst\)\(audio, format, vocab, account\);/);
 console.log("PASS a guess is asked about once, the clip they wait for twice");

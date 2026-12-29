@@ -1,6 +1,7 @@
 # See how it works: every command shows its orchestration; pictures you can place and change; card colours; Show in folder
 
-**Date:** 2026-12-08 · **Status:** decided
+**Date:** 2026-12-08 · **Status:** decided (where the box sits, in point 1, is superseded by
+[The bounding box](the-bounding-box.md), 2026-12-23)
 
 **Owner's words:** "Make it so that whenever you use Bzilla, that is under agent relay, what happens
 when you give it any command is it shows the orchestration behind that command in real time in a

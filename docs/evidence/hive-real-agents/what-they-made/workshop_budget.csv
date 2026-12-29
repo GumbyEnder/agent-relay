@@ -1,0 +1,68 @@
+"Workshop budget: will the day pay for itself, and did it?",,,,
+Before the day: change only the numbers in block 1 under Plan. After the day: type what really happened beside them. The numbers here are a made-up example.,,,,
+,,,,
+1. TYPE YOUR NUMBERS,Plan,What really happened,What it means,
+Ticket price,25,=B5,What one person pays. (Under What really happened each number copies your plan until you type over it),
+Places in the room,12,=B6,The most people you can take: paid and free together (up to 20),
+Free places,0,=B7,People who come without paying. They still use materials and snacks. 0 if none,
+Places you expect to sell,9,=B8,Paid places only. Before: your honest guess. After: how many really paid,
+Other money in,0,=B9,A grant or donation for the day. 0 if none,
+Ticket seller's fee in %,0,=B10,Type 3 for 3%. 0 if you sell the tickets yourself,
+COSTS THAT STAY THE SAME,,,You pay these however many people come,
+Room hire,60,=B12,,
+Tool wear,15,=B13,What to put aside so tools can be mended or replaced,
+Publicity,10,=B14,Posters and so on,
+Helpers or teacher,0,=B15,Pay or a thank-you. 0 if nothing,
+Anything else,0,=B16,Spare line: rename it or leave it at 0,
+Anything else,0,=B17,Spare line: rename it or leave it at 0,
+Anything else,0,=B18,Spare line: rename it or leave it at 0,
+Anything else,0,=B19,Spare line: rename it or leave it at 0,
+COSTS FOR EACH PERSON,,,You pay these once for every person who comes,
+Materials each,6.5,=B21,,
+Snacks each,2,=B22,,
+Anything else each,0,=B23,Spare line,
+,,,,
+2. THE ANSWER,Plan,What really happened,How it is worked out,
+Money in,=B5*B8+B9,=C5*C8+C9,Ticket price x places sold + other money in,
+Fixed costs,=SUM(B12:B19),=SUM(C12:C19),The eight fixed cost lines added up,
+Costs for the people who come,=SUM(B21:B23)*(B8+B7),=SUM(C21:C23)*(C8+C7),Costs for one person x (places sold + free places),
+Ticket fees,=B5*B10/100*B8,=C5*C10/100*C8,Fee on each ticket x places sold,
+Money out,=SUM(B27:B29),=SUM(C27:C29),The three lines above added up,
+What is left,=B26-B30,=C26-C30,Money in - money out. Below 0 means you pay that much yourself,
+Does the day pay for itself?,"=IF(B31<-0.004,""No: it falls short"",IF(B31<0.005,""Yes: exactly"",""Yes: with some left over""))","=IF(C31<-0.004,""No: it falls short"",IF(C31<0.005,""Yes: exactly"",""Yes: with some left over""))",Looks at the line above,
+Each ticket leaves,=B5-B5*B10/100-SUM(B21:B23),=C5-C5*C10/100-SUM(C21:C23),Ticket price - its fee - costs for one person. This is what pays off the fixed costs,
+Still to be paid off by tickets,=B27+SUM(B21:B23)*B7-B9,=C27+SUM(C21:C23)*C7-C9,Fixed costs + costs for free places - other money in,
+Paid places needed to break even,"=IF(B34<=0,0,IF(B33<=0,""No number is enough"",ROUNDUP(B34/B33-0.000001,0)))","=IF(C34<=0,0,IF(C33<=0,""No number is enough"",ROUNDUP(C34/C33-0.000001,0)))",The line above that / each ticket leaves. Rounded up because you can't sell part of a place. Use this as the smallest number booked for the day to go ahead,
+Can it break even?,"=IF(B33<=0,IF(B34<=0,""Only thanks to the other money in: each ticket costs you more than it brings"",""The price does not even cover the cost for one person: raise it or spend less on each""),IF(B35>B6-B7,""No: that is more than the ""&(B6-B7)&"" places you can sell"",""Yes: ""&B35&"" of the ""&(B6-B7)&"" places you can sell""))","=IF(C33<=0,IF(C34<=0,""Only thanks to the other money in: each ticket costs you more than it brings"",""The price does not even cover the cost for one person: raise it or spend less on each""),IF(C35>C6-C7,""No: that is more than the ""&(C6-C7)&"" places you can sell"",""Yes: ""&C35&"" of the ""&(C6-C7)&"" places you can sell""))",Compares it with places in the room - free places,
+Check,"=IF(B8+B7>B6,""Too many: sold and free places are more than the room holds"",IF((B31-(B8*B33-B34))*(B31-(B8*B33-B34))<0.0001,""OK: the totals agree"",""The totals do not agree: a formula was probably typed over""))","=IF(C8+C7>C6,""Too many: sold and free places are more than the room holds"",IF((C31-(C8*C33-C34))*(C31-(C8*C33-C34))<0.0001,""OK: the totals agree"",""The totals do not agree: a formula was probably typed over""))",Works out what is left a second way (each ticket leaves x places sold - still to be paid off) and compares,
+Better or worse than planned,,=C31-B31,Above 0: more was left than you planned,
+,,,,
+3. IF YOU SELL MORE OR FEWER (from your Plan numbers),,,,
+Paid places,Money in,Money out,What is left,Pays for itself?
+"=IF(0>$B$6-$B$7,"""",0)","=IF(A42="""","""",A42*$B$5+$B$9)","=IF(A42="""","""",$B$27+(A42+$B$7)*SUM($B$21:$B$23)+A42*$B$5*$B$10/100)","=IF(A42="""","""",B42-C42)","=IF(A42="""","""",IF(D42<-0.004,""No"",""Yes""))"
+"=IF(1>$B$6-$B$7,"""",1)","=IF(A43="""","""",A43*$B$5+$B$9)","=IF(A43="""","""",$B$27+(A43+$B$7)*SUM($B$21:$B$23)+A43*$B$5*$B$10/100)","=IF(A43="""","""",B43-C43)","=IF(A43="""","""",IF(D43<-0.004,""No"",""Yes""))"
+"=IF(2>$B$6-$B$7,"""",2)","=IF(A44="""","""",A44*$B$5+$B$9)","=IF(A44="""","""",$B$27+(A44+$B$7)*SUM($B$21:$B$23)+A44*$B$5*$B$10/100)","=IF(A44="""","""",B44-C44)","=IF(A44="""","""",IF(D44<-0.004,""No"",""Yes""))"
+"=IF(3>$B$6-$B$7,"""",3)","=IF(A45="""","""",A45*$B$5+$B$9)","=IF(A45="""","""",$B$27+(A45+$B$7)*SUM($B$21:$B$23)+A45*$B$5*$B$10/100)","=IF(A45="""","""",B45-C45)","=IF(A45="""","""",IF(D45<-0.004,""No"",""Yes""))"
+"=IF(4>$B$6-$B$7,"""",4)","=IF(A46="""","""",A46*$B$5+$B$9)","=IF(A46="""","""",$B$27+(A46+$B$7)*SUM($B$21:$B$23)+A46*$B$5*$B$10/100)","=IF(A46="""","""",B46-C46)","=IF(A46="""","""",IF(D46<-0.004,""No"",""Yes""))"
+"=IF(5>$B$6-$B$7,"""",5)","=IF(A47="""","""",A47*$B$5+$B$9)","=IF(A47="""","""",$B$27+(A47+$B$7)*SUM($B$21:$B$23)+A47*$B$5*$B$10/100)","=IF(A47="""","""",B47-C47)","=IF(A47="""","""",IF(D47<-0.004,""No"",""Yes""))"
+"=IF(6>$B$6-$B$7,"""",6)","=IF(A48="""","""",A48*$B$5+$B$9)","=IF(A48="""","""",$B$27+(A48+$B$7)*SUM($B$21:$B$23)+A48*$B$5*$B$10/100)","=IF(A48="""","""",B48-C48)","=IF(A48="""","""",IF(D48<-0.004,""No"",""Yes""))"
+"=IF(7>$B$6-$B$7,"""",7)","=IF(A49="""","""",A49*$B$5+$B$9)","=IF(A49="""","""",$B$27+(A49+$B$7)*SUM($B$21:$B$23)+A49*$B$5*$B$10/100)","=IF(A49="""","""",B49-C49)","=IF(A49="""","""",IF(D49<-0.004,""No"",""Yes""))"
+"=IF(8>$B$6-$B$7,"""",8)","=IF(A50="""","""",A50*$B$5+$B$9)","=IF(A50="""","""",$B$27+(A50+$B$7)*SUM($B$21:$B$23)+A50*$B$5*$B$10/100)","=IF(A50="""","""",B50-C50)","=IF(A50="""","""",IF(D50<-0.004,""No"",""Yes""))"
+"=IF(9>$B$6-$B$7,"""",9)","=IF(A51="""","""",A51*$B$5+$B$9)","=IF(A51="""","""",$B$27+(A51+$B$7)*SUM($B$21:$B$23)+A51*$B$5*$B$10/100)","=IF(A51="""","""",B51-C51)","=IF(A51="""","""",IF(D51<-0.004,""No"",""Yes""))"
+"=IF(10>$B$6-$B$7,"""",10)","=IF(A52="""","""",A52*$B$5+$B$9)","=IF(A52="""","""",$B$27+(A52+$B$7)*SUM($B$21:$B$23)+A52*$B$5*$B$10/100)","=IF(A52="""","""",B52-C52)","=IF(A52="""","""",IF(D52<-0.004,""No"",""Yes""))"
+"=IF(11>$B$6-$B$7,"""",11)","=IF(A53="""","""",A53*$B$5+$B$9)","=IF(A53="""","""",$B$27+(A53+$B$7)*SUM($B$21:$B$23)+A53*$B$5*$B$10/100)","=IF(A53="""","""",B53-C53)","=IF(A53="""","""",IF(D53<-0.004,""No"",""Yes""))"
+"=IF(12>$B$6-$B$7,"""",12)","=IF(A54="""","""",A54*$B$5+$B$9)","=IF(A54="""","""",$B$27+(A54+$B$7)*SUM($B$21:$B$23)+A54*$B$5*$B$10/100)","=IF(A54="""","""",B54-C54)","=IF(A54="""","""",IF(D54<-0.004,""No"",""Yes""))"
+"=IF(13>$B$6-$B$7,"""",13)","=IF(A55="""","""",A55*$B$5+$B$9)","=IF(A55="""","""",$B$27+(A55+$B$7)*SUM($B$21:$B$23)+A55*$B$5*$B$10/100)","=IF(A55="""","""",B55-C55)","=IF(A55="""","""",IF(D55<-0.004,""No"",""Yes""))"
+"=IF(14>$B$6-$B$7,"""",14)","=IF(A56="""","""",A56*$B$5+$B$9)","=IF(A56="""","""",$B$27+(A56+$B$7)*SUM($B$21:$B$23)+A56*$B$5*$B$10/100)","=IF(A56="""","""",B56-C56)","=IF(A56="""","""",IF(D56<-0.004,""No"",""Yes""))"
+"=IF(15>$B$6-$B$7,"""",15)","=IF(A57="""","""",A57*$B$5+$B$9)","=IF(A57="""","""",$B$27+(A57+$B$7)*SUM($B$21:$B$23)+A57*$B$5*$B$10/100)","=IF(A57="""","""",B57-C57)","=IF(A57="""","""",IF(D57<-0.004,""No"",""Yes""))"
+"=IF(16>$B$6-$B$7,"""",16)","=IF(A58="""","""",A58*$B$5+$B$9)","=IF(A58="""","""",$B$27+(A58+$B$7)*SUM($B$21:$B$23)+A58*$B$5*$B$10/100)","=IF(A58="""","""",B58-C58)","=IF(A58="""","""",IF(D58<-0.004,""No"",""Yes""))"
+"=IF(17>$B$6-$B$7,"""",17)","=IF(A59="""","""",A59*$B$5+$B$9)","=IF(A59="""","""",$B$27+(A59+$B$7)*SUM($B$21:$B$23)+A59*$B$5*$B$10/100)","=IF(A59="""","""",B59-C59)","=IF(A59="""","""",IF(D59<-0.004,""No"",""Yes""))"
+"=IF(18>$B$6-$B$7,"""",18)","=IF(A60="""","""",A60*$B$5+$B$9)","=IF(A60="""","""",$B$27+(A60+$B$7)*SUM($B$21:$B$23)+A60*$B$5*$B$10/100)","=IF(A60="""","""",B60-C60)","=IF(A60="""","""",IF(D60<-0.004,""No"",""Yes""))"
+"=IF(19>$B$6-$B$7,"""",19)","=IF(A61="""","""",A61*$B$5+$B$9)","=IF(A61="""","""",$B$27+(A61+$B$7)*SUM($B$21:$B$23)+A61*$B$5*$B$10/100)","=IF(A61="""","""",B61-C61)","=IF(A61="""","""",IF(D61<-0.004,""No"",""Yes""))"
+"=IF(20>$B$6-$B$7,"""",20)","=IF(A62="""","""",A62*$B$5+$B$9)","=IF(A62="""","""",$B$27+(A62+$B$7)*SUM($B$21:$B$23)+A62*$B$5*$B$10/100)","=IF(A62="""","""",B62-C62)","=IF(A62="""","""",IF(D62<-0.004,""No"",""Yes""))"
+,,,,
+READING IT,,,,
+Fixed costs are spent before anyone arrives. Each ticket sold pays back a little of them.,,,,
+Once they are paid back you have broken even. Every ticket after that is money left over.,,,,
+To see what would help change one number at a time in block 1: the price or the places or one cost.,,,,
+If the file opens with everything in one column choose Import or Open and pick comma as the separator.,,,,

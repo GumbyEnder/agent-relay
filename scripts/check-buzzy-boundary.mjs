@@ -65,8 +65,14 @@ const BUZZY = join(LIB, "buzzy");
  *                           copy under `src/lib/buzzy` is how a client keeps
  *                           dialling the old host after a move — the reason this
  *                           entry exists rather than a duplicated constant.
+ *   hive/public           — the Hive (issue #874), where one person's BeeZilla meets
+ *                           another's. It is a thing of its own that knows no accounts
+ *                           and imports nothing from BeeZilla, so it can move to its own
+ *                           service or be opened up; BeeZilla reaches it only through
+ *                           this one file, with the same client the app on a computer
+ *                           uses over the network.
  */
-const ALLOWED = new Set(["db", "auth/verify.server", "operator-prefs.server", "board-server", "analytics-id", "product-hosts"]);
+const ALLOWED = new Set(["db", "auth/verify.server", "operator-prefs.server", "board-server", "analytics-id", "product-hosts", "hive/public"]);
 
 /**
  * The console may import exactly one thing from `src/lib/buzzy`: the package

@@ -237,6 +237,7 @@
         window.removeEventListener("bz:page", onPage);
         window.removeEventListener("popstate", onPage);
         if (back.parentNode) back.parentNode.removeChild(back);
+        if (window.BeeZillaPrivacyNotes) window.BeeZillaPrivacyNotes.refresh();   // a link made or stopped here is said beside the board
         if (opener && opener.focus && document.contains(opener)) { try { opener.focus(); } catch (_) { /* best effort */ } }
       },
     };

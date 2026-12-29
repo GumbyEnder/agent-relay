@@ -65,6 +65,9 @@ export const CONSUMER_PREFIXES = [
   "/api/search",
   "/api/recipes",
   "/api/wallet",
+  // The Hive (src/lib/hive): one BeeZilla talks to another here, from the website, from the app
+  // on a computer, or from an outside agent.
+  "/api/hive",
   "/brand",
   "/favicon",
   "/assets",

@@ -237,6 +237,12 @@ export const ORCH_TOOLS: readonly OrchToolSpec[] = Object.freeze([
     withheldReason: "making an agent is something BeeZilla does on a turn where the person asks for one.",
   },
   {
+    name: "use_the_hive",
+    scope: "outbound",
+    runnable: false,
+    withheldReason: "the Hive is asked for in a conversation, where the person can answer what it asks.",
+  },
+  {
     // CR-38: it creates/lists/cancels one of the person's own scheduled jobs. A flow
     // run has no one to confirm a cadence with, and a scheduled run that schedules
     // itself is a loop nobody asked for — listed so a flow naming it is refused in

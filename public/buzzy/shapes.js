@@ -174,7 +174,10 @@
       var accent = s.getPropertyValue('--bz-accent').trim();
       var color = focused && accent && el.getAttribute('aria-invalid') !== 'true' ? accent : s.borderTopColor;
       var line = focused ? Math.max(2, bw) : bw, i = job.paint ? line / 2 : 0;   // painted: the whole line inside the box
-      var points = [[tip,i],[w-tip,i],[w-i,h/2],[w-tip,h-i],[tip,h-i],[i,h/2]].map(function (p) { return r2(p[0]) + ',' + r2(p[1]); }).join(' ');
+      // The box beside the Talk button takes the button's point into a notch (shapes.css): the line goes along it.
+      var before = el.previousElementSibling, notch = el.matches('.talk-btn + .talk-field') && /^polygon\(0(px)? 0(px)?,/.test(s.clipPath) ? Math.min(h, before.offsetHeight) : 0;
+      var start = notch ? [[0,h],[0,notch],[tip,notch/2],[0,0]] : [[tip,h-i],[i,h/2],[tip,i]];
+      var points = [[w-tip,i],[w-i,h/2],[w-tip,h-i]].concat(start).map(function (p) { return r2(p[0]) + ',' + r2(p[1]); }).join(' ');
       var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><polygon points="' + points + '" fill="' + (job.paint ? s.getPropertyValue('--bz-fill').trim() || opaqueBackground(el) : 'none') +
         '" stroke="' + color + '" stroke-width="' + (job.paint ? line : 2 * line) + '" stroke-linejoin="miter"/></svg>';
       job.color = color;
@@ -263,6 +266,15 @@
       if (boxes.length) requestAnimationFrame(function () { shapeFields(boxes); });
     }, true);
   });
+  // A part of a connected row (.bz-chain in shapes.css) goes in on the left and out on the right, so its
+  // ring does too: every line runs `pad` inside the part's own edge. The row's first part (and each part of
+  // an upright row) points out on the left as well.
+  function chainPoints(w, h, tip, pad, out) {
+    var slope = tip / (h / 2), off = pad * Math.sqrt(1 + slope * slope), start = pad * slope;
+    var right = [[w - tip + start - off, pad], [w - off, h / 2], [w - tip + start - off, h - pad]];
+    return out ? [[tip - start + off, pad]].concat(right, [[tip - start + off, h - pad], [off, h / 2]])
+      : [[start + off, pad]].concat(right, [[start + off, h - pad], [tip + off, h / 2]]);
+  }
   var overlay, frame;
   function clear() { cancelAnimationFrame(frame); if (overlay) overlay.remove(); overlay = null; }
   document.addEventListener('focusin', function (event) {
@@ -286,6 +298,7 @@
       overlay.setAttribute('width', w); overlay.setAttribute('height', h);
       var points;
       if (s.clipPath === 'none') points = [[pad,pad],[w-pad,pad],[w-pad,h-pad],[pad,h-pad]];
+      else if (el.parentElement && el.parentElement.classList.contains('bz-chain')) points = chainPoints(w, h, Math.min(w / 2, tipPx(s)), pad, /,\s*0(px|%)? 50%\)$/.test(s.clipPath));
       // The same regular geometry as the clip, inset by pad (square boxes match the percent polygon).
       else if (pctHex.test(s.clipPath) || (el.style.getPropertyValue('--bz-hex') !== '' && s.clipPath.indexOf('calc(') < 0)) points = hexPoints(w - 2*pad, h - 2*pad, pad, pad);
       else {

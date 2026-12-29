@@ -30,6 +30,9 @@
     [/^(fold|show less|show fewer|hide)/, "shrink"],
     [/^exit full/, "shrink"], [/^full screen/, "expand"],
     [/^skip/, "skip"],
+    // BeeZilla asks, and what it may do by itself
+    [/^(always yes|just this once|got it|on$)/, "check"], [/^(never|off$)/, "close"], [/^(talk about|i can help)/, "chat"], [/^later/, "clock"],
+    [/^(find it|look now|look around|search)/, "search"], [/^offer it/, "horn"], [/^check now/, "shield"], [/^why/, "help"], [/^speak/, "mic"],
     [/^(save to library|library|back to the library)/, "books"],
     [/^(save|keep it|keep this|test and save)/, "save"],
     [/^(download|export|csv|pdf|word|keep a copy|bring down|take the cloud)/, "download"],
@@ -71,7 +74,7 @@
     [/^(documents?|docs?|papers?)/, "kind-doc"], [/^(slides?|decks?)/, "kind-slides"], [/^(web ?sites?|pages?)/, "kind-site"],
     [/^(chats?|conversations?)/, "kind-chat"], [/^(ideas?$|idea board|put on|add to board|board)/, "board"], [/^flows?/, "kind-flow"],
     [/^(inspiration)/, "spark"], [/^(history|last result|remembered)/, "clock"], [/^(schedul|planner|calendar|reminders?)/, "calendar"],
-    [/^(memory|brain)/, "comb"], [/^(experts?)/, "star"], [/^(recipes?|my recipes)/, "list"], [/^sketch/, "brush"],
+    [/^(memory|brain)/, "comb"], [/^hive/, "swap"], [/^(experts?)/, "star"], [/^(recipes?|my recipes)/, "list"], [/^sketch/, "brush"],
     [/^(orchestrate|auto.layout)/, "flow"], [/^what beezilla/, "bulb"], [/^(honey|drops|wallet)/, "drop"], [/^more\b/, "dots"],
     // the privacy modes
     [/^advocate/, "shield"], [/^lockdown/, "lock"],

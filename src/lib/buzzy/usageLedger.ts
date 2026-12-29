@@ -85,6 +85,15 @@ export function withUsageTurn<T>(turn: UsageTurn, fn: () => Promise<T>): Promise
   return turnStore.run({ turn: settled, calls: 0 }, fn);
 }
 
+/**
+ * Run `fn` as a turn of its own, even when it was woken from inside someone's turn: what BeeZilla
+ * does by itself (advocateShare.ts) is booked to the person it does it for, never to whoever's turn
+ * happened to wake it.
+ */
+export function asOwnTurn<T>(turn: UsageTurn, fn: () => Promise<T>): Promise<T> {
+  return turnStore.exit(() => withUsageTurn(turn, fn));
+}
+
 /** The turn in flight, or null outside one. Read by server.ts to stamp the cost row. */
 export function currentUsageTurn(): UsageTurn | null {
   return turnStore.getStore()?.turn ?? null;
@@ -244,6 +253,23 @@ export async function recordModelCall(input: RecordModelCallInput): Promise<void
   }
 }
 
+/**
+ * The person's own AI provider said the limit was reached. Kept on their share (advocateShare.ts), so that
+ * BeeZilla doesn't go on spending by itself what they have run out of. `whole`: the plan, and not only this
+ * minute or day. Nothing happens for somebody who never chose a share. Never throws.
+ */
+export async function noteOwnLimit(whole: boolean): Promise<void> {
+  const userId = turnStore.getStore()?.turn.userId;
+  if (!userId) return;
+  try {
+    const { getSql } = await import("@/lib/db");
+    const sql = await getSql();
+    await sql`UPDATE buzzy_advocate SET limited_at = now(), limited_whole = ${whole} WHERE user_id = ${userId}`;
+  } catch (err) {
+    warnOnce("own-limit", `[buzzy/usage-ledger] could not note a provider's limit: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 /** A row as the person's own screen sees it. Numbers and ids, never words. */
 export interface UsageEntry {
   id: string;
@@ -360,7 +386,8 @@ export async function myUsageHistory(sql: Sql, userId: string, w: UsageWindow = 
            -- NULL — unknown, never free — and the day totals sum it like any cost.
            -- A bot-to-bot completion (BZ007 keeps it here for the quota and the monthly
            -- cap) already has its price on its model_call row: counted once.
-           CASE WHEN u.code IN ('ask_bzilla', 'ask_agent') THEN NULL ELSE u.cost_usd::float8 END AS cost_usd,
+           -- What BeeZilla does by itself ('advocate') is kept the same way, for the same reason.
+           CASE WHEN u.code IN ('ask_bzilla', 'ask_agent', 'advocate') THEN NULL ELSE u.cost_usd::float8 END AS cost_usd,
            NULL AS turn_id,
            NULL AS session_id,
            NULL AS job_id,

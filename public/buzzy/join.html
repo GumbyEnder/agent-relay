@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="robots" content="noindex, nofollow" />
   <meta name="referrer" content="no-referrer" />
-  <title>Join a team — BeeZilla</title>
+  <title>Your invitation — BeeZilla</title>
   <style>
     :root {
       --bg: #0E0E0E;
@@ -50,7 +50,7 @@
         <a class="btn alt" id="registerLink" href="/buzzy/login?mode=register">Create an account</a>
       </div>
       <div class="actions hidden" id="signedIn">
-        <button type="button" class="btn btn-primary" id="joinBtn">Join the team</button>
+        <button type="button" class="btn btn-primary" id="joinBtn" data-bz-icon="people">Join the team</button>
       </div>
       <div class="actions hidden" id="done">
         <a class="btn btn-primary" href="/buzzy/talk">Go to BeeZilla</a>
@@ -60,7 +60,8 @@
   </main>
   <script>
   /**
-   * The page behind a team invitation link (/buzzy/join?token=…). Joining is an
+   * The page behind an invitation link: to a team account (/buzzy/join?token=…, team.ts), or to a company
+   * (/buzzy/join?company=ci_…, companyPeople.ts), where people see what is shared with it. Joining is an
    * explicit click, made while signed in with the invited address; the server checks
    * the address, the expiry and that the invitation is unused. A token is kept in this
    * browser while you go to sign in, so opening /buzzy/join afterwards still works.
@@ -81,8 +82,11 @@
     function store(v) { try { if (v) localStorage.setItem(KEY, v); else localStorage.removeItem(KEY); } catch (_) {} }
     function stored() { try { return localStorage.getItem(KEY) || ""; } catch (_) { return ""; } }
 
-    var fromUrl = new URLSearchParams(location.search).get("token") || "";
+    var asked = new URLSearchParams(location.search);
+    var fromUrl = asked.get("company") || asked.get("token") || "";
     var token = /^[A-Za-z0-9_-]{8,80}$/.test(fromUrl) ? fromUrl : stored();
+    var forCompany = /^ci_[a-f0-9]{40}$/.test(token);   // a company's own kind of token
+    var company = "";
     if (!/^[A-Za-z0-9_-]{8,80}$/.test(token)) {
       head.textContent = "This invitation link is incomplete.";
       text.textContent = "Ask the person who invited you to send the whole link again.";
@@ -97,7 +101,7 @@
       .catch(function () { return null; })
       .then(function (s) {
         var user = s && s.user ? s.user : null;
-        head.textContent = "You've been invited to a BeeZilla team";
+        head.textContent = forCompany ? "You've been invited to a company on BeeZilla" : "You've been invited to a BeeZilla team";
         if (!user) {
           // BeeZilla's own sign-in, with `next` so signing in (or signing up) comes
           // back to this invitation. /login and /register are console pages: on
@@ -111,15 +115,36 @@
           show("signedOut");
           return;
         }
+        if (forCompany) { showCompany(user); return; }
         text.textContent = "You're signed in as " + String(user.email || "") + ". Joining lets you work inside the team's BeeZilla with your own sign-in.";
         show("signedIn");
       });
+
+    // Whose company it is, and what joining it means: seeing what is shared with it, and nothing of your own.
+    function showCompany(user) {
+      fetch("/api/buzzy/company-people/invitation/" + encodeURIComponent(token), { credentials: "same-origin", cache: "no-store" })
+        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, data: j || {} }; }); })
+        .catch(function () { return { ok: false, data: { error: "BeeZilla could not be reached. Check your connection and try again." } }; })
+        .then(function (res) {
+          if (!res.ok || !res.data.company) {
+            if (res.data.code === "not_found" || res.data.code === "expired") store("");
+            head.textContent = "This invitation can't be used.";
+            text.textContent = typeof res.data.error === "string" && res.data.error ? res.data.error : "Ask for a new link.";
+            return;
+          }
+          company = String(res.data.company.name);
+          head.textContent = String(res.data.company.owner) + " invited you to " + company;
+          text.textContent = "You're signed in as " + String(user.email || "") + ". You will see the boards shared with " + company + ". Your own work stays yours.";
+          joinBtn.textContent = "Join " + company;
+          show("signedIn");
+        });
+    }
 
     joinBtn.addEventListener("click", function () {
       joinBtn.disabled = true;
       msg.className = "msg";
       msg.textContent = "Joining…";
-      fetch("/api/buzzy/team/accept", {
+      fetch(forCompany ? "/api/buzzy/company-people/join" : "/api/buzzy/team/accept", {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
@@ -130,8 +155,9 @@
         .then(function (res) {
           if (res.ok && res.data.ok) {
             store("");
-            head.textContent = "You're on the team";
-            text.textContent = typeof res.data.note === "string" ? res.data.note : "You joined the team.";
+            head.textContent = forCompany ? "You're in " + company : "You're on the team";
+            text.textContent = forCompany ? "What is shared with " + company + " is on the Inspiration page, under From your team."
+              : typeof res.data.note === "string" ? res.data.note : "You joined the team.";
             msg.textContent = "";
             show("done");
             return;

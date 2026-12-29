@@ -152,6 +152,8 @@ const model = http.createServer((req, res) => {
       ["What are the closing costs on the condo listing?", "real-estate"],
       ["Plan a trip to Lisbon", "travel"],
       ["Write a lullaby for my daughter", "music"],
+      ["My symptoms got worse, so I saw the doctor", "general"],
+      ["Pay the bills and file my taxes", "general"],
       ["hi", "general"],
       ["", "general"],
     ];
@@ -405,6 +407,36 @@ const model = http.createServer((req, res) => {
     truthy(!(await br.buildBrain(sql, "u1", { tidy: "never" })).folders.some((f) => f.path === "assets/videos/monkey-clips"), "gone");
   });
 
+  await ok("something private is filed under General with no folder of its own; places made before stay, tidy after tidy", async () => {
+    const at = (b: Awaited<ReturnType<typeof br.buildBrain>>, id: string) => b.items.find((i) => i.id === id)?.path;
+    const old = async (item: string, path: string) => {
+      await sql.query("INSERT INTO buzzy_brain_places (user_id, item, path, placed_by) VALUES ('u7', $1, $2, 'auto')", [item, path]);
+    };
+    await fact("u7", null, "running_shoes", "New ones for the gym");
+    await fact("u7", null, "clinic_hotel", "A hotel for the week of my surgery");
+    await old("fact::running_shoes", "knowledge/health");
+    await old("fact::clinic_hotel", "knowledge/travel");
+    await session("sess_u7_old", "u7", null, "My divorce", "What to do next.");
+    await old("chat:sess_u7_old", "knowledge/legal/papers");
+    await fact("u7", null, "symptoms", "Headaches since Monday");
+    await fact("u7", null, "savings", "Forty a month");
+    await session("sess_u7_new", "u7", null, "Weekend", "Chemo, then the hotel.");
+    for (let i = 0; i < 14; i++) await fact("u7", "sess_u7_old", `note_${i}`, `Thing ${i}`);
+    for (let i = 0; i < 4; i++) await fact("u7", "sess_u7_new", `odd_${i}`, `Thing ${i}`);
+    await old("fact:sess_u7_old:note_13", "knowledge/general/my-divorce");
+    for (const [h, tidy] of [[0, "auto"], [25, "auto"], [26, "now"], [27, "never"]] as const) {
+      const b = await br.buildBrain(sql, "u7", { tidy, now: hours(h) });
+      eq(b.tidy.ran, tidy !== "never");
+      eq(["fact::running_shoes", "fact::clinic_hotel", "chat:sess_u7_old", "fact:sess_u7_old:note_13"].map((id) => at(b, id)),
+        ["knowledge/health", "knowledge/travel", "knowledge/legal/papers", "knowledge/general/my-divorce"], "old places");
+      eq(["fact::symptoms", "fact::savings", "chat:sess_u7_new", "fact:sess_u7_old:note_0"].map((id) => at(b, id)), Array(4).fill("knowledge/general"), "new ones");
+      eq(at(b, "fact:sess_u7_new:odd_0"), "knowledge/general/weekend", "an ordinary topic still gets its folder");
+      eq(b.folders.find((f) => f.path === "knowledge/health")?.label, "Health", "an old folder keeps its name");
+    }
+    eq(await br.placeItem(sql, "u7", "fact::symptoms", "knowledge/health"), { ok: true, path: "knowledge/health" }, "the person may still put it there");
+    eq(at(await br.buildBrain(sql, "u7", { tidy: "now", now: hours(28) }), "fact::symptoms"), "knowledge/health");
+  });
+
   console.log("\nTouches, panels and folders\n");
 
   await ok("each turn leaves the folder it was about and who spoke; a turn about nothing leaves nothing", async () => {
@@ -413,6 +445,7 @@ const model = http.createServer((req, res) => {
     eq(await br.noteTurn(sql, "u1", { agentId: null, sessionId: "sess_bz1", message: "How much were the kitchen cabinets?" }), "knowledge/home");
     eq(await br.noteTurn(sql, "u1", { agentId: null, sessionId: null, message: "hi there" }), null);
     eq(await br.noteTurn(sql, "u1", { agentId: "not an id", sessionId: "../x", message: "my website" }), "knowledge/web-design");
+    eq(await br.noteTurn(sql, "u1", { agentId: null, sessionId: null, message: "I was diagnosed with diabetes, find me a hotel by the clinic" }), null, "something private leaves nothing");
     const rows = await sql.query<{ agent_id: string; session_id: string | null }>("SELECT agent_id, session_id FROM buzzy_brain_touches WHERE user_id = 'u1' ORDER BY id DESC LIMIT 1");
     eq([rows[0]!.agent_id, rows[0]!.session_id], ["bzilla", null], "a stranger's id is BeeZilla's, and a bad session id is none");
   });

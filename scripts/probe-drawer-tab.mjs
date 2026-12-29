@@ -101,7 +101,7 @@ function measure() {
     railWidth: parseFloat(html.getPropertyValue("--bz-phone-rail")) || 0,
     hits,
     htmlPaddingLeft: html.paddingLeft,
-    placesLines: places ? new Set([...places.querySelectorAll("a")].map((a) => Math.round(a.getBoundingClientRect().top))).size : null,
+    placesLines: places ? new Set([...places.querySelectorAll("a, button")].filter((a) => a.getClientRects().length).map((a) => Math.round(a.getBoundingClientRect().top))).size : null,
     clientW: document.documentElement.clientWidth,
     scrollW: document.documentElement.scrollWidth,
     innerW: window.innerWidth,
@@ -110,8 +110,7 @@ function measure() {
 
 // Runs in the page, after measure(): the boxes that are position:fixed, so the page's
 // padding-left does not move them. A minimised feedback pill is anchored in viewport
-// coordinates and used to start at x=8..16 — under the rail (so did the Hive window, gone
-// since 2026-11-30). This returns its box and the rail's right edge, so the caller can assert
+// coordinates and used to start at x=8..16 — under the rail (so did the old Hive window). This returns its box and the rail's right edge, so the caller can assert
 // the one rule that matters: nothing fixed begins left of the lane.
 function fixedBoxes() {
   const rail = document.querySelector("#bzAgentsTab");
@@ -179,6 +178,15 @@ try {
     else console.log(`  ok   on the rail: ${rest.onRail.map((x) => `${x.what} ${x.w}x${x.h}`).join(", ")}`);
     if (rest.hits.length) fail(`${vp.w}x${vp.h} talk at rest: ${rest.hits.map((h) => `"${h.text}" left=${h.left} overlap=${h.overlapX}`).join(", ")}`);
     else console.log(`  ok   0 text boxes under the handle at rest`);
+    // It is the only way to the agents on a phone: BeeZilla's face shows at its top, and it can be pressed
+    // there and all the way down (icon buttons are cut to hexagons, this one isn't).
+    const pressed = await page.evaluate(() => {
+      const tab = document.getElementById("bzAgentsTab"), i = tab.querySelector("img").getBoundingClientRect(), r = tab.getBoundingClientRect();
+      const hit = (y) => tab.contains(document.elementFromPoint(r.left + r.width / 2, y));
+      return { face: hit(i.top + i.height / 2), middle: hit(r.top + r.height / 2), low: hit(r.bottom - r.height / 5) };
+    });
+    if (!pressed.face || !pressed.middle || !pressed.low) fail(`${vp.w}x${vp.h} talk: the handle is cut off: ${JSON.stringify(pressed)}`);
+    else console.log("  ok   the handle shows BeeZilla's face and can be pressed there and all the way down");
     // The handle is fixed over long content: three scroll positions, same rule.
     for (const y of [320, 900, 1800]) {
       await page.evaluate((top) => window.scrollTo(0, top), y);
@@ -251,17 +259,25 @@ try {
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/talk${vp.w}.png` });
 
     // A window that opens from the page's bar reaches to the left edge of a phone, so it lies over the
-    // rail. As a solid strip above the bar the rail hid the left of the Privacy window (2026-12-23).
-    await page.evaluate(() => document.querySelector("#privacyBtn")?.click());
-    await page.waitForSelector("#privacyPop:not(.hidden)", { timeout: 5000 });
+    // rail. As a solid strip above the bar the rail hid the left of the Privacy window (2026-12-23). Share
+    // board is that window now: the privacy button moved into the gear (24 December 2026).
+    await page.evaluate(() => document.querySelector("#talkShare")?.click());
+    await page.waitForSelector(".bsh-box", { timeout: 5000 });
     await page.waitForTimeout(300);
+    // On the smallest phone the window is taller than the screen and its backdrop scrolls, so each height is
+    // looked at where it can be seen: the top and the middle first, then the end.
     const pop = await page.evaluate(() => {
-      const p = document.getElementById("privacyPop"), b = p.getBoundingClientRect();
+      const p = document.querySelector(".bsh-box"), back = p.closest(".bsh-back");
       const on = (x, y) => { const e = document.elementFromPoint(x, y); return !!e && p.contains(e); };
-      return { l: +b.left.toFixed(1), r: +b.right.toFixed(1), whole: [b.top + 8, (b.top + b.bottom) / 2, b.bottom - 8].every((y) => on(b.left + 8, y) && on(b.right - 8, y)) };   // 8px in: two corners are cut by 14
+      const edges = (yOf) => { const b = p.getBoundingClientRect(), y = yOf(b); return on(b.left + 8, y) && on(b.right - 8, y); };   // 8px in: two corners are cut by 14
+      back.scrollTop = 0;
+      const upper = edges((b) => b.top + 8) && edges((b) => (b.top + b.bottom) / 2);
+      back.scrollTop = back.scrollHeight;
+      const b = p.getBoundingClientRect();
+      return { l: +b.left.toFixed(1), r: +b.right.toFixed(1), whole: upper && edges((e) => e.bottom - 8) };
     });
-    if (!pop.whole) fail(`${vp.w}x${vp.h} talk: something covers an edge of the open Privacy window (${pop.l}..${pop.r})`);
-    else console.log(`  ok   the Privacy window (${pop.l}..${pop.r}) lies over the rail, whole`);
+    if (!pop.whole) fail(`${vp.w}x${vp.h} talk: something covers an edge of the open Share window (${pop.l}..${pop.r})`);
+    else console.log(`  ok   the Share window (${pop.l}..${pop.r}) lies over the rail, whole`);
     await ctx.close();
   }
 

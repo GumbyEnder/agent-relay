@@ -11,6 +11,7 @@
  *   400  bad JSON / empty prompt
  *   401  no token, wrong scope, forged or expired
  *   402  the provider says the plan does not cover music — passed through
+ *   403  the account is in Lockdown
  *   405  not a POST
  *   429  provider rate limit
  *   503  no music key or no signing secret on this deployment (fail closed)
@@ -60,7 +61,8 @@ export default defineEventHandler(async (event) => {
     // 402 is the provider telling us the plan is wrong; plan_required is US saying it.
     // Both must read as "pay", never as "server broke".
     const status =
-      made.code === "paid_plan_required" || made.code === "plan_required" ? 402
+      made.code === "lockdown" ? 403
+      : made.code === "paid_plan_required" || made.code === "plan_required" ? 402
       : made.code === "rate_limited" || made.code === "quota_exhausted" ? 429
       : 502;
     return json(status, { ok: false, code: made.code, error: made.error });

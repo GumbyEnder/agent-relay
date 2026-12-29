@@ -17,6 +17,8 @@ import { musicConfigured } from "./music";
 import { browserAvailable } from "./browser";
 import { threeDConfigured } from "./models3d";
 import { signingSecret } from "./inferenceToken";
+import { voiceGone } from "./voice";
+import { voiceModelNow } from "./voiceModel";
 import { resolveOperatorContext } from "@/lib/auth/verify.server";
 
 const has = (key: string) => Boolean((process.env[key] ?? "").trim());
@@ -138,7 +140,7 @@ export default defineEventHandler(async (event) => {
       ok: has("BZ_CHAT_KEY"),
       detail: has("BZ_CHAT_KEY")
         ? detail(
-            `audio lane ${process.env.BZ_VOICE_MODEL?.trim() || "openai/gpt-audio-mini"}`,
+            `audio lane ${voiceModelNow()}${voiceGone() ? ", not available at the provider: answers are written" : ""}`,
             "spoken replies in one voice",
           )
         : detail("needs BZ_CHAT_KEY", "needs the chat provider"),

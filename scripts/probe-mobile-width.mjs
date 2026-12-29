@@ -90,7 +90,7 @@ function measure() {
   offenders.sort((a, b) => b.over - a.over);
 
   // The places row: labels must not paint over each other.
-  const labels = [...document.querySelectorAll("#bzPlaces [role=tab], #bzPlaces .bz-places a")];
+  const labels = [...document.querySelectorAll("#bzPlaces [role=tab], #bzPlaces .bz-places a, #bzPlaces .bz-places-more")].filter((n) => n.getClientRects().length);
   const overlaps = [];
   for (let i = 0; i < labels.length; i++) {
     for (let j = i + 1; j < labels.length; j++) {

@@ -57,25 +57,28 @@
     switch (a.do) {
       case "inspiration":
         return [
-          { sel: '[data-tab="inspiration"]', name: "the Inspiration tab", already: function (el) { return el.getAttribute("aria-selected") === "true"; } },
+          { sel: '[data-tab="inspiration"]', name: "the Inspiration tab", hiddenOk: true, already: function (el) { return el.getAttribute("aria-selected") === "true"; } },
           { sel: '.bz-insp-kinds [data-kind="' + v + '"]', name: "“" + (KIND_NAME[v] || v) + "” above the Inspiration wall" },
         ];
       case "tab":
-        return [{ sel: '[data-tab="' + v + '"]', name: "the " + cap(v) + " tab" }];
+        return [{ sel: '#bzTabs [data-tab="' + v + '"]', name: "the " + cap(v) + " tab", hiddenOk: true }];   // under More on a phone
       case "whiteboard":
         // No button for it on the page any more (it opens when you talk, and folds with
         // its own Fold away): the switch stays in the page, out of sight.
         return [{ sel: "#boardToggle", name: "the Idea Board", hiddenOk: true, already: function (el) { return pressed(el) === (v === "open"); } }];
       case "privacy":
+        // The mode is one main setting, in Settings (owner, 24 December 2026): the gear is there on every page and
+        // on the board, so it opens first. Open asks a question before anything is shared.
         var steps = [
-          { sel: "#privacyBtn", name: "the Privacy button", already: function () { var p = document.getElementById("privacyPop"); return !!p && !p.classList.contains("hidden"); } },
-          { sel: '.pp-slider [data-mode="' + v + '"]', name: "“" + cap(v) + "”" },
+          { sel: "#bzGear", name: "Settings, the gear", hiddenOk: v !== "open", already: function () { var p = document.getElementById("bzSettings"); return !!p && !p.hidden; } },
+          { sel: "#privacyBtn", name: "the Privacy button", hiddenOk: v !== "open", already: function () { var p = document.getElementById("privacyPop"); return !!p && !p.classList.contains("hidden"); } },
+          { sel: '.pp-slider [data-mode="' + v + '"]', name: "“" + cap(v) + "”", hiddenOk: v !== "open" },
         ];
         // Open asks first: leave the question on screen for the person to answer.
-        if (v !== "open") steps.push({ sel: "#privacyClose", name: "Close", optional: true });
+        if (v !== "open") steps.push({ sel: "#privacyClose", name: "Close", hiddenOk: true }, { sel: "#bzSettings .bzs-close", name: "Close Settings", hiddenOk: true });
         return steps;
       case "history":
-        return [{ sel: '[data-tab="history"]', name: "History, under the search bar" }];
+        return [{ sel: '[data-tab="history"]', name: "History, under the search bar", hiddenOk: true }];
       case "newChat":
         // The board's New conversation button, History's, or the one kept out of sight.
         return [{ sel: ".wb-new, .bz-pane-head [data-new], #newSessionBtn", name: "New conversation", hiddenOk: true }];

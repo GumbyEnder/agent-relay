@@ -236,7 +236,7 @@ const usageFrame = (model: string, usage: object) => ({ model, choices: [], usag
   const quickInserts = count(/prompt_tokens, completion_tokens, total_tokens, latency_ms, model, cost_usd, attempt_id(, turn_id)?\)/g);
   check(quickInserts === 3,
     `§3: the cloud-sync and one-mode quick paths write the token/cost columns too (found ${quickInserts} full INSERTs incl. the main row)`);
-  check(/const read = surface === "voice" && !!req\.speech && voiceAvailable\(\) \? await readAloud/.test(pin),
+  check(/const read = surface === "voice" && !!req\.speech && \(await theirVoice\.ready\(\)\) \? await readAloud/.test(pin),
     "the quick paths take their usage from the read-aloud — their only LLM call");
   check(/turnPromptTokens = sumReported/.test(pin) && /turnCompletionTokens = sumReported/.test(pin),
     "the token columns carry the sums of the usages that reported");

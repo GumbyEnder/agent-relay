@@ -13,7 +13,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import { recordModelCall } from "./usageLedger";
+import { noteOwnLimit, recordModelCall } from "./usageLedger";
 import { turnSignal } from "./turnCancellation";
 import { traceModel, type TraceSpan } from "./boardTrace";
 
@@ -46,9 +46,50 @@ export function withLlmOverride<T>(o: LlmOverride | null | undefined, fn: () => 
   return o && o.baseUrl && o.apiKey ? overrideStore.run(o, fn) : fn();
 }
 
+/**
+ * Run fn on exactly this key, or with null on the deployment's, whatever turn it was started from.
+ * For work BeeZilla does by itself (advocateShare.ts): withLlmOverride(null, …) leaves an outer key in
+ * place, so work woken by one person's turn would have run on that person's key.
+ */
+export function onlyOnKey<T>(o: LlmOverride | null, fn: () => Promise<T>): Promise<T> {
+  return overrideStore.run((o && o.baseUrl && o.apiKey ? o : undefined) as LlmOverride, fn);
+}
+
 /** True while the current turn is running on the person's own key. */
 export function usingOwnKey(): boolean {
   return !!overrideStore.getStore();
+}
+
+/** `on` stays on once it is; `ask` finds out whether it has come on since. */
+interface OneModel { on: boolean; ask?: () => Promise<boolean>; outer?: OneModel }
+const oneModelStore = new AsyncLocalStorage<OneModel>();
+
+/**
+ * Run fn with every completion inside it kept to the model it asked for. A model that fails is
+ * still tried again, but the call never moves on to another one: in Lockdown the words go to
+ * the AI that answers and to nobody else (theirAi.ts).
+ *
+ * Give a check instead of `true` for work that Lockdown may come on during: it is asked right
+ * before each move to another model, and once it has said yes it holds until fn is done.
+ */
+export function withSameModelOnly<T>(on: boolean | (() => Promise<boolean>), fn: () => Promise<T>): Promise<T> {
+  if (on === false) return fn();
+  return oneModelStore.run(on === true ? { on } : { on: false, ask: on, outer: oneModelStore.getStore() }, fn);
+}
+
+/** True inside withSameModelOnly: from the start, or since its check said yes. */
+export function sameModelOnly(): boolean {
+  for (let s = oneModelStore.getStore(); s; s = s.outer) if (s.on) return true;
+  return false;
+}
+
+/** The same, with the check asked again now. A check that fails counts as yes. */
+export async function sameModelNow(): Promise<boolean> {
+  if (sameModelOnly()) return true;
+  for (let s = oneModelStore.getStore(); s; s = s.outer) {
+    if (s.ask && (await s.ask().catch(() => true))) return (s.on = true);
+  }
+  return false;
 }
 
 /** Where this call goes: the person's endpoint inside an override, else the deployment's. */
@@ -630,8 +671,23 @@ async function countedModelCall<T extends { usageLedger: CallUsage[]; unreported
       model: err instanceof EmptyCompletionError ? err.model : requestedModel,
       status: aborted ? "aborted" : "error",
     });
+    const limit = usingOwnKey() ? limitReached(err) : null;
+    if (limit) await noteOwnLimit(limit === "plan");
     throw err;
   }
+}
+
+/**
+ * Did a provider refuse because a limit was reached: the whole plan's ("plan": no credit or month left), or one
+ * that passes by itself ("moment": this minute, these hours, this week)? In doubt it is the second.
+ */
+export function limitReached(err: unknown): "plan" | "moment" | null {
+  const status = (err as { status?: unknown } | null)?.status;
+  if (status === 402) return "plan";
+  if (status !== 429 && transportKind(err) !== "rate_limit") return null;
+  const words = providerWords(err);
+  if (/minute|second|hour|session|daily|per.?day|week|retry.?(?:in|delay|after)/i.test(words)) return "moment";
+  return /insufficient.?quota|exceeded your current quota|usage limit|monthly|credits?\b|balance/i.test(words) ? "plan" : "moment";
 }
 
 /**
@@ -837,7 +893,7 @@ async function chatCompletionFullRaw(
     // catalog. Measured on glm-5.3-flash: a fact-bearing message returned an empty
     // first choice 8 times in a row, so two tries on one model is not a ceiling
     // that survives a bad provider day (#541).
-    const ladder = modelLadder(model);
+    const ladder = sameModelOnly() ? [model] : modelLadder(model);
     let lastError: unknown = null;
     // T-16: attempts the ladder burns before one answers still spent tokens
     // (the provider reports usage on the empty completion too). They are kept
@@ -861,6 +917,12 @@ async function chatCompletionFullRaw(
     const retry: RetryState = { attempts: 0, firstAt: 0 };
     let stop = false;
     for (let m = 0; m < ladder.length && !stop; m++) {
+      // Lockdown may have come on since the call began: then no other model gets these words.
+      if (m > 0 && (await sameModelNow())) {
+        console.warn(`[buzzy/llm] staying with ${model}: no other model may be asked now`);
+        ladder.length = m;
+        break;
+      }
       const attemptModel = ladder[m]!;
       let retriedHere = 0;
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -1047,7 +1109,7 @@ async function streamAttempt(
   const model = ep.model;
   // The turn's signal (cancel / leaving), joined with the caller's own.
   const signal = turnSignal(opts?.signal);
-  const ladder = _ladder ?? modelLadder(model);
+  const ladder = _ladder ?? (sameModelOnly() ? [model] : modelLadder(model));
   const retry = _retry ?? { attempts: 0, firstAt: 0 };
   const started = Date.now();
   // CR-65 (#743): the first word within 10 s, and no 45 s of silence between
@@ -1152,13 +1214,15 @@ async function streamAttempt(
     const failure = asTurnFailure(err);
     if (!emitted && !isTurnAborted(failure) && opts?.retry !== false) {
       const next = ladder[ladder.indexOf(model) + 1];
-      if (next && noteRetry(retry)) {
+      if (next && !(await sameModelNow()) && noteRetry(retry)) {
         const wait = backoffFor(retry);
         console.warn(
           `[buzzy/llm] stream from ${model} failed (${transportKind(failure) ?? "error"}) — trying ${next} in ${wait}ms`,
         );
         span.fail(`It did not answer (${transportKind(failure) ?? "error"}), so the next model tries: ${next}`);
         await sleep(wait);
+        // Asked once more after the wait, right before the words go to the other model.
+        if (await sameModelNow()) throw failure;
         // CR-67: the raw lane, so the retried attempt is an ATTEMPT of this one
         // logical call — the outer `chatCompletionStream` writes its single ledger
         // row (with this failure counted as an unreported attempt below), instead of
@@ -1178,7 +1242,7 @@ async function streamAttempt(
   // answer without the person ever seeing the failed attempt.
   if (!content.trim()) {
     const next = ladder[ladder.indexOf(model) + 1];
-    if (next && !emitted) {
+    if (next && !emitted && !(await sameModelNow())) {
       console.warn(`[buzzy/llm] empty stream from ${servedModel} — retrying on ${next}`);
       span.fail(`Said nothing, so the next model tries: ${next}`);
       // CR-67: the raw lane, so one logical call writes one ledger row — the outer

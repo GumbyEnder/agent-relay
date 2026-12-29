@@ -1,0 +1,169 @@
+/* BeeZilla asks: the bar at the very top of every page (ask-bar.js), and the same question as a card on
+   Privacy and approvals (.bzq is on both).
+
+   Decided 2026-12-23: the page moves down a little and a slim bar at the top says that BeeZilla has a
+   question. Nothing floats over the page.
+
+   The bar sits in the site's header, under whichever page's styles are on, and pages style bare `button`,
+   `a` and `p`: so every rule here names its own class. It is BeeZilla speaking, so it stays BeeZilla's
+   yellow whichever agent colours the rest. This sheet is the document's, never a page's: it is not switched
+   off when you move between pages. */
+.bzq, .bzq *, .bzq *::before, .bzq *::after { box-sizing: border-box; }
+.bzq {
+  --q: #FFC107;
+  /* Its main button stays that yellow too, and every button here is big enough for low vision. */
+  --bz-accent: #FFC107; --bz-accent-ink: #141414;
+  --btn-h: 2.75rem; --btn-words: 1.0625rem;
+  color: #F5F5F5;
+  font: 400 17px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  letter-spacing: normal;
+  text-align: left;
+  text-transform: none;
+}
+.bzq :is(p, dl, dt, dd, ul, li) { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; list-style: none; }
+.bzq [hidden], #bzAskBar[hidden] { display: none; }
+
+/* ── In the header: it opens from nothing, so the page moves down instead of jumping ──
+   The margins undo the header's own padding (nav.js boot(): 6px 24px 4px). */
+#bzAskBar {
+  display: grid;
+  grid-template-rows: 0fr;
+  margin: 0 -24px;
+  transition: grid-template-rows 0.24s ease, margin 0.24s ease;
+}
+#bzAskBar.on { grid-template-rows: 1fr; margin: -6px -24px 6px; }
+#bzAskBar > .bzq-in { min-height: 0; overflow: hidden; background: #1C1707; }
+#bzAskBar .bzq-row {
+  display: grid;
+  /* The answers sit beside the question, not at the far end of a wide screen. */
+  grid-template-columns: 48px minmax(0, max-content) auto minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 0 16px;
+  padding: 11px 24px 12px;
+  border-bottom: 3px solid var(--q);
+}
+.bzq-face { display: block; width: 48px; height: 48px; object-fit: contain; }
+.bzq-lead { color: #E3D5A4; font-size: 16px; line-height: 1.35; }
+.bzq .bzq-title { font-size: 20px; font-weight: 700; line-height: 1.32; color: #FFFFFF; overflow-wrap: anywhere; outline: none; }
+/* In the first row by name: unfolded, it would follow the details into the second. */
+#bzAskBar .bzq-x { grid-column: -2; grid-row: 1; align-self: start; }
+#bzAskBar.open .bzq-row { align-items: start; }
+#bzAskBar.open .bzq-words { grid-column: 2 / -2; }
+#bzAskBar .bzq-more { grid-column: 2 / -2; max-width: 860px; padding: 8px 0 10px; }
+
+/* While a question is unfolded (and always on a phone) the bar scrolls away with the page: the header
+   pins with the bar above the top edge, so what is pinned is what is always pinned, however long the
+   question is. ask-bar.js measures both numbers; nav.js pins everything else under --bz-chrome-h. */
+html.bz-ask-loose { --bz-chrome-h: var(--bz-ask-rest, 0px) !important; }
+html.bz-ask-loose header.bz-chrome-head:has(#bzChrome) { top: calc(-1 * var(--bz-ask-h, 0px)) !important; }
+
+/* ── The answers ── */
+.bzq .bzq-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.bzq .bzq-btn { max-width: 100%; min-width: 100px; margin: 0; }
+
+.bzq .bzq-btn.soft { min-width: 0; }
+.bzq .bzq-btn:disabled { cursor: progress; }
+.bzq .bzq-x { margin: 0; }
+
+/* ── The details: why, exactly what others would see, the price, the risk ── */
+.bzq .bzq-more { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+/* Why comes in short pieces, one under the other. */
+.bzq .bzq-why { font-size: 18px; color: #EFEFEF; white-space: pre-line; overflow-wrap: anywhere; }
+.bzq .bzq-h { margin-bottom: 6px; font-weight: 700; color: #FFFFFF; }
+/* What would leave is on paper, like a page about to be sent. */
+.bzq .bzq-sheet { padding: 14px 16px; border-left: 6px solid var(--q); background: #F3F0E8; color: #141414; }
+.bzq .bzq-sheet dt { font-size: 16px; font-weight: 700; color: #5A5135; }
+.bzq .bzq-sheet dd { margin-bottom: 10px; font-size: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bzq .bzq-sheet dd:last-child { margin-bottom: 0; }
+/* What a Yes also settles stands right by the Yes. */
+.bzq .bzq-also { max-width: 560px; font-size: 16px; line-height: 1.4; color: #EFEFEF; }
+#bzAskBar .bzq-side { display: grid; gap: 6px; }
+#bzAskBar .bzq-side .bzq-also { max-width: 440px; }
+.bzq .bzq-small { margin-top: 6px; font-size: 16px; color: #CFCFCF; }
+.bzq .bzq-facts { display: grid; gap: 10px; }
+.bzq .bzq-facts li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+.bzq .bzq-facts .bzq-says { min-width: 0; color: #EFEFEF; overflow-wrap: anywhere; }
+.bzq .bzq-facts span.k { color: #CFCFCF; }
+.bzq .bzq-facts b { font-weight: 700; color: #FFFFFF; }
+.bzq .bzq-bad { font-weight: 600; color: #FFB4AB; }
+
+/* The risk: the number, ten ticks and a word. Yellow, never a mode's green or red. */
+.bzq-risk { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 9px; white-space: nowrap; }
+.bzq-risk b { min-width: 1.1em; font-size: 20px; font-weight: 800; line-height: 1; color: #FFFFFF; }
+.bzq-risk em { font-style: normal; color: #EFEFEF; }
+.bzq-ticks { display: inline-flex; gap: 2px; }
+.bzq-ticks i { width: 6px; height: 18px; background: #45412F; }
+.bzq-ticks i.on { background: #FFC107; }
+.bzq-ticks i.may { background: #93731A; }
+
+/* ── As a card on Privacy and approvals ── */
+.bzq-card { padding: 18px 20px 14px; --cut-line: var(--q); background: #1C1707; }
+.bzq-card .bzq-title { margin-bottom: 10px; }
+
+/* ── What was put off: the dot with how many wait, on BeeZilla's face ──
+   A small hexagon, like the choice dots. ask-bar.js puts the number in --bz-asks. */
+html.bz-asks .bz-brandrow .bz-brand, html.bz-asks #bzAgents .bzag-item[data-agent="bzilla"] .bzag-av { position: relative; }
+html.bz-asks:not([data-bz-agent]) .bz-brandrow .bz-brand::before,
+html.bz-asks #bzAgents .bzag-item[data-agent="bzilla"] .bzag-av::after,
+html.bz-asks[data-bz-agent] #bzAgentsTab::after {
+  content: var(--bz-asks, "");
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  background: #FFC107;
+  clip-path: polygon(50% 0%, 93.3013% 25%, 93.3013% 75%, 50% 100%, 6.6987% 75%, 6.6987% 25%);
+  color: #0A0A0A;
+  font: 800 16px/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  pointer-events: none;
+  animation: bzqPop 0.28s ease-out;
+}
+html.bz-asks .bz-brandrow .bz-brand::before { left: 27px; top: -7px; }
+html.bz-asks #bzAgents .bzag-item[data-agent="bzilla"] .bzag-av::after { right: -8px; top: -8px; }
+html.bz-asks #bzAgentsTab::after { left: 3px; top: 48px; }
+@keyframes bzqPop { from { transform: scale(0.2); } 70% { transform: scale(1.18); } to { transform: none; } }
+.bzq-ghost { position: fixed; z-index: 50; background: #FFC107; transform-origin: 0 0; pointer-events: none; }
+/* Said aloud, seen by nobody. */
+#bzAskSay { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ── Privacy and approvals is a long page of settings: there the header scrolls away with it, as on
+   Recipes. (A page's own sheet can't reach the header: nav.js.) ── */
+html:has(#pvPage) #bzHead { position: static; }
+
+/* ── A phone has no free corner: the settings gear and Back to top lay on the ends of words and buttons ──
+   While BeeZilla asks they wait (what is running keeps its Stop: only the gear goes, not the pill beside it).
+   On the pages that are all reading (the Hive, Privacy and approvals, the pages while a download runs) the
+   gear stands in the site's top line instead, which is always there and has that corner free. */
+@media (max-width: 640px) {
+  html:has(#bzAskBar.on) :is(#bzGear, .bz-totop) { display: none; }
+  html:has(:is(#hive, #pvPage, #meanwhile:not([hidden]))) .bz-totop { display: none; }
+  html:has(:is(#hive, #pvPage, #meanwhile:not([hidden]))) #bzDock:not(:has(#bzMicLive:not([hidden]))) { top: 8px; bottom: auto; z-index: 801; }   /* over the pinned top line (800, nav.js), under every box */
+  html:has(:is(#hive, #pvPage, #meanwhile:not([hidden]))) #bzDock:not(:has(#bzMicLive:not([hidden]))) #bzSettings { top: calc(var(--bz-chrome-h, 52px) + 8px); bottom: auto; }
+}
+
+@media (max-width: 640px) {
+  #bzAskBar .bzq-row { grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 8px 10px; padding: 10px 16px 14px; }
+  #bzAskBar .bzq-face { width: 44px; height: 44px; }
+  /* The question gets the whole width; the face, the lead and the X share the line above it. */
+  #bzAskBar .bzq-words { display: contents; }
+  #bzAskBar .bzq-lead { grid-column: 2; }
+  #bzAskBar .bzq-x { grid-column: 3; }
+  #bzAskBar .bzq-title, #bzAskBar .bzq-row > .bzq-acts, #bzAskBar .bzq-side, #bzAskBar .bzq-more, #bzAskBar .bzq-bad { grid-column: 1 / -1; }
+  .bzq .bzq-title { font-size: 19px; }
+  .bzq { --btn-h: 3.125rem; }
+  .bzq .bzq-acts.main .bzq-btn:not(.soft) { flex: 1 1 auto; }
+  .bzq-card { padding: 16px 14px 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #bzAskBar { transition: none; }
+  html.bz-asks .bz-brand::before, html.bz-asks .bzag-av::after, html.bz-asks #bzAgentsTab::after { animation: none !important; }
+}
+/* High contrast repaints backgrounds: borders say where things are. */
+@media (forced-colors: active) {
+  #bzAskBar .bzq-row, .bzq .bzq-sheet { border-color: CanvasText; }
+  .bzq-ticks i { border: 1px solid CanvasText; }
+  .bzq-ticks i.on { background: CanvasText; }
+}
+@media print { #bzAskBar { display: none; } }

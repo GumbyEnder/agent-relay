@@ -65,7 +65,16 @@ process.env.AGENT_INGEST_PER_KEY_DAY = "lots";
 check(quotaConfigFromEnv().perKeyDay === 500, "a non-numeric cap falls back to the default, not to zero");
 process.env.AGENT_INGEST_PER_KEY_DAY = "2";
 
+/**
+ * The windows end with the clock's minute, and midnight is the end of one. What counts inside a window waits for the next one when
+ * this one is nearly over: on CI a run went from 09:59:59.9 to 10:00:00.0, and the ceiling had started again from nothing.
+ */
+const roomInTheMinute = async (seconds: number) => {
+  const left = 60 - new Date().getUTCSeconds();
+  if (left <= seconds) await new Promise((r) => setTimeout(r, left * 1000 + 50));
+};
 const sql = await getSql();
+await roomInTheMinute(10);
 const now = new Date();
 check(/^\d{4}-\d{2}-\d{2}$/.test(dayKey(now)), "the per-key window is a UTC day");
 check(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(minuteKey(now)), "the global window is a UTC minute");
@@ -119,7 +128,8 @@ process.env.AGENT_REQUESTS_PER_MIN = "0"; // 0 disables the deployment ceiling
 const disabled = await chargeRequest(sql, { keyId: "other_key", write: true, now });
 check(disabled.ok === true, "a global cap of 0 disables the deployment ceiling");
 
-const spentThisMinute = (await readQuota(sql, "global", now)).global.used;
+await roomInTheMinute(5);
+const spentThisMinute = (await readQuota(sql, "global", new Date())).global.used;
 process.env.AGENT_REQUESTS_PER_MIN = String(spentThisMinute + 1);
 
 const g1 = await call("/api/agent/missions", { key: GLOBAL_KEY, method: "GET" });

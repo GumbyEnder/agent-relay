@@ -10,11 +10,17 @@
  * Any OpenAI-compatible endpoint works (OpenRouter, OpenAI, Together, Groq, a
  * self-hosted server…). Only https addresses are accepted, plus localhost for a
  * desktop runtime — a key must never travel in clear text.
+ *
+ * What a key is sealed with: the install's own secret (sealSource below). Without one, or with
+ * one that is printed in this repo, no key is saved.
  */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
+import { constants, copyFileSync, linkSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
+import { join } from "node:path";
 import type { Sql } from "@/lib/db";
+import { isLocalRuntime } from "./cloudSync";
 import type { LlmOverride } from "./llm";
 
 /** Ready-made addresses for the common providers; "custom" takes any https URL. */
@@ -25,36 +31,127 @@ export const KEY_PROVIDERS: Record<string, { label: string; baseUrl: string }> =
   together: { label: "Together", baseUrl: "https://api.together.xyz/v1" },
 };
 
-function sealKey(): Buffer {
-  const raw =
-    process.env.BZ_KEY_SEAL_SECRET?.trim() ||
-    process.env.BETTER_AUTH_SECRET?.trim() ||
-    process.env.AUTH_SECRET?.trim() ||
-    "beezilla-dev-key-seal-not-for-prod";
-  return createHash("sha256").update("bz-user-ai-key:" + raw, "utf8").digest();
+/**
+ * Secrets anyone can read in this repo: the constant keys were sealed with where none was set,
+ * and the example values of docker-compose.yml, .env.example and startup.sh. No key is sealed
+ * with one of these any more; what was sealed with one before still opens.
+ */
+const PRINTED_SECRETS: readonly string[] = [
+  "beezilla-dev-key-seal-not-for-prod",
+  "local-compose-only-change-me-in-prod-32b",
+  "generate-a-long-random-string-at-least-32-chars",
+  "change-me-to-a-long-random-string",
+  "local-dev-only-change-me-in-prod-fixeddevsecret0123456789abcdef",
+];
+
+/** The secrets set for this install, the one that counts first. */
+function setSecrets(): string[] {
+  return [process.env.BZ_KEY_SEAL_SECRET, process.env.BETTER_AUTH_SECRET, process.env.AUTH_SECRET]
+    .map((s) => s?.trim() ?? "").filter(Boolean);
 }
 
-/** Seal a secret. Format: v1.<iv>.<tag>.<ciphertext>, base64url. */
+/** Where the app on a computer keeps the secret it made for itself (null on the website). */
+function installSecretFile(): string | null {
+  const dir = isLocalRuntime() ? process.env.BZ_DATA_DIR?.trim() : "";
+  return dir ? join(dir, "key-seal") : null;
+}
+
+/**
+ * The app's own secret: random, one per install, in a file only its owner may read. `make`
+ * creates it when there is none; two processes at once keep the first one's. A file that can't
+ * be read, or doesn't hold a whole secret, gives null and is never replaced. This protects a
+ * database that is copied or exported without the file, not a computer someone else controls.
+ */
+function installSecret(make: boolean): string | null {
+  const file = installSecretFile();
+  if (!file) return null;
+  const read = () => /^[\w-]{43}$/.exec(readFileSync(file, "utf8").trim())?.[0] ?? null;
+  try {
+    return read();
+  } catch (e) {
+    if (!make || (e as NodeJS.ErrnoException).code !== "ENOENT") return null;
+  }
+  // Written whole under another name first, so nobody ever reads half a secret. Taking its own
+  // name fails when one is there already; a disk without links gets a copy, on the same terms.
+  const draft = `${file}.${randomBytes(6).toString("hex")}`;
+  try {
+    writeFileSync(draft, randomBytes(32).toString("base64url") + "\n", { mode: 0o600, flag: "wx", flush: true });
+    try { linkSync(draft, file); } catch { copyFileSync(draft, file, constants.COPYFILE_EXCL); }
+  } catch { /* another process made it first, or nothing can be written: the file says which */ }
+  try { rmSync(draft, { force: true }); } catch { /* a leftover draft locks nothing */ }
+  try { return read(); } catch { return null; }
+}
+
+/**
+ * What new keys are sealed with, or null when this install has no secret of its own. The app on a
+ * computer uses its own file first: what starts it passes the shell's settings on, and a secret
+ * that happened to be set there may be gone at the next start. The website has only its settings.
+ */
+function sealSource(): string | null {
+  return installSecret(true) ?? setSecrets().find((s) => !PRINTED_SECRETS.includes(s)) ?? null;
+}
+
+/** Can a key be kept here at all? Asked before one is taken in or asked for. */
+export function canSeal(): boolean {
+  return sealSource() !== null;
+}
+
+/** Why a key can't be kept here, and what to do about it. */
+export function noSealWords(): string {
+  if (!isLocalRuntime()) {
+    return "Keys can't be saved here yet: this BeeZilla has no secret of its own to lock them with. Whoever runs it can set BZ_KEY_SEAL_SECRET to a long random value and start it again.";
+  }
+  const file = installSecretFile();
+  return "Keys can't be saved on this computer yet: BeeZilla couldn't make or read the file it locks them with" +
+    (file ? ` (${file}). Check that BeeZilla may write there, then try again.` : ", because it wasn't told its folder (BZ_DATA_DIR).");
+}
+
+export class NoSealSecret extends Error {
+  code = "no_seal_secret";
+  constructor() { super(noSealWords()); }
+}
+
+const sealKey = (raw: string) => createHash("sha256").update("bz-user-ai-key:" + raw, "utf8").digest();
+
+/** Seal a secret. Format: v1.<iv>.<tag>.<ciphertext>, base64url. Throws NoSealSecret (see canSeal). */
 export function sealSecret(secret: string): string {
+  const raw = sealSource();
+  if (!raw) throw new NoSealSecret();
   const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", sealKey(), iv);
+  const cipher = createCipheriv("aes-256-gcm", sealKey(raw), iv);
   const ct = Buffer.concat([cipher.update(secret, "utf8"), cipher.final()]);
   const tag = cipher.getAuthTag();
   return ["v1", iv.toString("base64url"), tag.toString("base64url"), ct.toString("base64url")].join(".");
 }
 
-/** Open a sealed secret, or null when it is missing, tampered with or sealed elsewhere. */
-export function openSecret(sealed: string | null | undefined): string | null {
+/** Opens a sealed secret and says what it was sealed with: this install's own secret, or one that is printed in this repo. */
+function unseal(sealed: string | null | undefined): { secret: string; how: "own" | "printed" } | null {
   if (!sealed || !sealed.startsWith("v1.")) return null;
   const parts = sealed.split(".");
   if (parts.length !== 4) return null;
-  try {
-    const decipher = createDecipheriv("aes-256-gcm", sealKey(), Buffer.from(parts[1]!, "base64url"));
-    decipher.setAuthTag(Buffer.from(parts[2]!, "base64url"));
-    return Buffer.concat([decipher.update(Buffer.from(parts[3]!, "base64url")), decipher.final()]).toString("utf8");
-  } catch {
-    return null;
+  for (const raw of [...setSecrets(), installSecret(false), ...PRINTED_SECRETS]) {
+    if (!raw) continue;
+    try {
+      const decipher = createDecipheriv("aes-256-gcm", sealKey(raw), Buffer.from(parts[1]!, "base64url"));
+      decipher.setAuthTag(Buffer.from(parts[2]!, "base64url"));
+      const secret = Buffer.concat([decipher.update(Buffer.from(parts[3]!, "base64url")), decipher.final()]).toString("utf8");
+      return { secret, how: PRINTED_SECRETS.includes(raw) ? "printed" : "own" };
+    } catch { /* not sealed with this one */ }
   }
+  return null;
+}
+
+/**
+ * Open a sealed secret, or null when it is missing, tampered with or sealed elsewhere. Tries
+ * every secret this install has or had by default, so setting a new one locks nobody out.
+ */
+export function openSecret(sealed: string | null | undefined): string | null {
+  return unseal(sealed)?.secret ?? null;
+}
+
+/** How well a saved secret is locked, without handing it out: "shut" when it doesn't open here (safetyCheck.ts). */
+export function sealState(sealed: string | null | undefined): "own" | "printed" | "shut" {
+  return unseal(sealed)?.how ?? "shut";
 }
 
 /**
@@ -160,6 +257,7 @@ export async function saveKey(
   userId: string,
   input: { provider?: unknown; baseUrl?: unknown; apiKey?: unknown; model?: unknown },
 ): Promise<SaveKeyResult> {
+  if (!canSeal()) return { ok: false, code: "no_seal_secret", error: noSealWords() };
   const provider = String(input.provider ?? "openrouter");
   const chosen = KEY_PROVIDERS[provider];
   const baseUrl = chosen ? chosen.baseUrl : cleanBaseUrl(input.baseUrl);
@@ -190,19 +288,35 @@ export async function deleteKey(sql: Sql, userId: string): Promise<void> {
   await sql`DELETE FROM buzzy_user_ai_keys WHERE user_id = ${userId}`;
 }
 
-/** The override for this person's turns, or null when they have no (usable) key. */
-export async function overrideFor(sql: Sql, userId: string): Promise<LlmOverride | null> {
+/** What a person's saved key is worth right now. */
+export type OwnKey =
+  | { kind: "none" }
+  | { kind: "ready"; override: LlmOverride }
+  /** A key is saved, but it does not open here, or its address is refused or does not resolve. */
+  | { kind: "unusable" };
+
+/**
+ * The person's own key, telling "they never saved one" apart from "theirs can't be used now".
+ * The second must never turn into "use BeeZilla's account" in Lockdown (theirAi.ts), so a row
+ * that cannot be read counts as unusable. A database without the table has nobody's key.
+ */
+export async function ownKeyFor(sql: Sql, userId: string): Promise<OwnKey> {
   try {
     const rows = await sql`
       SELECT base_url, model, key_sealed FROM buzzy_user_ai_keys WHERE user_id = ${userId}`;
     const r = rows[0];
-    if (!r) return null;
+    if (!r) return { kind: "none" };
     const apiKey = openSecret(String(r.key_sealed));
     const baseUrl = cleanBaseUrl(r.base_url);
-    if (!apiKey || !baseUrl || !(await resolvesPublic(baseUrl))) return null;
-    return { baseUrl, apiKey, model: r.model ? String(r.model) : null };
-  } catch {
-    // An older database without the table: the deployment's own key still works.
-    return null;
+    if (!apiKey || !baseUrl || !(await resolvesPublic(baseUrl))) return { kind: "unusable" };
+    return { kind: "ready", override: { baseUrl, apiKey, model: r.model ? String(r.model) : null } };
+  } catch (err) {
+    return (err as { code?: unknown } | null)?.code === "42P01" ? { kind: "none" } : { kind: "unusable" };
   }
+}
+
+/** The override for this person's turns, or null when they have no (usable) key. */
+export async function overrideFor(sql: Sql, userId: string): Promise<LlmOverride | null> {
+  const own = await ownKeyFor(sql, userId);
+  return own.kind === "ready" ? own.override : null;
 }

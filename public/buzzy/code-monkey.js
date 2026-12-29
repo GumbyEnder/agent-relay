@@ -217,11 +217,12 @@
       if (r.status === 401) return signedOut();
       if (r.status === 404) { body.innerHTML = '<p class="bzcm-empty">That project isn\'t yours or no longer exists.</p>'; return; }
       if (!r.j || !r.j.project) return;
-      paint(r.j.project, quiet);
+      paint(r.j.project, quiet, r.j.paused);
     }).catch(function () { if (!quiet) body.innerHTML = '<p class="bzcm-empty">Could not load the project — check your connection.</p>'; });
   }
 
-  function paint(p, quiet) {
+  /** `paused`: why nothing new goes to the agents that build (Lockdown), or nothing. */
+  function paint(p, quiet, paused) {
     // Don't repaint over a half-typed answer; the next poll after it is sent will.
     if (quiet && (panel.querySelector("textarea:focus") || panel.querySelector("[data-cm-notyet-box]:not([hidden]) textarea"))) return;
     var c = p.card || {};
@@ -230,7 +231,7 @@
     var summary = ["needs-you", "working", "checking", "waiting", "done"].filter(function (k) { return counts[k]; })
       .map(function (k) { return '<span class="bzcm-count s-' + k + '">' + icon(STATES[k].shape) + " " + counts[k] + " " + STATES[k].label.toLowerCase() + "</span>"; }).join("");
 
-    var html = "";
+    var html = paused ? '<p class="bzcm-line" data-cm-paused>' + esc(paused) + "</p>" : "";
     html += '<section class="bzcm-card" draggable="true" data-bz-card="' + cardAttr(c.making, "For " + c.forWhom + ". " + c.outcome) + '">' +
       '<div class="bzcm-card-top"><span class="bzcm-stakes" title="' + esc(st.hint) + '">' + icon(st.shape) + " " + esc(st.label) + "</span>" +
       (p.stakesRaisedFrom ? '<span class="bzcm-raised">raised from ' + esc(p.stakesRaisedFrom) + " — " + esc(c.stakesWhy) + "</span>" : "") + "</div>" +
@@ -268,6 +269,7 @@
     html += '<div class="bzcm-counts">' + summary + "</div>";
     html += '<p class="bzcm-sub-h">Steps</p><ol class="bzcm-slices">' + (p.slices || []).map(sliceHtml).join("") + "</ol>";
     body.innerHTML = html;
+    showShots();
   }
 
   function dollars(cents) {
@@ -328,6 +330,17 @@
       items.map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ul></div>";
   }
 
+  function short(url) { return url.replace(/^https?:\/\//, "").slice(0, 70); }
+  // The screenshots are on other websites: outside-media.js puts each one in its place, or says why it
+  // isn't loaded (Lockdown). Without it the address stays there as words, and nothing loads.
+  var shotsHeard = false;
+  function showShots() {
+    if (!body || !window.BeeZillaMedia) return;
+    if (!shotsHeard) { shotsHeard = true; window.BeeZillaMedia.onChange(showShots); }
+    window.BeeZillaMedia.release(body);
+    window.BeeZillaMedia.fill(body);
+  }
+
   function proofHtml(s) {
     var links = (s.proof && s.proof.links) || [];
     var out = "";
@@ -338,8 +351,8 @@
         if (!safe) return "";
         var img = /\.(png|jpe?g|gif|webp)(\?|$)/i.test(safe);
         return "<li>" + (img
-          ? '<a href="' + esc(safe) + '" target="_blank" rel="noopener"><img src="' + esc(safe) + '" alt="Screenshot from the work" loading="lazy"></a>'
-          : '<a href="' + esc(safe) + '" target="_blank" rel="noopener">' + esc(safe.replace(/^https?:\/\//, "").slice(0, 70)) + "</a>") + "</li>";
+          ? '<a href="' + esc(safe) + '" target="_blank" rel="noopener"><span class="bzcm-shot" data-bz-src="' + esc(safe) + '" data-bz-alt="Screenshot from the work">' + esc(short(safe)) + "</span></a>"
+          : '<a href="' + esc(safe) + '" target="_blank" rel="noopener">' + esc(short(safe)) + "</a>") + "</li>";
       }).join("") + "</ul>";
     }
     if (s.reviewed === "pass") out += '<p class="bzcm-review ok">' + icon("check") + " Checked by a second AI from another company.</p>";
@@ -385,9 +398,28 @@
     box.focus();
   }
 
+  /** Words with a key in them aren't sent to the agents: the box keeps them, and a line under it asks (key-check.js). */
+  function heldKey(t) {
+    if (!t.hasAttribute("data-cm-answer") && !t.hasAttribute("data-cm-sendback")) return false;
+    var K = window.BeeZillaKeyCheck, box = t.parentNode.querySelector("textarea");
+    if (!K || !box) return false;
+    var text = box.value, sure = t.bzSure === text;
+    t.bzSure = null;
+    var row = t.parentNode.querySelector("[data-cm-keyhold]");
+    if (!row) {
+      row = document.createElement("div");
+      row.className = "small";
+      row.setAttribute("data-cm-keyhold", "");
+      row.hidden = true;
+      t.parentNode.appendChild(row);
+    }
+    if (sure) { row.hidden = true; return false; }
+    return K.hold(text, row, function () { t.bzSure = text; t.click(); });
+  }
+
   function onClick(e) {
     var t = e.target.closest ? e.target.closest("button") : null;
-    if (!t) return;
+    if (!t || heldKey(t)) return;
     if (t.hasAttribute("data-cm-close")) return close();
     if (t.hasAttribute("data-cm-list")) { current = null; return loadList(); }
     if (t.hasAttribute("data-cm-open")) { current = t.getAttribute("data-cm-open"); return loadProject(); }
@@ -401,7 +433,11 @@
       var text = ta ? ta.value.trim() : "";
       if (!text) { if (ta) ta.focus(); return; }
       t.disabled = true;
-      return post({ action: "answer", jobId: current, callId: callId, text: text }).then(function () { loadProject(true); });
+      return post({ action: "answer", jobId: current, callId: callId, text: text }).then(function (r) {
+        // Not taken (Lockdown): the words stay in the box, and the line at the top says why.
+        if (r && r.status === 403) { t.disabled = false; return; }
+        loadProject(true);
+      });
     }
     if (t.hasAttribute("data-cm-addbudget")) {
       t.disabled = true;

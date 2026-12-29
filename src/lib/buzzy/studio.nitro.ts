@@ -96,7 +96,8 @@ export default defineEventHandler(async (event: any) => {
     const actor = body.actor === "agent" ? "agent" : "user";
     const out = await renderTrack(user.id, jobId, { plan, actor, instruction, fromMs, toMs });
     if (!out.ok) {
-      const status = out.code === "plan_required" || out.code === "paid_plan_required" ? 402
+      const status = out.code === "lockdown" ? 403
+        : out.code === "plan_required" || out.code === "paid_plan_required" ? 402
         : out.code === "quota_exhausted" ? 429
         : 502;
       return json(status, { ok: false, code: out.code, error: out.error });
