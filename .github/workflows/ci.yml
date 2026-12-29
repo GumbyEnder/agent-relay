@@ -53,6 +53,22 @@ jobs:
       - name: Tests (hermetic subset)
         run: npm run test:ci
 
+      - name: Desktop settings visibility (Playwright)
+        run: |
+          # The visibility harness paints the Settings page and measures pixels,
+          # so it needs a real Chromium. Use the runner's system Chrome when it
+          # is there; otherwise install Playwright's own build.
+          if [ -z "${CHROME_BIN:-}" ]; then
+            if command -v google-chrome >/dev/null 2>&1; then
+              CHROME_BIN="$(command -v google-chrome)"
+            elif command -v chromium-browser >/dev/null 2>&1; then
+              CHROME_BIN="$(command -v chromium-browser)"
+            else
+              npx playwright install --with-deps chromium
+            fi
+          fi
+          CHROME_BIN="${CHROME_BIN:-}" node scripts/test-desktop-settings-visibility.mjs
+
       - name: Upload build output on failure
         if: failure()
         uses: actions/upload-artifact@v7

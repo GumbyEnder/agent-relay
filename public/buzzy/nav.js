@@ -196,6 +196,7 @@
     { id: "download", href: "/buzzy/download", label: "Download" },
     // "Honey", not "Honey Drops": #bzPlaces says Honey, and this label is what an
     // anchor looks like on a page that did not hand-write one.
+    { id: "planner", href: "/buzzy/planner", label: "Planner", more: true },
     { id: "wallet", href: "/buzzy/wallet", label: "Honey", more: true },
     { id: "publish", href: "/buzzy/upload", label: "Publish", more: true },
   ];
@@ -423,6 +424,21 @@
       // Tooltips you can read, beside the thing, never under the pointer (bzTips below).
       "#bzTip{position:fixed;left:0;top:0;z-index:2147483600;box-sizing:border-box;max-width:min(340px,calc(100vw - 24px));padding:9px 13px;border-radius:10px;border:1px solid #3a3a3a;background:#1b1b1b;color:#f4f4f4;font:500 15px/1.4 system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif;letter-spacing:normal;text-transform:none;text-align:left;white-space:normal;box-shadow:0 12px 32px rgba(0,0,0,.55);pointer-events:none}",
       "#bzTip[hidden]{display:none}",
+      // Full screen belongs in this sheet: the desktop shell scopes linked CSS
+      // away from #bzHead. Its chrome is a header containing #bzChrome, not the
+      // board's own toolbar or the Create controls in its footer.
+      "html.bz-focus{--bz-chrome-h:0px !important}",
+      "@media (min-width:901px){html.bz-focus body{height:100vh;min-height:100vh;overflow:hidden}" +
+        "html.bz-focus body > #bzPage{height:100vh;min-height:0;max-height:100vh}}",
+      "@media (max-width:900px){html.bz-focus{overflow-x:hidden;overflow-x:clip}" +
+        "html.bz-focus body{height:auto;min-height:100svh;overflow:visible;overflow-x:hidden;overflow-x:clip}" +
+        "html.bz-focus body > #bzPage{height:auto;min-height:100svh;max-height:none;overflow:visible;overflow-x:clip}}",
+      "html.bz-focus header:has(#bzChrome),html.bz-focus #bzChromeHead,html.bz-focus header.bz-chrome-head,html.bz-focus #bzHead," +
+        "html.bz-focus #bzDock,html.bz-focus #bzFeedback,html.bz-focus #bzTip,html.bz-focus #bzHeadSoon," +
+        "html.bz-focus #bzAgents,html.bz-focus #bzAgentsTab,html.bz-focus #bzAgentsModal,html.bz-focus #bzAgentPanel," +
+        "html.bz-focus .bz-dropstrip,html.bz-focus .bz-totop{display:none !important}",
+      "html.bz-focus #bzPage > footer:not(:has(button,input,select,textarea))," +
+        "html.bz-focus body > footer:not(:has(button,input,select,textarea)){display:none !important}",
     ].join("");
     document.head.appendChild(s);
   }
@@ -1224,6 +1240,16 @@
     }
   }
 
+  // A soft hop installs a page's body but never runs its head scripts.
+  function loadFullscreen() {
+    if (window.BeeZillaFullscreen) return;
+    if (document.querySelector('script[src="/buzzy/fullscreen.js"]')) return;
+    var s = document.createElement("script");
+    s.src = "/buzzy/fullscreen.js";
+    s.defer = true;
+    document.head.appendChild(s);
+  }
+
   function loadCompanies() {
     if (window.BZCompanies) return;
     if (document.querySelector('script[src="/buzzy/companies.js"]')) return;
@@ -1356,6 +1382,7 @@
     }
 
     loadCompanies();
+    loadFullscreen();
     companyControl(chrome);
     accountControl(chrome);
     menuPlanLine();
@@ -1567,6 +1594,7 @@
       '<div class="bzs-email"></div>',
       '<div class="bzs-row">',
       '<a class="bzs-link" href="/buzzy/profile">About your business</a>',
+      '<a class="bzs-link" href="/buzzy/planner">Open Planner</a>',
       '<button type="button" class="bzs-btn" data-bzs="signout">Log out</button>',
       "</div>",
       // Your own AI key, in the cloud too (it used to sit in Talk's More menu).
@@ -1648,7 +1676,12 @@
       if (e.target && e.target.closest && e.target.closest("a[href]")) close(false);
     });
     document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape" && isOpen()) close(true);
+      if (e.key !== "Escape" || !isOpen() || e.defaultPrevented) return;
+      // The non-modal dock stays open when you tab back into a page field.
+      // Closing it must not pull the cursor out of that field.
+      var at = document.activeElement;
+      e.preventDefault();
+      close(!at || at === document.body || panel.contains(at));
     });
     document.addEventListener("click", function (e) {
       if (isOpen() && !dock.contains(e.target)) close(false);

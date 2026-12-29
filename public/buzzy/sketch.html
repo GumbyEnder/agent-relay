@@ -1,10 +1,12 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-bz-fullscreen="sketch">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>BeeZilla — Sketch</title>
 <link rel="stylesheet" href="/buzzy/nav.css" />
+<!-- Restore this board’s focus mode before the first paint. -->
+<script src="/buzzy/fullscreen.js"></script>
 <style>
   :root { --bz-bg:#0d0d0d; --bz-card:#151515; --bz-line:#242424; --bz-yellow:#ffd40d;
           --bz-text:#f2f2f2; --bz-muted:#8d8d8d; --bz-good:#6ee7a8; --bz-bad:#ff6b6b; }
@@ -25,6 +27,13 @@
   button.on { background:var(--bz-yellow); color:#111; border-color:var(--bz-yellow); font-weight:600; }
   button.primary { background:var(--bz-yellow); color:#111; font-weight:600; border-color:var(--bz-yellow); }
   button:disabled { opacity:0.5; cursor:default; }
+  #fsBtn { border-radius:0; }
+  #fsBtn:focus-visible { outline:2px solid var(--bz-yellow); outline-offset:3px; }
+  @media (max-width:900px) {
+    html.bz-focus #stage { min-height:46svh; }
+    html.bz-focus footer:has(#create) { flex-wrap:wrap; }
+    html.bz-focus #prompt { min-width:0; }
+  }
   #stage { position:relative; flex:1; overflow:hidden; background:#141414; }
   #board { position:absolute; inset:0; touch-action:none; }
   #layers { position:absolute; inset:0; pointer-events:none; }
@@ -76,9 +85,12 @@
     <button id="redo" title="Redo (Ctrl/Cmd+Shift+Z)">Redo</button>
     <button id="clear">Clear drawing</button>
     <button id="save">Save</button>
-    <span id="savedFlag" style="font-size:.76rem;align-self:center"></span>
+    <span id="savedFlag" role="status" aria-live="polite" aria-atomic="true" style="font-size:.88rem;align-self:center"></span>
     <button id="shot" title="Download a PNG of the board">Export PNG</button>
     <button id="svg" title="Download the drawing as vector SVG (images are not included)">Export SVG</button>
+    <button id="fsBtn" type="button" data-bz-fullscreen-toggle
+            data-label-enter="Full screen" data-label-exit="Exit full screen"
+            aria-pressed="false" title="Full screen — hide the menus. Press Esc or this button to return.">Full screen</button>
   </div>
 </header>
 
@@ -92,7 +104,7 @@
          to guess which pixels the owner meant. -->
     <div id="regionOverlay" title="Drag to mark the area to change"><div id="regionRect"></div></div>
     <div id="regionPanel">
-      <input id="regionPrompt" type="text" placeholder="What should change inside the box? e.g. 'make the coat red'" />
+      <input id="regionPrompt" type="text" aria-label="Describe the change inside the selected area" placeholder="What should change inside the box? e.g. 'make the coat red'" />
       <button class="primary" id="regionApply">Change this area</button>
       <span class="hint" id="regionStatus">Drag a box on the picture, then describe the change.</span>
     </div>
@@ -101,12 +113,12 @@
 </div>
 
 <footer>
-  <input id="prompt" type="text" style="flex:1" placeholder="Describe what to create — e.g. 'a red car driving along the road I drew, evening light'" />
+  <input id="prompt" type="text" aria-label="Describe what to create" style="flex:1" placeholder="Describe what to create — e.g. 'a red car driving along the road I drew, evening light'" />
   <label class="hint" style="display:flex;align-items:center;gap:0.35rem" title="Send the last rendered picture as the reference instead of the board">
     <input type="checkbox" id="iterate" /> Iterate from last render
   </label>
   <button class="primary" id="create">Create</button>
-  <span id="status">Drop or paste images, draw between them, then Create.</span>
+  <span id="status" role="status" aria-live="polite" aria-atomic="true">Drop or paste images, draw between them, then Create.</span>
 </footer>
 
 <script>
@@ -138,44 +150,83 @@
       undoStack.push(JSON.stringify({ strokes: strokes, images: images }));
       if (undoStack.length > 50) undoStack.shift();
       redoStack.length = 0;
+      boardChanged();
       autoSave();
     }
 
     // The board IS the input of this project, so it is written back without being
     // asked. Relying on the Save button meant a session of work could live only in
     // the tab — /buzzy/sketch?job=… then opened an empty project.
-    var saveTimer = null, saving = false, saveAgain = false;
+    // A newly created board starts empty. An existing project's blank canvas is
+    // only a placeholder until its read succeeds, never something to save.
+    var boardReady = !jobId;
+    function enableBoard(ready) {
+      boardReady = ready;
+      canvas.style.cursor = ready ? "" : "wait";
+      ["save", "clear", "undo", "redo", "create", "regionApply", "shot", "svg"].forEach(function (id) {
+        document.getElementById(id).disabled = !ready;
+      });
+    }
+    var saveTimer = null, saving = false, saveAgain = false, writingVersion = null;
     function autoSave() {
       if (!jobId) return;
       clearTimeout(saveTimer);
-      saveTimer = setTimeout(function () { flushSave(); }, 1200);
+      saveTimer = setTimeout(flushChangedBoard, 1200);
     }
-    function flushSave() {
-      if (!jobId) return;
+    var editVersion = 0, acknowledgedVersion = 0;
+    function flushChangedBoard() {
+      // Hiding a view that has not edited its loaded board must not overwrite
+      // work another window has saved. An in-flight save already uses keepalive.
+      if (editVersion !== acknowledgedVersion && editVersion !== writingVersion) flushSave();
+    }
+    function showSaveState(message, color, temporary) {
+      var el = document.getElementById("savedFlag");
+      clearTimeout(el._t);
+      if (el.textContent !== message) el.textContent = message;
+      el.style.color = color;
+      if (temporary) {
+        el._t = setTimeout(function () { el.textContent = ""; }, 2500);
+      }
+    }
+    // Track changes separately from scheduling: undo, redo and image drags also
+    // invalidate an earlier acknowledgement, without starting a new autosave.
+    function boardChanged() {
+      editVersion++;
+      showSaveState("Unsaved changes", "var(--bz-yellow)");
+    }
+    async function flushSave() {
+      if (!jobId || !boardReady) return;
       if (saving) { saveAgain = true; return; }
       saving = true;
-      fetch("/api/buzzy/art", {
-        method: "POST", credentials: "same-origin", keepalive: true,
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "save", jobId: jobId, board: boardJson() }),
-      }).then(function (r) { if (!r.ok) throw new Error("save failed"); setSaved(true); })
-        .catch(function () { setSaved(false); })
-        .then(function () {
-          saving = false;
-          if (saveAgain) { saveAgain = false; flushSave(); }
+      var sentVersion = editVersion;
+      writingVersion = sentVersion;
+      showSaveState("Saving board…", "var(--bz-text)");
+      try {
+        var response = await fetch("/api/buzzy/art", {
+          method: "POST", credentials: "same-origin", keepalive: true,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "save", jobId: jobId, board: boardJson() }),
         });
+        if (!response.ok) throw new Error("Save failed");
+        var result = await response.json();
+        if (!result || result.ok !== true || result.saved !== true) throw new Error("Save not confirmed");
+        acknowledgedVersion = sentVersion;
+        if (saveAgain) return;
+        if (sentVersion !== editVersion || draft) showSaveState("Unsaved changes", "var(--bz-yellow)");
+        else showSaveState("Saved to project", "var(--bz-good)", true);
+      } catch {
+        if (!saveAgain) showSaveState("Not saved. Choose Save to try again.", "var(--bz-bad)");
+      } finally {
+        saving = false;
+        writingVersion = null;
+        if (saveAgain) { saveAgain = false; flushSave(); }
+      }
     }
-    function setSaved(ok) {
-      var el = document.getElementById("savedFlag");
-      if (!el) return;
-      el.textContent = ok ? "Saved to project" : "Not saved — retrying";
-      el.style.color = ok ? "#6ee7a8" : "#ff6b6b";
-      if (ok) { clearTimeout(el._t); el._t = setTimeout(function () { el.textContent = ""; }, 2500); }
-    }
-    window.addEventListener("pagehide", function () { if (jobId) flushSave(); });
-    document.addEventListener("visibilitychange", function () { if (document.hidden) flushSave(); });
+    window.addEventListener("pagehide", flushChangedBoard);
+    document.addEventListener("visibilitychange", function () { if (document.hidden) flushChangedBoard(); });
     function applySnapshot(json) {
       var d = JSON.parse(json);
+      boardChanged();
       strokes = d.strokes || [];
       images = d.images || [];
       renderImages();
@@ -185,13 +236,13 @@
       if (!undoStack.length) { setStatus("Nothing to undo."); return; }
       redoStack.push(JSON.stringify({ strokes: strokes, images: images }));
       applySnapshot(undoStack.pop());
-      setStatus("Undone.");
+      setStatus("Undid the last board edit.");
     }
     function redo() {
       if (!redoStack.length) { setStatus("Nothing to redo."); return; }
       undoStack.push(JSON.stringify({ strokes: strokes, images: images }));
       applySnapshot(redoStack.pop());
-      setStatus("Redone.");
+      setStatus("Redid the board edit.");
     }
     var drag = null;
     var draft = null;
@@ -326,6 +377,7 @@
 
     var selectedStroke = null;
     canvas.addEventListener("pointerdown", function (e) {
+      if (!boardReady) return;
       if (tool === "select") {
         var hit = hitTest(pt(e));
         selectedStroke = hit ? hit.id : null;
@@ -365,6 +417,7 @@
       draft.id = newId();
       strokes.push(draft);
       draft = null;
+      boardChanged();
       redraw();
       setStatus(strokes.length + " marks on the board");
     });
@@ -419,8 +472,10 @@
       var im = images.find(function (x) { return x.id === drag.id; });
       if (!im) return;
       var dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+      var oldX = im.x, oldY = im.y, oldW = im.w, oldH = im.h;
       if (drag.mode === "move") { im.x = drag.ox + dx; im.y = drag.oy + dy; }
       else { im.w = Math.max(40, drag.ow + dx); im.h = Math.max(40, drag.oh + dy); }
+      if (im.x !== oldX || im.y !== oldY || im.w !== oldW || im.h !== oldH) boardChanged();
       renderImages();
     });
     window.addEventListener("pointerup", function () { drag = null; });
@@ -430,6 +485,7 @@
     stage.addEventListener("drop", function (e) {
       e.preventDefault();
       stage.classList.remove("drop");
+      if (!boardReady) return;
       var at = pt(e);
       for (const f of e.dataTransfer.files) {
         if (!f.type.startsWith("image/")) continue;
@@ -438,6 +494,7 @@
       }
     });
     window.addEventListener("paste", function (e) {
+      if (!boardReady) return;
       var items = (e.clipboardData && e.clipboardData.items) || [];
       for (const it of items) {
         if (it.type.indexOf("image") === 0) {
@@ -447,16 +504,26 @@
       }
     });
 
+    function paintTool(button) {
+      var active = button.getAttribute("data-tool") === tool;
+      button.classList.toggle("on", active);
+      button.ariaPressed = active ? "true" : "false";
+    }
     document.querySelectorAll("[data-tool]").forEach(function (btn) {
+      paintTool(btn);
       btn.addEventListener("click", function () {
         tool = btn.getAttribute("data-tool");
-        document.querySelectorAll("[data-tool]").forEach(function (b) { b.classList.toggle("on", b === btn); });
+        document.querySelectorAll("[data-tool]").forEach(paintTool);
       });
     });
     document.getElementById("color").addEventListener("input", function (e) { color = e.target.value; });
     document.getElementById("undo").addEventListener("click", undo);
     document.getElementById("redo").addEventListener("click", redo);
     window.addEventListener("keydown", function (e) {
+      // Editing a prompt must never delete a selected mark or consume the field's own undo.
+      var target = e.target;
+      if (!boardReady || e.defaultPrevented || e.isComposing || (target &&
+          (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)))) return;
       if (e.key === "Delete" || e.key === "Backspace") {
         if (tool === "select" && selectedStroke) {
           e.preventDefault();
@@ -467,7 +534,7 @@
           strokes.forEach(function (x) { if (x.anchor === selectedStroke) x.anchor = null; });
           selectedStroke = null;
           redraw();
-          setStatus("Deleted.");
+          setStatus("Deleted the selected mark.");
         }
         return;
       }
@@ -542,10 +609,9 @@
     }
 
     document.getElementById("save").addEventListener("click", function () {
-      if (!jobId) { setStatus("This board is not attached to a project yet — Create once and it will be."); return; }
+      if (!jobId) { showSaveState("Not saved. This board has no project yet.", "var(--bz-bad)"); return; }
       clearTimeout(saveTimer);
       flushSave();
-      setStatus("Board saved.");
     });
 
     // The drawing is already vectors — {tool, colour, width, points} — so an SVG
@@ -762,6 +828,8 @@
     // ── load the saved board ──────────────────────────────────────────
     function load() {
       if (!jobId) { resize(); return; }
+      enableBoard(false);
+      showSaveState("Loading board…", "var(--bz-text)");
       // The board belongs to a project; show the project's name, not "New board".
       fetch("/api/buzzy/projects/" + encodeURIComponent(jobId), { credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; })
@@ -774,11 +842,23 @@
         })
         .catch(function () {});
       fetch("/api/buzzy/art?job=" + encodeURIComponent(jobId), { credentials: "same-origin" })
-        .then(function (r) { return r.json(); })
+        .then(function (r) {
+          if (!r.ok) throw new Error("Board read failed");
+          return r.json();
+        })
         .then(function (d) {
-          if (d && d.board) {
+          // Only an explicit null means the project has no saved drawing yet.
+          if (!d || d.ok === false || (d.board !== null &&
+              (!d.board || !Array.isArray(d.board.strokes) || !Array.isArray(d.board.images)))) {
+            throw new Error("Unrecognized board");
+          }
+          if (d.board) {
+            editVersion++;
             strokes = d.board.strokes || [];
-            images = d.board.images || [];
+            // Version 1 omits image IDs. Give each placement its own drag target, even for repeated URLs.
+            images = (d.board.images || []).map(function (im, index) {
+              return { ...im, id: "restored_" + index };
+            });
           }
           if (d && d.images && d.images.length) {
             var last = d.images[d.images.length - 1];
@@ -790,8 +870,14 @@
           }
           resize();
           renderImages();
+          acknowledgedVersion = editVersion;
+          enableBoard(true);
+          showSaveState("", "var(--bz-text)");
         })
-        .catch(function () { resize(); });
+        .catch(function () {
+          canvas.style.cursor = "not-allowed";
+          showSaveState("Could not load this board. Reopen the project to try again.", "var(--bz-bad)");
+        });
     }
 
     // A board with no project: make one, so the first Create has somewhere to land.

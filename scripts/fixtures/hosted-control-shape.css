@@ -1,0 +1,21 @@
+/* Reference excerpt from hosted public/buzzy/shapes.css at fdf47c114309d557e018b9ae1af170440e600c8c. Not loaded at runtime. */
+:root {
+  color-scheme: dark;
+  --bz-accent: #ffc107;
+  --bz-accent-ink: #141414;
+  --bzag-hi: color-mix(in srgb, var(--bz-accent) 72%, white);
+  --bzag-hi-ink: #141414;
+  --bz-accent-soft: color-mix(in srgb, var(--bz-accent) 16%, transparent);
+  --bz-yellow: var(--bz-accent) !important;
+  --ob-yellow: var(--bz-accent) !important;
+  --cm: var(--bz-accent) !important;
+  --cm-text: var(--bzag-text, var(--bz-accent)) !important;
+  --cm-soft: color-mix(in srgb, var(--bz-accent) 12%, #101010) !important;
+}
+:where(button, [data-bz-shaped-button], input[type="button"], input[type="submit"], input[type="reset"],
+  a[class*="btn"], a[class*="button"], a[class*="chip"], select) {
+  --bz-tip: .7em;
+  --bz-control-padding: .6em;
+  clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important;
+  border-radius: 0 !important;
+}
