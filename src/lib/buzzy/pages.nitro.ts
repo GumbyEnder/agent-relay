@@ -46,6 +46,13 @@ const opSnippet = (host: string | undefined) =>
     "(function(){",
     "if(typeof window.op!=='function'){window.op=function(){var n=[];return new Proxy(function(){arguments.length&&n.push([].slice.call(arguments))},{get:function(t,r){return\"q\"===r?n:function(){n.push([r].concat([].slice.call(arguments)))}} ,has:function(t,r){return\"q\"===r}}) }();}",
     `try{window.op('init',{clientId:'${openpanelClientId(host)}',trackScreenViews:true,trackOutgoingLinks:false,trackAttributes:true});}catch(err){if(window.console)console.warn('[analytics] op init skipped:',err&&err.message);}`,
+    // One funnel helper for every page: talk.html, login.html and nav.js emit
+    // product events (flow_started … deliverable_viewed, magic_link_*, login_*)
+    // through bzTrack so the property set stays in one place. app:'web' is the
+    // split key for the desktop beacon (app:'desktop') once that lands. Guarded
+    // like op itself: analytics must never be able to take a page down.
+    "window.bzTrack=function(n,p){try{if(typeof window.op==='function'){var q=p||{};q.app='web';window.op('track',n,q);}}catch(e){}};",
+    "window.bzIdentify=function(id){try{if(typeof window.op==='function'&&id)window.op('identify',{profileId:String(id)});}catch(e){}};",
     "})();",
     "</script>",
     '<script src="https://openpanel.dev/op1.js" defer async></script>',

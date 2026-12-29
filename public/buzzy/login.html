@@ -353,6 +353,7 @@
 
       function sendLink(addr, kind) {
         var t = begin();
+        if (window.bzTrack) window.bzTrack("magic_link_requested", { kind: kind });
         return api("POST", "/api/auth/sign-in/magic-link", {
           email: addr,
           callbackURL: afterLinkURL(),
@@ -361,7 +362,11 @@
         }).then(function (res) {
           if (!live(t)) return;   // the visitor changed the email meanwhile
           if (tooMany(res)) return;
-          if (!res.ok) { show("error", "We couldn't send the email. Try again."); return; }
+          if (!res.ok) {
+            if (window.bzTrack) window.bzTrack("login_failed", { method: "magic_link", reason: "send_failed" });
+            show("error", "We couldn't send the email. Try again."); return;
+          }
+          if (window.bzTrack) window.bzTrack("magic_link_sent", { kind: kind });
           clearMsg();
           toSentStep(addr, kind);
         }).catch(function () {
@@ -401,7 +406,11 @@
             // not move the page, even if it succeeded: its cookie is set, and the
             // next sign-in on this page replaces it.
             if (!live(t)) return;
-            if (res.ok) { seedIdentity(res.data); signedIn(fromTimer); return; }
+            if (res.ok) {
+              if (window.bzIdentify && res.data && res.data.user) window.bzIdentify(res.data.user.id);
+              if (window.bzTrack) window.bzTrack("login_success", { method: "password" });
+              seedIdentity(res.data); signedIn(fromTimer); return;
+            }
             if (password.value !== pass) return; // typed on meanwhile
             if (res.status === 429) {
               blockedUntil = Date.now() + (res.retryAfter || 60) * 1000;
@@ -422,6 +431,7 @@
               return;
             }
             lastWrong = pass;
+            if (window.bzTrack) window.bzTrack("login_failed", { method: "password", reason: "bad_password" });
             wrongPassword(true);
           })
           .catch(function () { if (live(t)) show("error", "Network problem. Try again."); })
@@ -548,6 +558,7 @@
       syncUrl();
 
       if (params.get("link") === "expired" || params.get("error")) {
+        if (window.bzTrack) window.bzTrack("login_failed", { method: "magic_link", reason: "link_expired" });
         show("error", "That link has expired or was already used. Put in your email to get a new one.");
       } else if (params.get("verified") === "1") {
         show("ok", "Email confirmed. Put in your email to sign in.");
@@ -559,6 +570,11 @@
           .then(function (out) {
             var status = out[0], session = out[1];
             if (!status.ok || !session || !session.user) { toEmailStep(); try { email.focus(); } catch (e) {} return; }
+            // A live session behind ?step=password means the magic link just
+            // verified: this is the only place a link sign-in is observable
+            // (the click happened in the mail client, off our pages).
+            if (window.bzIdentify) window.bzIdentify(session.user.id);
+            if (window.bzTrack) window.bzTrack("login_success", { method: "magic_link" });
             if (!status.data.hasPassword) return toSetStep(session.user, false);
             if (status.data.canReplace) return toSetStep(session.user, true);
             enter();

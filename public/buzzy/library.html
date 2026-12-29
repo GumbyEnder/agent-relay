@@ -1321,6 +1321,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function downloadText(name, text, type) {
+      if (window.bzTrack) window.bzTrack("document_downloaded", { format: "md", surface: "library" });
       const blob = new Blob([text], { type: type || "text/markdown" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
@@ -1355,6 +1356,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function downloadWord(name, md) {
+      if (window.bzTrack) window.bzTrack("document_downloaded", { format: "docx", surface: "library" });
       var full = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"></head><body>' + mdToWordHtml(md) + "</body></html>";
       var blob = new Blob(["\ufeff", full], { type: "application/msword" });
       var a = document.createElement("a");
@@ -1395,6 +1397,22 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           return;
         }
         const base = "/api/buzzy/documents/" + encodeURIComponent(d.docId) + "?version=" + encodeURIComponent(d.version) + "&format=";
+        if (window.bzTrack) {
+          // Both viewer branches rewrite innerHTML per render, so track the
+          // download links with one delegated capture listener instead of
+          // per-render handlers that would accumulate.
+          if (!window._bzDocDlTracked) {
+            window._bzDocDlTracked = true;
+            document.addEventListener("click", function (e) {
+              try {
+                const a = e.target && e.target.closest ? e.target.closest('a[href*="/api/buzzy/documents/"]') : null;
+                if (!a) return;
+                const m = /[?&]format=([a-z0-9]+)/i.exec(a.getAttribute("href") || "");
+                window.bzTrack("document_downloaded", { format: m ? m[1] : "unknown", surface: "library" });
+              } catch (_) {}
+            }, true);
+          }
+        }
         const fname = slugify(d.title);
         app.innerHTML =
           "<div class=\"docs-back\"><button type=\"button\" id=\"docsBackFinished\" class=\"secondary\" data-bz-icon=\"back\">Library</button></div>" +
@@ -1435,6 +1453,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         document.getElementById("docsBackList").onclick = () => { docsOpenDoc = null; goDocs(); };
         document.getElementById("docDl").onclick = () => downloadText(doc.name, doc.md, "text/markdown");
         document.getElementById("docDlPdf").onclick = () => {
+          if (window.bzTrack) window.bzTrack("document_downloaded", { format: "pdf", surface: "library" });
           if (window.beezillaSowPdf) {
             const bytes = window.beezillaSowPdf(doc.md);
             const blob = new Blob([bytes], { type: "application/pdf" });

@@ -101,6 +101,11 @@
         message: String((ev && ev.message) || "script error").slice(0, 500),
         source: ev && ev.filename ? ev.filename + ":" + (ev.lineno || 0) : location.pathname,
       }, MAX);
+      // Analytics copy: message only, truncated — never the diag log itself.
+      if (window.bzTrack) window.bzTrack("js_error", {
+        message: String((ev && ev.message) || "script error").slice(0, 120),
+        page: location.pathname,
+      });
     });
     window.addEventListener("unhandledrejection", function (ev) {
       var r = ev && ev.reason;
@@ -803,6 +808,13 @@
       // The LIST decides, not the markup it inherited.
       if (l.blank) { a.target = "_blank"; a.rel = "noopener"; }
       else { a.removeAttribute("target"); a.removeAttribute("rel"); }
+      // Attach once: this loop re-runs after every soft navigation.
+      if (!a._bzNavTracked) {
+        a._bzNavTracked = true;
+        a.addEventListener("click", function () {
+          if (window.bzTrack) window.bzTrack("nav_click", { to: l.id, more: !!l.more });
+        });
+      }
       ordered.push(a);
     });
     // Main places in the row; the rest in one "More" menu (idempotent: this runs
