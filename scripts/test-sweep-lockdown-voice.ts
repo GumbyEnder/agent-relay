@@ -135,7 +135,10 @@ try {
       const r = await speak(u, extra);
       assert.equal(r.done.reply, REPLY, r.text);
       assert.ok(r.sound > 0 && !r.done.voiceOff && !r.done.voiceIncomplete, r.text);
-      assert.deepEqual(went(), house("hear hears", "answer answers", "speak speaks"));
+      // #956 ships transcribeFirst: a short FINAL clip is asked exactly twice, to the
+      // same permitted provider, key and model. The list below IS the expected count —
+      // exact matching kept, and nothing may reach another provider.
+      assert.deepEqual(went(), house("hear hears", "hear hears", "answer answers", "speak speaks"));
       const read = asked.at(-1)!;
       assert.ok(read.text.includes(REPLY) && !read.text.includes("Sam"), "the speech AI gets the answer, not the conversation");
     }
@@ -163,7 +166,9 @@ try {
     const r = await speak(u);
     assert.equal(r.done.reply, REPLY, r.text);
     assert.ok(r.sound > 0 && !r.done.voiceOff);
-    assert.deepEqual(went(), ["hear hears", "hear hears", "answer their-model", "speak speaks"].map((c) => `${c} ${ROUTER} their-own-key`));
+    // The main route's final clip is asked twice (#956 transcribeFirst); the feedback
+    // route's clip once. All three: same provider, same key, same model.
+    assert.deepEqual(went(), ["hear hears", "hear hears", "hear hears", "answer their-model", "speak speaks"].map((c) => `${c} ${ROUTER} their-own-key`));
   });
 
   await ok("Lockdown, a saved key that no longer opens: no clip and no word is sent", async () => {
@@ -185,8 +190,10 @@ try {
         await hear(u);
         const r = await speak(u);
         assert.equal(r.done.reply, "Said by the audio model.", r.text);
+        // #956 transcribeFirst: the final clip is asked exactly twice — same provider,
+        // key, model — then the answer is filtered out and the reading-aloud speaks once.
         assert.deepEqual(asked.filter((a) => a.what !== "answer").map((a) => `${a.what} ${a.model} ${a.origin} ${a.key}`),
-          house("hear hears", "speak speaks"), `${mode} ${key}`);
+          house("hear hears", "hear hears", "speak speaks"), `${mode} ${key}`);
       }
     }
   });
