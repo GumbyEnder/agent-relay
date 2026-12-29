@@ -619,6 +619,8 @@ export interface Scene {
   afterVoiceEdit?: "voiced" | "pictured" | "done";
   /** Estimate assigned to a merged scene before its lines are written. */
   plannedSeconds?: number;
+  /** Where everybody stands, kept for the whole scene so the camera never crosses to their other side (`sceneSides`). */
+  sides?: Sides;
   /** When it starts in the finished book (seconds), once its voices are made. */
   start?: number;
   seconds?: number;
@@ -784,6 +786,57 @@ const nameIn = (words: string, name: string): boolean => {
 export function shotPeople(shot: Pick<Shot, "focusWords" | "cast">, people: ShotPerson[]): ShotPerson[] {
   const named = people.filter((p) => nameIn(shot.focusWords, p.name));
   return named.length ? named : people.filter((p) => shot.cast.includes(p.id));
+}
+
+/** Which side of the picture somebody is on. They look the other way: left looks right, right looks left. */
+export type Sides = Record<string, "left" | "right">;
+const across = (side: "left" | "right"): "left" | "right" => (side === "left" ? "right" : "left");
+
+/**
+ * The camera stays on one side of the people who talk. Owner, 2026-12-29: "if you're on the left side of
+ * them, you always film both of them from the left side ... if you film person A from the left and person B
+ * from the right, it leads to mental confusion that they are the same people." So two people who face each
+ * other keep opposite places, and look opposite ways, in every picture of the scene. Places already given
+ * in this scene (`kept`) never change; those seen together or one after the other most often are put across from
+ * each other first, where the scene `earlier` had them when that still puts them across. Somebody alone in a scene needs no side.
+ */
+export function sceneSides(shots: Array<Pick<Shot, "cast" | "focusWords">>, people: ShotPerson[], kept: Sides = {}, earlier: Sides = {}): Sides {
+  if (people.length < 2) return {};
+  const sides: Sides = {};
+  for (const p of people) if (kept[p.id]) sides[p.id] = kept[p.id]!;
+  const pairs = new Map<string, { a: string; b: string; n: number }>();
+  const together = (a: string, b: string) => {
+    if (a === b) return;
+    const key = [a, b].sort().join("|"), pair = pairs.get(key) ?? { a, b, n: 0 };
+    pair.n++;
+    pairs.set(key, pair);
+  };
+  let before: ShotPerson[] = [];
+  for (const shot of shots) {
+    const inIt = people.filter((p) => shot.cast.includes(p.id));
+    inIt.forEach((p, i) => inIt.slice(i + 1).forEach((q) => together(p.id, q.id)));
+    const about = shotPeople(shot, people);
+    if (about.length === 1 && before.length === 1) together(before[0]!.id, about[0]!.id);
+    if (about.length) before = about;
+  }
+  for (const { a, b } of [...pairs.values()].sort((x, y) => y.n - x.n)) {
+    if (!sides[a] && !sides[b]) sides[a] = earlier[a] ?? (earlier[b] ? across(earlier[b]!) : "left");
+    if (!sides[a]) sides[a] = across(sides[b]!);
+    if (!sides[b]) sides[b] = across(sides[a]!);
+  }
+  for (const p of people) {
+    if (!sides[p.id]) sides[p.id] = earlier[p.id] ?? (Object.values(sides).filter((s) => s === "left").length <= Object.values(sides).filter((s) => s === "right").length ? "left" : "right");
+  }
+  return sides;
+}
+
+/** Where the people of this picture are and which way they look, said to the picture maker. */
+function sidesLine(shot: Shot, scene: Scene, people: ShotPerson[]): string {
+  if (shot.size === "detail") return "";
+  const shown = people.filter((p) => scene.sides?.[p.id] && (shot.cast.includes(p.id) || nameIn(shot.focusWords, p.name)));
+  if (!shown.length) return "";
+  const where = shown.map((p) => `${p.name} is on the ${scene.sides![p.id]} of the picture, turned toward the ${across(scene.sides![p.id]!)} and looking ${across(scene.sides![p.id]!)}`).join("; ");
+  return `Camera side: every picture of this scene is taken from the same side of the people. ${where}. Never swapped, never mirrored.`;
 }
 
 const FACE_WORDS = /\b(?:faces?|eyes?|gaze|expression|profile|tears?|smile|portrait)\b/i;
@@ -1235,15 +1288,17 @@ export function shotPrompt(
   scene: Scene,
   p: Pillars,
   refs: Array<{ role: "sheet" | "previous"; name?: string }>,
+  people: ShotPerson[] = [],
 ): string {
   const lines: string[] = [];
   refs.forEach((r, i) => {
     if (r.role === "sheet") lines.push(`Image ${i + 1} is the reference sheet for ${r.name}: use ${r.name} exactly as on it — same face, ${/object|place/.test(r.name ?? "") ? "" : "hair, "}clothes and colours.`);
-    else lines.push(`Image ${i + 1} is the previous picture in this scene: keep the place, the light and the props continuous, but change the camera angle and the action.`);
+    else lines.push(`Image ${i + 1} is the previous picture in this scene: keep the place, the light and the props continuous, but change how close the camera is and the action. The camera stays on the same side of the people.`);
   });
   if (shot.closer && !shot.size) lines.push(`A detail from this same moment; focus on ${shot.focusWords || "a different subject"}, not the previous picture's subject.`);
   lines.push(
     `One wide cinematic picture, landscape 16:9. ${shot.prompt}`,
+    sidesLine(shot, scene, people),
     framingLine(shot),
     `Scene: ${scene.title}. Feeling: ${scene.emotion}.`,
     `${p.look}. ${p.era ? `Time and place: ${p.era}.` : ""}`.trim(),
@@ -2255,7 +2310,8 @@ export function cleanFocus(raw: Record<string, unknown> | null): Focus | null {
 
 /** What BeeZilla's eyes say about a picture it just made. */
 export interface PictureCheck {
-  faces: Array<Focus & { who: string }>;
+  /** `looks`: which edge of the picture the face is turned to, when it is clearly turned. */
+  faces: Array<Focus & { who: string; looks?: "left" | "right" }>;
   /** The main subject, for a picture without a face. */
   main: Focus | null;
   /** "photo", "painting", "drawing" or "3d". */
@@ -2274,7 +2330,9 @@ export function cleanCheck(raw: Record<string, unknown> | null): PictureCheck {
   const box = (v: unknown) => cleanFocus(v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
   const faces = arr(r.faces).slice(0, 8).flatMap((x) => {
     const f = box(x);
-    return f && f.h >= 0.03 ? [{ ...f, who: str((x as Record<string, unknown>).who, 80) }] : [];
+    const said = (x as Record<string, unknown> | null)?.looks;
+    const looks: "left" | "right" | null = said === "left" || said === "right" ? said : null;
+    return f && f.h >= 0.03 ? [{ ...f, who: str((x as Record<string, unknown>).who, 80), ...(looks ? { looks } : {}) }] : [];
   });
   const main = box(r.main) ?? (faces.length ? null : cleanFocus(raw));
   const kind = /paint/i.test(String(r.kind)) ? "painting" : /draw|illustrat|cartoon|sketch/i.test(String(r.kind)) ? "drawing" : /3-?d|render|cgi/i.test(String(r.kind)) ? "3d" : /photo/i.test(String(r.kind)) ? "photo" : "";
@@ -2300,12 +2358,16 @@ export function aimAt(check: PictureCheck, shot: Pick<Shot, "focusWords" | "cast
 }
 
 /** Why a picture has to be made again, in words the picture maker is told; "" when it is fine. */
-export function pictureFault(check: PictureCheck, look: string, sheet = false): string {
+export function pictureFault(check: PictureCheck, look: string, sheet = false, placed: { sides?: Sides; people: ShotPerson[] } = { people: [] }): string {
   const why: string[] = [];
   if (photoLook(look) && (check.kind === "painting" || check.kind === "drawing" || check.kind === "3d")) {
     why.push(`it looks like ${check.kind === "3d" ? "a 3D render" : `a ${check.kind}`} and must be a real photograph`);
   }
   if (sheet && check.head === false) why.push("the separate, enlarged head is missing");
+  for (const p of placed.people) {
+    const side = placed.sides?.[p.id], face = check.faces.find((f) => nameIn(f.who, p.name));
+    if (side && face?.looks === side) why.push(`${p.name} looks ${side} and must be on the ${side}, looking ${across(side)}`);
+  }
   why.push(...check.faults);
   return why.join("; ").slice(0, 300);
 }
