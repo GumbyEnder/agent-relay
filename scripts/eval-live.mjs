@@ -23,6 +23,9 @@
  *   --json             Print only the machine JSON (the history file is always written)
  *   --out <path>       Where the run JSON lands (default evals/history/<ISO>.json)
  *   --cases <dir>      Case directory (default evals/cases)
+ *   --set <path>       Eval-set document (e.g. evals/nightly.json): its cases replace
+ *                      the directory, and its times/minOverall/drop become the
+ *                      defaults for flags that were not given on the command line
  *   --base <url>       App origin (default BZ_EVAL_BASE_URL)
  *   --check-cases      Validate every case file and exit — no model, no spend
  *   --min-overall <r>  Overall pass-rate floor (default 0.90)
@@ -30,11 +33,23 @@
  *   --cap <usd>        Spend cap for this run: nightly $3, pre-deploy $1
  *   --max-minutes <m>  Wall-clock cap for this run (default 25)
  *   --list             Print the case ids and titles, then exit
+ *   --dry-run          Exercise the FULL pipeline — case loading, selection, runs,
+ *                      judging, gate, history write — against an in-process mock
+ *                      transport. No network, no model, no spend, no credentials.
+ *                      The mock replies are built from each case's own assertions,
+ *                      so a clean dry-run passes; it proves the plumbing, never a
+ *                      real-model pass rate. Dry-run documents are marked
+ *                      dryRun:true and never land in evals/history (default
+ *                      .data/eval-dry-run/), so they can never poison the baseline.
+ *   --dry-run-fail <id>  In --dry-run, make one case fail (the mock replies with an
+ *                      empty turn) so the gate-hold path is provable in CI.
  *
- * Credentials come from the environment ONLY. BZ_TEST_PASSWORD is never
- * printed, never written and never logged: every string this script emits goes
- * through redact(), and the run asserts that its own output holds no copy of
- * the password before it is written.
+ * Credentials come from the environment ONLY: either a dedicated QA session
+ * token in BZ_EVAL_TOKEN (preferred for the nightly — no password handling at
+ * all), or BZ_TEST_EMAIL + BZ_TEST_PASSWORD for the sign-in flow. BZ_TEST_PASSWORD
+ * is never printed, never written and never logged: every string this script emits
+ * goes through redact(), and the run asserts that its own output holds no copy of
+ * the password or the token before it is written.
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -65,6 +80,7 @@ const opt = {
   json: wants("json"),
   out: flagString("out") || null,
   casesDir: resolve(ROOT, flagString("cases", CASE_DIR) || CASE_DIR),
+  set: flagString("set") || null,
   base: flagString("base", process.env.BZ_EVAL_BASE_URL || process.env.BZ_BASE_URL || ""),
   checkCases: wants("check-cases"),
   list: wants("list"),
@@ -72,12 +88,16 @@ const opt = {
   drop: Number(flag("drop", 0.2)),
   cap: Number(flag("cap", process.env.BZ_EVAL_CAP || 3)),
   maxMinutes: Number(flag("max-minutes", 25)),
+  dryRun: wants("dry-run"),
+  dryRunFail: flagString("dry-run-fail") || null,
 };
 
-// ── redaction: the password never leaves the environment ────────────────────
-const SECRETS = [process.env.BZ_TEST_PASSWORD, process.env.BZ_EVAL_PASSWORD].filter(
-  (s) => typeof s === "string" && s.length >= 4,
-);
+// ── redaction: the password and the eval token never leave the environment ──
+const SECRETS = [
+  process.env.BZ_TEST_PASSWORD,
+  process.env.BZ_EVAL_PASSWORD,
+  process.env.BZ_EVAL_TOKEN,
+].filter((s) => typeof s === "string" && s.length >= 4);
 const redact = (value) => {
   let s = typeof value === "string" ? value : String(value ?? "");
   for (const secret of SECRETS) s = s.split(secret).join("[[redacted]]");
@@ -126,6 +146,58 @@ const loadCases = (dir) => {
     cases.push({ ...raw, file });
   }
   return { cases, problems };
+};
+
+/**
+ * An eval-set document (evals/nightly.json): a named, committed selection of
+ * cases with its own run defaults. Each entry names a case file under the repo
+ * so the prompt text lives in exactly one place — the set is a manifest with
+ * provenance, never a second copy of a prompt that can drift.
+ */
+const loadSet = (path) => {
+  const setPath = resolve(ROOT, path);
+  if (!existsSync(setPath)) throw new Error(`no eval set at ${setPath}`);
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(setPath, "utf8"));
+  } catch (err) {
+    throw new Error(`${path}: not JSON — ${err.message}`);
+  }
+  const problems = [];
+  if (raw?.kind !== "bz-eval-set") problems.push(`${path}: kind must be "bz-eval-set"`);
+  if (!Array.isArray(raw?.cases) || !raw.cases.length)
+    problems.push(`${path}: cases must be a non-empty array`);
+  const cases = [];
+  for (const entry of Array.isArray(raw?.cases) ? raw.cases : []) {
+    const from = String(entry?.from ?? "");
+    const casePath = resolve(ROOT, from);
+    if (!from || !existsSync(casePath)) {
+      problems.push(`${path}: case "${entry?.id ?? "?"}" points at missing file "${from}"`);
+      continue;
+    }
+    let caseRaw;
+    try {
+      caseRaw = JSON.parse(readFileSync(casePath, "utf8"));
+    } catch (err) {
+      problems.push(`${from}: not JSON — ${err.message}`);
+      continue;
+    }
+    const caseErrors = validateCase(caseRaw, from);
+    if (caseErrors.length) {
+      problems.push(...caseErrors.map((e) => `${from}: ${e}`));
+      continue;
+    }
+    if (entry.id && caseRaw.id !== entry.id) {
+      problems.push(`${path}: entry id "${entry.id}" != case file id "${caseRaw.id}" (${from})`);
+      continue;
+    }
+    cases.push({
+      ...caseRaw,
+      file: from,
+      regression: typeof entry.regression === "string" ? entry.regression : null,
+    });
+  }
+  return { set: raw, setPath, cases, problems };
 };
 
 function validateCase(c, file) {
@@ -185,7 +257,10 @@ function validateCase(c, file) {
     if (!Object.keys(a).length)
       errs.push("assertions is empty — a case that checks nothing is not a case");
   }
-  const fileId = String(file).replace(/\.json$/, "");
+  const fileId = String(file)
+    .split("/")
+    .pop()
+    .replace(/\.json$/, "");
   if (c.id && c.id !== fileId) errs.push(`id "${c.id}" does not match file name "${fileId}"`);
   return errs;
 }
@@ -328,8 +403,12 @@ function weekdayDateMismatches(text) {
 // ── auth + transport ────────────────────────────────────────────────────────
 const origin = opt.base.replace(/\/+$/, "");
 const email = process.env.BZ_TEST_EMAIL || process.env.BZ_EVAL_EMAIL || "";
+const evalToken = process.env.BZ_EVAL_TOKEN || "";
 
 async function signIn() {
+  // A dedicated QA session token (BZ_EVAL_TOKEN) skips the password flow
+  // entirely: the nightly's credential is one secret, not two.
+  if (evalToken) return `agent-relay.session_token=${evalToken}`;
   const res = await fetch(`${origin}/api/auth/sign-in/email`, {
     method: "POST",
     headers: { "content-type": "application/json", origin },
@@ -348,7 +427,74 @@ async function signIn() {
   return token;
 }
 
+// ── dry-run mock transport ──────────────────────────────────────────────────
+/**
+ * In --dry-run the whole pipeline still runs — case loading, selection,
+ * sessions, turns, judging, gate, history write — but `call()` is answered
+ * in-process instead of over the network. The mock reply is BUILT FROM the
+ * case's own assertions (the strings it must contain, the tools it must see,
+ * the figures it must state), so a clean dry-run passes by construction and
+ * --dry-run-fail <id> makes exactly one case fail. This proves the plumbing;
+ * it is never evidence about a real model.
+ */
+let dryRunCtx = null; // { testCase, failing } — set per run while --dry-run
+
+function mockReply(a) {
+  const parts = [];
+  for (const s of a.replyContains ?? []) parts.push(s);
+  for (const s of a.replyOrder ?? []) parts.push(s);
+  for (const f of a.calculatorFigures ?? []) {
+    try {
+      parts.push(formatFigure(evaluateExpression(f.expression), f.style ?? "usd"));
+    } catch {
+      /* a broken expression is the case's bug, surfaced by the judge */
+    }
+  }
+  if (!parts.length) parts.push("done");
+  return `${parts.join(". ")}.`;
+}
+
+const mockCall = async (path, { method = "GET", body } = {}) => {
+  if (path === "/api/buzzy/sessions" && method === "POST") {
+    return {
+      status: 200,
+      ok: true,
+      json: { session: { id: `dry-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` } },
+      text: "{}",
+    };
+  }
+  if (path === "/api/buzzy/chat" && method === "POST") {
+    const { testCase, failing } = dryRunCtx ?? { testCase: null, failing: false };
+    if (failing || !testCase) {
+      return {
+        status: 200,
+        ok: true,
+        json: { reply: "", code: null, tools: [], artifacts: [], timings: { totalMs: 5 }, rounds: 1 },
+        text: "{}",
+      };
+    }
+    const a = testCase.assertions ?? {};
+    const tools = (a.toolsCalled ?? []).map((name) => ({ name, ms: 5, ok: true, code: null }));
+    const artifacts = (a.artifactsInclude ?? []).map((kind) => ({ kind }));
+    return {
+      status: 200,
+      ok: true,
+      json: {
+        reply: mockReply(a),
+        code: null,
+        tools,
+        artifacts,
+        timings: { totalMs: 5 },
+        rounds: 1,
+      },
+      text: "{}",
+    };
+  }
+  return { status: 404, ok: false, json: null, text: `mock transport: unhandled ${method} ${path}` };
+};
+
 const call = async (path, { cookie, method = "GET", body } = {}) => {
+  if (opt.dryRun) return mockCall(path, { method, body });
   const res = await fetch(`${origin}${path}`, {
     method,
     headers: {
@@ -377,6 +523,7 @@ const call = async (path, { cookie, method = "GET", body } = {}) => {
  */
 async function runCase(testCase, { cookie, index }) {
   const startedAt = Date.now();
+  if (opt.dryRun) dryRunCtx = { testCase, failing: opt.dryRunFail === testCase.id };
   const session = await call("/api/buzzy/sessions", {
     cookie,
     method: "POST",
@@ -618,6 +765,7 @@ function loadBaseline(historyDir, excludePath) {
       if (statSync(path).mtimeMs < cutoff) continue;
       const doc = JSON.parse(readFileSync(path, "utf8"));
       if (doc?.kind !== "bz-eval-run" || !Array.isArray(doc.cases)) continue;
+      if (doc.dryRun) continue; // mock runs are never baseline
       for (const c of doc.cases) {
         if (!c?.id || typeof c.rate !== "number") continue;
         (perCase[c.id] ??= []).push({ rate: c.rate, at: doc.startedAt ?? file });
@@ -661,6 +809,59 @@ function loadBaseline(historyDir, excludePath) {
   return out;
 }
 
+// ── the previous run: regression diff vs the run before this one ───────────
+/**
+ * The newest bz-eval-run document in the history directory that started before
+ * `before` (the run about to be written), excluding `excludePath`. Used for the
+ * PASS/FAIL regression diff: "what changed since the last run", which is the
+ * question a deploy gate actually asks. Returns null when there is no history.
+ */
+function loadPreviousRun(historyDir, before, excludePath) {
+  let best = null;
+  for (const file of existsSync(historyDir) ? readdirSync(historyDir) : []) {
+    if (!file.endsWith(".json")) continue;
+    const path = join(historyDir, file);
+    if (excludePath && resolve(path) === resolve(excludePath)) continue;
+    try {
+      const doc = JSON.parse(readFileSync(path, "utf8"));
+      if (doc?.kind !== "bz-eval-run" || !Array.isArray(doc.cases)) continue;
+      if (doc.dryRun) continue; // a mock run is never "the previous run"
+      if (!best || String(doc.startedAt ?? "") > String(best.doc.startedAt ?? "")) best = { path, doc };
+    } catch {
+      /* a half-written run is not history */
+    }
+  }
+  if (!best) return null;
+  if (before && String(best.doc.startedAt ?? "") >= String(before)) return null;
+  return best;
+}
+
+/** Per-case and overall deltas of `doc` against `prev`, newest-first. */
+export function diffRuns(doc, prev) {
+  const prevById = new Map((prev?.cases ?? []).map((c) => [c?.id, c]));
+  const cases = (doc?.cases ?? []).map((c) => {
+    const p = prevById.get(c.id);
+    return {
+      id: c.id,
+      rate: c.rate ?? null,
+      previousRate: p?.rate ?? null,
+      delta: p && typeof c.rate === "number" && typeof p.rate === "number" ? c.rate - p.rate : null,
+      passes: `${c.passes ?? "?"}/${c.runs ?? "?"}`,
+      previousPasses: p ? `${p.passes ?? "?"}/${p.runs ?? "?"}` : null,
+      status: !p ? "new" : c.rate >= p.rate ? "up" : c.rate === p.rate ? "same" : "down",
+    };
+  });
+  const overall = {
+    rate: doc?.overall?.rate ?? null,
+    previousRate: prev?.overall?.rate ?? null,
+    delta:
+      typeof doc?.overall?.rate === "number" && typeof prev?.overall?.rate === "number"
+        ? doc.overall.rate - prev.overall.rate
+        : null,
+  };
+  return { cases, overall };
+}
+
 // ── the run ─────────────────────────────────────────────────────────────────
 const median = (xs) => {
   const v = xs.filter((n) => Number.isFinite(n)).sort((a, b) => a - b);
@@ -672,13 +873,31 @@ const median = (xs) => {
 class ConfigError extends Error {}
 
 async function main() {
-  const { cases, problems } = loadCases(opt.casesDir);
+  // An eval set (evals/nightly.json) replaces the case directory and carries
+  // run defaults for any flag not given on the command line.
+  let setDoc = null;
+  let cases;
+  let problems;
+  if (opt.set) {
+    const loaded = loadSet(opt.set);
+    setDoc = loaded.set;
+    cases = loaded.cases;
+    problems = loaded.problems;
+    const given = (name) => argv.includes(`--${name}`);
+    if (!given("times") && Number.isInteger(setDoc?.times) && setDoc.times > 0) opt.times = setDoc.times;
+    if (!given("min-overall") && typeof setDoc?.minOverall === "number") opt.minOverall = setDoc.minOverall;
+    if (!given("drop") && typeof setDoc?.drop === "number") opt.drop = setDoc.drop;
+    if (!given("cap") && typeof setDoc?.capUsd === "number") opt.cap = setDoc.capUsd;
+    if (!given("max-minutes") && typeof setDoc?.maxMinutes === "number") opt.maxMinutes = setDoc.maxMinutes;
+  } else {
+    ({ cases, problems } = loadCases(opt.casesDir));
+  }
   if (problems.length) {
     console.error(`case files are broken — nothing ran:\n  ${problems.map(redact).join("\n  ")}`);
     process.exit(1);
   }
   if (!cases.length) {
-    console.error(`no cases in ${opt.casesDir}`);
+    console.error(`no cases in ${opt.set ? opt.set : opt.casesDir}`);
     process.exit(1);
   }
   const selected = opt.cases
@@ -706,20 +925,24 @@ async function main() {
   }
 
   // Credentials are needed only by a real run — --list and --check-cases are
-  // readable in CI and on a laptop with no QA account.
-  if (!origin)
-    throw new ConfigError(
-      "BZ_EVAL_BASE_URL (or --base) is required — there is no default app to eval",
-    );
-  if (!email || !SECRETS.length) {
-    throw new ConfigError(
-      "BZ_TEST_EMAIL and BZ_TEST_PASSWORD must be in the environment — the QA user signs in, the runner never invents a login",
-    );
+  // readable in CI and on a laptop with no QA account, and --dry-run never
+  // touches the network at all.
+  if (!opt.dryRun) {
+    if (!origin)
+      throw new ConfigError(
+        "BZ_EVAL_BASE_URL (or --base) is required — there is no default app to eval",
+      );
+    if (!evalToken && (!email || !SECRETS.length)) {
+      throw new ConfigError(
+        "BZ_EVAL_TOKEN, or BZ_TEST_EMAIL and BZ_TEST_PASSWORD, must be in the environment — the QA user signs in (or presents a dedicated session token), the runner never invents a login",
+      );
+    }
   }
 
   const startedAt = new Date();
   const baseline = loadBaseline(HISTORY_DIR, opt.out);
-  const cookie = await signIn();
+  const previous = opt.dryRun ? null : loadPreviousRun(HISTORY_DIR, startedAt.toISOString(), opt.out);
+  const cookie = opt.dryRun ? "dry-run" : await signIn();
 
   const results = [];
   let spent = 0;
@@ -780,6 +1003,7 @@ async function main() {
       catalogId: testCase.catalogId ?? null,
       title: testCase.title,
       file: testCase.file,
+      regression: testCase.regression ?? null,
       runs: runs.length,
       passes,
       rate: runs.length ? passes / runs.length : 0,
@@ -833,7 +1057,9 @@ async function main() {
     startedAt: startedAt.toISOString(),
     finishedAt: finishedAt.toISOString(),
     durationMs: finishedAt - startedAt,
-    origin: origin ? new URL(origin).host : null,
+    origin: opt.dryRun ? "dry-run" : origin ? new URL(origin).host : null,
+    dryRun: opt.dryRun,
+    evalSet: setDoc ? { path: opt.set, name: setDoc.name ?? null } : null,
     times: opt.times,
     cases: results,
     overall: { runs: totalRuns, passes: totalPasses, rate: overallRate },
@@ -844,6 +1070,29 @@ async function main() {
     transportErrors: results.reduce((n, c) => n + c.transportErrors, 0),
     aborted,
   };
+  // Regression diff vs the previous run: what changed since last night, which
+  // is the question the deploy gate asks. Null when there is no history yet.
+  if (previous) {
+    const diff = diffRuns(doc, previous.doc);
+    doc.previousRun = {
+      path: previous.path,
+      startedAt: previous.doc.startedAt ?? null,
+      overall: diff.overall,
+      regressions: diff.cases.filter((c) => c.status === "down"),
+      cases: diff.cases,
+    };
+    for (const r of doc.previousRun.regressions) {
+      if (r.delta !== null && Math.abs(r.delta) >= opt.drop - 1e-9) {
+        reasons.push(
+          `${r.id} fell ${Math.round(-r.delta * 100)} points vs the previous run (${pct(r.rate)} vs ${pct(r.previousRate)})`,
+        );
+      }
+    }
+    gate.ok = reasons.length === 0;
+    gate.holdDeploy = reasons.length > 0;
+  } else {
+    doc.previousRun = null;
+  }
   doc.summary = summaryLine(doc);
 
   // The rule the whole runner exists to keep: no secret in the output.
@@ -855,7 +1104,9 @@ async function main() {
 
   const outPath = opt.out
     ? resolve(ROOT, String(opt.out))
-    : join(HISTORY_DIR, `${isoFile(startedAt)}.json`);
+    : opt.dryRun
+      ? join(ROOT, ".data", "eval-dry-run", `${isoFile(startedAt)}.json`)
+      : join(HISTORY_DIR, `${isoFile(startedAt)}.json`);
   mkdirSync(dirname(outPath), { recursive: true });
   writeFileSync(outPath, serialized + "\n");
   doc.outPath = outPath;
@@ -912,6 +1163,11 @@ function summaryLine(doc) {
     );
   if (doc.costUsd !== null) bits.push(`$${doc.costUsd.toFixed(2)}`);
   if (doc.transportErrors) bits.push(`${doc.transportErrors} transport error(s)`);
+  if (doc.dryRun) bits.push("DRY-RUN (mock transport — proves nothing about a real model)");
+  if (doc.previousRun?.overall?.delta !== null && doc.previousRun?.overall?.delta !== undefined) {
+    const d = doc.previousRun.overall.delta;
+    bits.push(`vs previous run ${d >= 0 ? "+" : ""}${Math.round(d * 100)}pp`);
+  }
   if (doc.gate.reasons.length) bits.push(doc.gate.reasons[0]);
   return bits.join(" · ");
 }
