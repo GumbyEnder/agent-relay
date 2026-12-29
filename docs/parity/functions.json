@@ -95,8 +95,8 @@
       "name": "One nav — eight links, active state from the path",
       "owner": "buzzy",
       "state": "both",
-      "web": { "evidence": ["public/buzzy/nav.js", "public/buzzy/nav.css", "src/lib/buzzy/pages.nitro.ts", "public/buzzy/talk.html#bzNav"], "pages": ["talk", "index", "memory", "remember", "experts", "recipes", "wallet", "upload", "profile", "landing", "studio", "download"] },
-      "desktop": { "evidence": ["public/buzzy/nav.js", "public/buzzy/nav.css", "src/lib/buzzy/pages.nitro.ts"], "pages": ["talk", "index", "memory", "remember", "experts", "recipes", "wallet", "upload", "profile", "landing", "studio", "download"] },
+      "web": { "evidence": ["public/buzzy/nav.js", "public/buzzy/nav.css", "src/lib/buzzy/pages.nitro.ts", "public/buzzy/talk.html#bzNav"], "pages": ["talk", "library", "memory", "remember", "experts", "recipes", "wallet", "upload", "profile", "landing", "studio", "download"] },
+      "desktop": { "evidence": ["public/buzzy/nav.js", "public/buzzy/nav.css", "src/lib/buzzy/pages.nitro.ts#NAV_ROW", "public/buzzy/talk.html#bzNav", "desktop/smoke.mjs"], "pages": ["talk", "index", "memory", "remember", "experts", "recipes", "wallet", "upload", "profile", "landing", "studio", "download"] },
       "note": "CR-8: nav.js and nav.css are the website's bytes on both lines, and pages.nitro.ts writes NAV_ROW once per line — one row, not a lookalike per host."
     },
     {
@@ -104,7 +104,7 @@
       "name": "Library — documents, versions, export, approval gate",
       "owner": "buzzy",
       "state": "both",
-      "web": { "evidence": ["src/lib/buzzy/documents.ts", "src/lib/buzzy/paper.ts"], "pages": ["index"], "routes": ["/api/buzzy/documents", "/api/buzzy/jobs", "/api/buzzy/papers", "/api/buzzy/export", "/api/buzzy/review"] },
+      "web": { "evidence": ["src/lib/buzzy/documents.ts", "src/lib/buzzy/paper.ts"], "pages": ["library"], "routes": ["/api/buzzy/documents", "/api/buzzy/jobs", "/api/buzzy/papers", "/api/buzzy/export", "/api/buzzy/review"] },
       "desktop": { "evidence": ["src/lib/buzzy/documents.ts", "src/lib/buzzy/paper.ts"], "pages": ["index"], "routes": ["/api/buzzy/documents", "/api/buzzy/jobs", "/api/buzzy/papers", "/api/buzzy/export", "/api/buzzy/review"] },
       "note": "/buzzy/library serves index.html on both surfaces."
     },
@@ -205,7 +205,7 @@
       "owner": "buzzy",
       "state": "both",
       "web": { "evidence": ["src/lib/buzzy/search.ts", "src/lib/search-token.nitro.ts"], "routes": ["/api/buzzy/search", "/api/search-token"] },
-      "desktop": { "evidence": ["src/lib/buzzy/search.ts", "scripts/lib/search-keys.mjs"], "routes": ["/api/buzzy/search", "/api/buzzy/search-status"] },
+      "desktop": { "evidence": ["src/lib/buzzy/search.ts", "scripts/lib/search-keys.mjs"], "routes": ["/api/buzzy/search"] },
       "note": "Both can search; the desktop does it with OUR gateway token or its own Brave key. The cloud gateway route (/api/search) is web-only — declared separately."
     },
     {
@@ -256,7 +256,7 @@
       "owner": "buzzy",
       "state": "both",
       "web": { "evidence": ["src/lib/buzzy/music.ts", "src/lib/buzzy/studio.ts"], "pages": ["studio"], "routes": ["/api/buzzy/music", "/api/buzzy/studio"] },
-      "desktop": { "evidence": ["src/lib/buzzy/music.ts", "src/lib/buzzy/studio.ts"], "pages": ["studio"], "routes": ["/api/buzzy/music", "/api/buzzy/studio"] },
+      "desktop": { "evidence": ["src/lib/buzzy/music.ts", "src/lib/buzzy/studio.ts", "src/lib/buzzy/studio.nitro.ts"], "pages": ["studio"], "routes": ["/api/buzzy/music", "/api/buzzy/studio"] },
       "note": "Same plan/render/edit code and the same quota gate on both lines; the desktop spends our music quota through gatedMusic and stores audio in its local PGlite asset shelf (migration 0054_buzzy_music_edits)."
     },
     {
@@ -265,7 +265,7 @@
       "owner": "buzzy",
       "state": "both",
       "web": { "evidence": ["public/buzzy/download.html"], "pages": ["download"], "routes": [] },
-      "desktop": { "evidence": ["public/buzzy/download.html"], "pages": ["download"], "routes": [] },
+      "desktop": { "evidence": ["public/buzzy/download.html#bzNav"], "pages": ["download"], "routes": [] },
       "note": "The same page on both lines; it links the GitHub release feed, and the nav row names it on both surfaces so it cannot 404 from the header."
     },
     {

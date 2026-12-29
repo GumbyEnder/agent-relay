@@ -58,6 +58,37 @@ Tracked as issues, not as this document:
   `desktop/smoke.mjs` now follows every `#bzNav` href and fails if any answers
   non-200 or renders without the nav, so a link the row inherits from the website
   cannot 404 here unnoticed.
+- **CR-8, increment 3 (branch `cr8/increment-3-nav-sync`, awaiting stamp):** the raw
+  `public/buzzy/talk.html` now says what the served page says. The `<nav>` interior is
+  byte-identical to NAV_ROW in `src/lib/buzzy/pages.nitro.ts` (12 links + the blank
+  account link, "Honey", no `target="_blank"`), and the inline active-section script —
+  which sits OUTSIDE the replaced `<nav>` and is served verbatim — is web main's
+  segment-naming block byte for byte: the page's segment names its anchor and a link
+  that does not exist lights nothing. The old script defaulted every route it did not
+  name to Library. `desktop/smoke.mjs` check 9 evaluates the SERVED bytes (the inline
+  script and nav.js's own `section()`+toggle) against the served row with a stub DOM:
+  on the pre-fix packaged tree it fails with `lights ["library"] on /buzzy/studio`
+  (exit 1); on this tree smoke passes 9/9. Register: `nav.canonical` desktop evidence
+  pins `pages.nitro.ts#NAV_ROW` + the synced `talk.html#bzNav` + the smoke;
+  `generation.music` desktop evidence adds the `studio.nitro.ts` port;
+  `distribution.download` pins `download.html#bzNav`; the web `index.html` page claims
+  became `library` (web has `library.html`, no `index.html`) and the stale
+  `/api/buzzy/search-status` route claim is gone. Gate: 83 → 79 to resolve, zero
+  evidence contradictions; the remainder is the migration/route-family backlog plus
+  this machine's stale wine-install bundle line. Remaining raw-vs-web differences,
+  kept deliberately: web's row has an `Orchestrate` anchor (this line has no
+  `orchestrate.html`) and orders `Planner` after Recipes; this row orders it after
+  Download. No dead link was added for either.
+- **390px bar height, re-measured 2026-12-29** (`scripts/measure-390.mjs`, staged
+  build vs beezilla.net, 390×844): desktop header **222 px**, web **199 px** — a
+  **23 px** gap, and the nav row itself is identical (**70 px** both, 0 horizontal
+  overflow both). The Nov 23 diagnosis ("an extra header row") does not reproduce:
+  both headers stack the same three blocks (brand row, nav, company/account
+  cluster). The gap is page-level CSS drift in talk.html's header styling — desktop's
+  mascot renders 26 px vs web's 32 px, the nav sits 14 px lower, the cluster 10 px
+  lower, and the account link is 20 px vs 29 px (`scripts/probe-390-structure.mjs`
+  dumps the breakdown). Closing it means porting web main's talk.html header CSS —
+  larger surgery than the nav slice, so it is recorded here, not guessed at.
 
 ## Verifying
 

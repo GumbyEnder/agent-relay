@@ -25,6 +25,7 @@ import { request as httpRequest } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connect } from "node:net";
+import { runInNewContext } from "node:vm";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CANDIDATES = [
@@ -298,9 +299,82 @@ try {
   }
   console.log(`PASS  talk.html?job=abc -> 301 /buzzy/talk?job=abc (query carried; bare hop clean)`);
   ok++;
+
+  // CR-8 increment 3: the active-section script must bite. The served /buzzy/talk
+  // carries an inline script OUTSIDE the replaced <nav>, so it is served verbatim,
+  // and the deferred nav.js then recomputes the same state ("Active state from the
+  // path — the single implementation"). Both must light the anchor the path names.
+  // The old inline script defaulted every route it did not name to Library, so this
+  // evaluates the SERVED bytes — the inline script and nav.js's own section()+toggle
+  // — against the served row with a stub DOM (node:vm, no browser): on /buzzy/studio
+  // studio must be active and Library must not. On the pre-fix tree the inline
+  // script lights Library and this check fails.
+  const navJs = await get("/buzzy/nav.js");
+  if (navJs.status !== 200) fail(`/buzzy/nav.js -> ${navJs.status}`);
+  const inlineScript = talk.body.match(/<\/nav>\s*<script>([\s\S]*?)<\/script>/)?.[1];
+  if (!inlineScript) fail("the served /buzzy/talk carries no active-section script after the nav");
+  const navJsSource = (() => {
+    const js = navJs.body;
+    const s0 = js.indexOf("function section(pathname)");
+    if (s0 < 0) fail("nav.js no longer defines section(pathname)");
+    let depth = 0, s1 = -1;
+    for (let i = js.indexOf("{", s0); i < js.length; i++) {
+      if (js[i] === "{") depth++;
+      else if (js[i] === "}" && --depth === 0) { s1 = i + 1; break; }
+    }
+    if (s1 < 0) fail("nav.js section() braces do not close");
+    const t0 = js.indexOf("var active = section();");
+    const t1 = t0 < 0 ? -1 : js.indexOf("});", t0);
+    if (t0 < 0 || t1 < 0) fail("nav.js no longer carries the active-state toggle block");
+    return `${js.slice(s0, s1)}\n${js.slice(t0, t1 + 3)}`;
+  })();
+  const litIds = (links) => links.filter((l) => l.classList.contains("active")).map((l) => l.id);
+  const runScript = (scriptSrc, pathname) => {
+    const links = [...served.matchAll(/data-nav="([^"]+)"/g)].map((m) => {
+      const classes = new Set();
+      const attrs = { "data-nav": m[1] };
+      return {
+        id: m[1],
+        getAttribute: (n) => (n in attrs ? attrs[n] : null),
+        setAttribute: (n, v) => { attrs[n] = String(v); },
+        removeAttribute: (n) => { delete attrs[n]; },
+        classList: {
+          toggle: (c, on) => { if (on) classes.add(c); else classes.delete(c); },
+          contains: (c) => classes.has(c),
+        },
+      };
+    });
+    const document = {
+      querySelector: (sel) => {
+        const m = /^#bzNav a\[data-nav="([^"]+)"\]$/.exec(sel);
+        return m ? (links.find((l) => l.id === m[1]) ?? null) : null;
+      },
+      querySelectorAll: (sel) => (sel.includes("data-nav") ? links : []),
+    };
+    const nav = {
+      querySelectorAll: (sel) => (sel.includes("data-nav") ? links : []),
+      querySelector: (sel) => (sel === ".bz-more-btn" ? { classList: { toggle: () => {} }, style: {} } : null),
+    };
+    runInNewContext(scriptSrc, { location: { pathname }, document, nav });
+    return litIds(links);
+  };
+  const inlineStudio = runScript(inlineScript, "/buzzy/studio");
+  if (!inlineStudio.includes("studio") || inlineStudio.includes("library")) {
+    fail(`the served active-section script lights ${JSON.stringify(inlineStudio)} on /buzzy/studio, expected ["studio"]`);
+  }
+  const navStudio = runScript(navJsSource, "/buzzy/studio");
+  if (!navStudio.includes("studio") || navStudio.includes("library")) {
+    fail(`nav.js lights ${JSON.stringify(navStudio)} on /buzzy/studio, expected ["studio"]`);
+  }
+  const inlineTalk = runScript(inlineScript, "/buzzy/talk");
+  if (inlineTalk.length !== 1 || inlineTalk[0] !== "talk") {
+    fail(`the served active-section script lights ${JSON.stringify(inlineTalk)} on /buzzy/talk, expected ["talk"]`);
+  }
+  console.log("PASS  active-section script: /buzzy/studio lights studio (inline + nav.js), /buzzy/talk lights talk");
+  ok++;
 } catch (err) {
   fail(`threw: ${err?.message ?? err}`);
 }
 
-console.log(`\nsmoke: ${ok}/8 checks passed against ${APP}`);
+console.log(`\nsmoke: ${ok}/9 checks passed against ${APP}`);
 await stop(0);
