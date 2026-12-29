@@ -99,7 +99,7 @@ docker build --build-arg BZ_REQUIRE_PRIVATE=0 -t agent-relay .   # stubs, no pri
 # with gg: pass the same build arg through the build step (untested here — see the UNVERIFIED note above)
 ```
 
-**Persistent storage for uploads.** Chat pictures and generated files live in the database (`buzzy_assets` table), so they survive rebuilds as long as you run a real Postgres — the managed `db` resource on Gagarin, or the named `devboards_pg` volume in `docker compose`. Anything written to the container filesystem is ephemeral: point `BZ_FILES_DIR` (the BeeZilla file folder) at a mounted volume so uploads and files survive rebuilds — on Gagarin set `--volume` once at the first deploy (their docs: a volume is kept across restarts and is not restored by `gg rollback`); with plain Docker, mount a named volume, e.g. `-v devboards-files:/app/.files -e BZ_FILES_DIR=/app/.files`.
+**Persistent storage for uploads.** Chat pictures and generated files live in the database (`buzzy_assets` table — the upload handler writes the file bytes straight into Postgres), so they survive rebuilds as long as you run a real Postgres — the managed `db` resource on Gagarin, or the named `devboards_pg` volume in `docker compose`. There is **no disk volume to mount for uploads**: `BZ_FILES_DIR` only points the BeeZilla *desktop* folder at a location on the person's own computer, and that folder exists only in the local runtime (`BZ_RUNTIME=local`) — on a hosted deployment like Gagarin it has no effect, and anything written to the container filesystem stays ephemeral.
 
 Once the image builds and runs, the Gagarin-side flow is:
 
