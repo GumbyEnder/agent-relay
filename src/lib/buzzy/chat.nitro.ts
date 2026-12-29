@@ -207,7 +207,7 @@ import { ownerWordsFromJobData } from "./ownerWords";
 import { resolveActingAccount, guard, canPerform, denialReason, TEAM_ACTIONS, DELEGATABLE, authorize, type MemberRole } from "./team";
 import { STATEMENT_IDS, DEEPENING_IDS } from "./questions";
 import { createHash } from "node:crypto";
-import { transcribeAudio, transcribeFirst, formatFromContentType, ASR_MAX_BYTES, normalizeVocab } from "./asr";
+import { transcribeAudio, transcribeFirst, formatFromContentType, ASR_MAX_BYTES, normalizeVocab, transcribeErrorPayload } from "./asr";
 import {
   ASR_MAX_SECONDS,
   ASR_PER_IP_HOUR,
@@ -1243,21 +1243,17 @@ export default defineEventHandler(async (event) => {
       }
       return { ok: true, text: r.text, ms: r.ms, model: r.model };
     } catch (e) {
-      // Dec 29 incident: a gateway key at its spend limit answers with the
-      // provider's raw JSON. asr.ts classifies that into a person-facing
-      // sentence; answer with the outage code so the page can say whose side
-      // the problem is on instead of asking for a retry that cannot help.
-      const outage = !!(e as Error & { providerOutage?: boolean })?.providerOutage;
-      setResponseStatus(event, outage ? 503 : 502);
-      return {
-        ok: false,
-        error: outage
-          ? "Transcription is temporarily unavailable — the AI key has reached its spend limit. This is on BeeZilla's side, not yours; please try again later."
-          : e instanceof Error
-            ? e.message
-            : "transcription failed",
-        code: outage ? "provider_outage" : "transcribe_failed",
-      };
+      // Dec 29 incident (#20315): a gateway key at its spend limit answers
+      // with the provider's raw JSON, and the dictation line showed it
+      // verbatim. The raw exception message never goes out — asr.ts
+      // classifies the failure (outage / busy / invalid audio) into a
+      // person-facing sentence, and transcribeErrorPayload maps it to the
+      // status + code. Everything unclassified gets one fixed sentence; the
+      // detail stays in the log.
+      console.error("[buzzy/transcribe] failed:", e instanceof Error ? e.message : e);
+      const payload = transcribeErrorPayload(e);
+      setResponseStatus(event, payload.httpStatus);
+      return { ok: false, error: payload.error, code: payload.code };
     }
   }
 
