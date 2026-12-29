@@ -128,10 +128,11 @@ check(
 // honest exit, the "which picture?" answer for a 3D model: 11. Live voice makes it 12: a
 // reply the person talked over ends the turn there, and carries the id too. A count out loud (onBeat.ts)
 // is answered without an AI, or stopped before it begins: 14. Passing a job down to its own
-// board (passDown.ts) is one more: 15.
+// board (passDown.ts) is one more: 15. The provider spend-limit exit from abbe090a keeps the
+// person's typed text and carries the id too: 16.
 check(
-  (body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length === 15,
-  "all 15 early returns after the mint carry the sessionId",
+  (body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length === 16,
+  "all 16 early returns after the mint carry the sessionId",
   String((body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length),
 );
 check(
