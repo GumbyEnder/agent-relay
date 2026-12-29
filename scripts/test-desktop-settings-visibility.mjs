@@ -6,7 +6,10 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const html = readFileSync(new URL("../public/buzzy/settings.html", import.meta.url), "utf8");
-const url = "http://127.0.0.1/buzzy/settings.html";
+const updateLineJs = readFileSync(new URL("../public/buzzy/update-line.js", import.meta.url), "utf8");
+// The route settingsWindowFor() actually opens — the harness serves the local
+// files at it, so the page sees the same paths the packaged app does.
+const url = "http://127.0.0.1/buzzy/settings";
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined, headless: true });
 
 // Measure painted pixels to include parent opacity. Keep the image in memory.
@@ -55,7 +58,11 @@ try {
     const req = route.request();
     if (req.url() === url && req.isNavigationRequest() && req.method() === "GET")
       return route.fulfill({ contentType: "text/html; charset=utf-8", body: html });
-    errors.push("unexpected request: " + req.method());
+    // The page's one local asset: the update line module settings.html loads
+    // before its inline script. Served from the repo, never from the network.
+    if (req.url() === "http://127.0.0.1/buzzy/update-line.js" && req.method() === "GET")
+      return route.fulfill({ contentType: "text/javascript; charset=utf-8", body: updateLineJs });
+    errors.push("unexpected request: " + req.method() + " " + req.url());
     return route.abort();
   });
   const tab = async (selector, key = "Tab") => {
@@ -72,6 +79,13 @@ try {
     const overflow = await page.evaluate(() => [...document.querySelectorAll("main p, main .row, main input")]
       .filter(el => el.offsetWidth && el.scrollWidth > el.clientWidth + 1).map(el => el.id || el.className));
     assert.ok(await page.locator("#key").isDisabled());
+    // contrast() above had to scrollIntoView the note, and that scroll moved
+    // the browser's sequential-focus navigation start point to it — without a
+    // fresh navigation the first Tab below would skip the provider radios and
+    // land mid-section. Reloading restores the start point to the top of the
+    // document so the tab walk proves the real keyboard order from a clean state.
+    await page.goto(url);
+    await page.waitForFunction(() => document.getElementById("logs-path").textContent.startsWith("Log:"));
     await tab("#provider-beezilla");
     await tab("#connect-account");
     await tab("#search-key");

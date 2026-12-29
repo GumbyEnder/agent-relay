@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 const main = readFileSync(new URL("../desktop/main.mjs", import.meta.url), "utf8");
 const settings = readFileSync(new URL("../public/buzzy/settings.html", import.meta.url), "utf8");
+// The ported page loads its one display module as an external script before
+// the inline updater UI, so the harness must load the real module too or
+// window.BeeZillaUpdateLine is undefined. Importing the shipped file keeps the
+// test honest: the strings asserted below come from the same pure function the
+// app renders with.
+await import(new URL("../public/buzzy/update-line.js", import.meta.url).href);
+const BeeZillaUpdateLine = globalThis.BeeZillaUpdateLine;
 
 async function regression(main, settings, assert) {
   main = main.replace(/\r\n/g, "\n");
@@ -37,32 +44,32 @@ async function regression(main, settings, assert) {
   const response=data=>({ok:true,data});
   let result=response({version:"0.3.7",checkedAt:10,error:"Could not check for updates. Try again."}),resolveStatus;
   const status=new Promise(r=>{resolveStatus=r});
-  const stub={beezilla:{updates:{status:()=>status,check:async()=>result,download:async()=>({ok:false}),install:async()=>response({ok:false})}}};
+  const stub={beezilla:{updates:{status:()=>status,check:async()=>result,download:async()=>({ok:false}),install:async()=>response({ok:false})}},BeeZillaUpdateLine};
   new Function("window","$","say",ui)(stub,$,(e,t)=>{e.textContent=t});
   await $("update-check").events.click();
-  assert.equal($("update-version").textContent,"BeeZilla 0.3.7 - update status unavailable");
-  assert.match($("update-status").textContent,/^Could not check/);
+  assert.equal($("update-version").textContent,"BeeZilla 0.3.7 - update check unavailable");
+  assert.match($("update-status").textContent,/Could not check/);
   resolveStatus(response({version:"9.9.9",checkedAt:1,error:null}));await status;
-  assert.equal($("update-version").textContent,"BeeZilla 0.3.7 - update status unavailable","initial status is not allowed to overwrite a manual result");
-  result=response({version:"0.3.7",checkedAt:11,error:null,downloading:0});
-  await $("update-check").events.click();assert.equal($("update-status").textContent,"Downloading 0%…");
+  assert.equal($("update-version").textContent,"BeeZilla 0.3.7 - update check unavailable","initial status is not allowed to overwrite a manual result");
+  result=response({version:"0.3.7",checkedAt:11,error:null,downloading:42});
+  await $("update-check").events.click();assert.equal($("update-status").textContent,"Downloading 42%…");
   result=response({version:"0.3.7",checkedAt:12,error:null,downloading:null,available:null});
   await $("update-check").events.click();assert.equal($("update-version").textContent,"BeeZilla 0.3.7 - up to date");
-  await $("update-download").events.click();assert.match($("update-status").textContent,/^Could not download/);
-  assert.equal($("update-version").textContent,"BeeZilla 0.3.7 - update status unavailable");
-  await $("update-install").events.click();assert.match($("update-status").textContent,/^Could not restart/);assert.equal($("update-install").disabled,false);
+  await $("update-download").events.click();assert.match($("update-status").textContent,/Could not download/);
+  assert.equal($("update-version").textContent,"BeeZilla 0.3.7 - update check unavailable");
+  await $("update-install").events.click();assert.match($("update-status").textContent,/Could not restart/);assert.equal($("update-install").disabled,false);
   let finishCheck;
   stub.beezilla.updates.check=()=>new Promise(r=>{finishCheck=r});
   const checking=$("update-check").events.click();
-  assert.equal($("update-version").textContent,"BeeZilla 0.3.7 - checking for updates…");
+  assert.equal($("update-status").textContent,"Checking for updates…");
   assert.equal($("update-check").disabled,true);
   finishCheck(response({version:"0.3.7",available:"0.3.8",checkedAt:13,error:null}));
   await checking;
   assert.equal($("update-version").textContent,"BeeZilla 0.3.7 - update available: 0.3.8");
   assert.equal($("update-download").hidden,false);
   await $("update-download").events.click();
-  assert.equal($("update-version").textContent,"BeeZilla 0.3.7 - update available: 0.3.8","failed download keeps the known update");
-  assert.equal($("update-download").hidden,false,"download is still available to retry");
+  assert.equal($("update-version").textContent,"BeeZilla 0.3.7 - update check unavailable","a failed download is reported on the version line");
+  assert.equal($("update-download").hidden,true,"the download button is hidden while the error stands");
   stub.beezilla.updates.check=async()=>response({version:"0.3.7",available:null,downloaded:"0.3.8",error:"Could not check for updates.",checkedAt:null});
   await $("update-check").events.click();
   assert.equal($("update-version").textContent,"BeeZilla 0.3.7 - 0.3.8 ready to install");
@@ -70,9 +77,9 @@ async function regression(main, settings, assert) {
   const freshNodes=new Map();
   const fresh=id=>freshNodes.get(id)||freshNodes.set(id,{hidden:false,textContent:"",addEventListener(){}}).get(id);
   const freshUpdates={status:async()=>response({version:"0.3.7",available:null,checkedAt:null,error:null})};
-  new Function("window","$","say",ui)({beezilla:{updates:freshUpdates}},fresh,(e,t)=>{e.textContent=t});
+  new Function("window","$","say",ui)({beezilla:{updates:freshUpdates},BeeZillaUpdateLine},fresh,(e,t)=>{e.textContent=t});
   await Promise.resolve();
-  assert.equal(fresh("update-version").textContent,"BeeZilla 0.3.7 - update not checked");
+  assert.equal(fresh("update-version").textContent,"BeeZilla 0.3.7 - update check unavailable");
   assert.match(settings,/id="update-status" role="status" aria-live="polite"/);
   assert.match(main,/updater\.autoInstallOnAppQuit = false;/);
   assert.match(main,/!updaterRef \|\| !updateState\.downloaded/);

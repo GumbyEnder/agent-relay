@@ -18,12 +18,18 @@ function value(block, name) {
 }
 
 test("the desktop entry keeps local inference actions without pulling in site chrome", () => {
-  assert.match(desktop, /settingsWindowFor\([^\n]+\/buzzy\/settings\.html/);
+  // The desktop opens the /buzzy/settings route (settingsWindowFor in
+  // main.mjs), not the raw .html file — the route is what the owner gets.
+  assert.match(desktop, /settingsWindowFor\([^\n]+\/buzzy\/settings(?!\.html)/);
   const panel = settings.match(/<section id="inference">([\s\S]*?)<\/section>/)[1];
   for (const id of ["connect-account", "save-inference", "clear-inference"]) {
     assert.match(panel, new RegExp('<button\\b[^>]*\\bid="' + id + '"'));
   }
-  assert.doesNotMatch(settings, /<(?:link|script)\b[^>]*(?:href|src)=/i);
+  // Site chrome stays out: the page's one asset is this line's own
+  // update-line.js module (the single Settings display, #840/#289).
+  for (const ref of settings.matchAll(/<(?:link|script)\b[^>]*(?:href|src)=["']([^"']+)["']/gi)) {
+    assert.equal(ref[1], "/buzzy/update-line.js", "no site chrome — only the local update line script");
+  }
 });
 
 test("labelled buttons match hosted geometry, spacing and default accent", () => {

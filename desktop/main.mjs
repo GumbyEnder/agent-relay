@@ -872,7 +872,13 @@ async function installUpdater() {
     debug: () => {},
   };
   updater.autoDownload = false;
-  updater.autoInstallOnAppQuit = true;
+  // #785 (2e7eddfe): an ordinary quit never installs. The Settings line says
+  // "Downloaded. It installs when you press the button." and #289 asks for a
+  // prompt before install — autoInstallOnAppQuit=true would make the quit
+  // path the installer. The button (beezilla:update:install →
+  // quitAndInstall) is the only install path; the #289 pin in
+  // scripts/test-desktop-update-line.ts requires false here.
+  updater.autoInstallOnAppQuit = false;
   // Issue #289: the payload belongs under %APPDATA%\BeeZilla (the app's data
   // root), never in the install dir. electron-updater has no public knob for
   // the cache root — it joins <baseCachePath>/<updaterCacheDirName ||
@@ -925,10 +931,26 @@ async function installUpdater() {
     logLine(`[update] feed config unreadable: ${err?.message ?? err}`);
   }
   updater.on("update-available", (info) => {
+    // #785: a check that already timed out has told the owner "Could not
+    // check for updates." — its late answer must not clear that error and
+    // show the update as if the check had answered. The failure stands until
+    // a NEW check (which resets updateCheckLateEpoch) does. The error and
+    // download-progress events are deliberately NOT guarded: a dead download
+    // must still clear the stuck percentage (#785).
+    if (updateCheckLateEpoch !== 0) {
+      logLine(`[update] late ${info?.version} available — the check already timed out; the failure stands`);
+      return;
+    }
     updateState = { ...updateState, available: info?.version ?? null, error: null };
     logLine(`[update] ${info?.version} available (installed ${app.getVersion()})`);
   });
   updater.on("update-not-available", () => {
+    // #785: same guard — a late "up to date" from a timed-out check would
+    // stamp checkedAt and make the failed check look like it answered.
+    if (updateCheckLateEpoch !== 0) {
+      logLine("[update] late up-to-date answer — the check already timed out; the failure stands");
+      return;
+    }
     updateState = { ...updateState, available: null, checkedAt: Date.now() };
     logLine(`[update] up to date (${app.getVersion()})`);
   });
@@ -950,6 +972,10 @@ async function installUpdater() {
 
 function checkDesktopUpdates() {
   if (updateCheckPromise) return updateCheckPromise;
+  // A new check supersedes the previous one: the late-event window (#785)
+  // closes, and the epoch marks the answer that belongs to THIS check.
+  updateCheckEpoch += 1;
+  updateCheckLateEpoch = 0;
   updateState = { ...updateState, available: null, checkedAt: null, checking: true, error: null };
   updateCheckPromise = runDesktopUpdateCheck().finally(() => {
     updateState = { ...updateState, checking: false };
@@ -958,29 +984,51 @@ function checkDesktopUpdates() {
   return updateCheckPromise;
 }
 
+// The epoch guard behind #785's late-event protection. Declared between the
+// two functions on purpose: scripts/test-desktop-update-feedback.mjs slices
+// the source from "function checkDesktopUpdates()" to app.whenReady() and
+// runs it against a fake updater that emits no events, so the check owns its
+// success state inside that slice — while the event handlers in
+// installUpdater() read these same module-level bindings and drop a timed-out
+// check's late answer instead of letting it mask the failure.
+let updateCheckEpoch = 0;
+let updateCheckLateEpoch = 0;
+
 async function runDesktopUpdateCheck() {
   let timer;
+  const epoch = updateCheckEpoch;
   try {
     updaterRef ??= await installUpdater();
     if (!updaterRef) {
       updateState = { ...updateState, error: "Updates are unavailable in this build." };
       return;
     }
-    // Validate the answer and bound the wait. State is owned by the updater
-    // events above (#840/#289 architecture — the acceptance test pins them):
-    // update-available / update-not-available stamp `available` and `checkedAt`
-    // and write the version-pair log lines. A check that never answers reads as
-    // "no answer", and a late event cannot mask the failure: update-line.js
-    // ranks error above checkedAt, and the catch below nulls the stamp.
+    // Bound the wait and use THIS check's answer (#785). The updater events
+    // stay the live path for the version-pair log lines and the Settings
+    // display (#840/#289 architecture — the acceptance test pins them), but a
+    // check that never answers must not be resurrected by a late event: the
+    // race drops the late answer here, and updateCheckLateEpoch tells
+    // update-available / update-not-available to drop the same answer's
+    // events, so the failure stands until a NEW check answers. The write
+    // below is this check's authoritative state.
     const result = await Promise.race([
       updaterRef.checkForUpdates(),
       new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error("no answer within 25 s")), 25_000);
       }),
     ]);
+    if (epoch !== updateCheckEpoch) return; // superseded mid-flight; the newer check owns the state
     const available = result?.isUpdateAvailable === true ? result?.updateInfo?.version : null;
     if (result?.isUpdateAvailable !== false && !available) throw new Error("no usable update result");
+    // Authoritative state for THIS check. No log line here on purpose: the
+    // version-pair success lines belong to the #840/#289 event handlers above
+    // (pinned by #289's acceptance test), and a second line would double-log.
+    updateState = { ...updateState, available, checkedAt: Date.now(), error: null };
   } catch (err) {
+    if (epoch !== updateCheckEpoch) return; // a newer check owns the state now
+    // A timed-out check's late events are dropped from here on (#785); a
+    // failed check keeps its failure until the owner checks again.
+    if (err?.message === "no answer within 25 s") updateCheckLateEpoch = epoch;
     updateState = { ...updateState, available: null, checkedAt: null, error: "Could not check for updates. Try again." };
     logLine(`[update] check failed: ${err?.message ?? err}`);
   } finally {

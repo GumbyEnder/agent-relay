@@ -170,8 +170,8 @@ pin(
   /updater\.autoDownload\s*=\s*false/.test(mainSource),
 );
 pin(
-  "install is a button action: beezilla:update:install is the only quitAndInstall caller (autoInstallOnAppQuit=true only ever fires for a download the owner already asked for)",
-  /beezilla:update:install[\s\S]{0,400}quitAndInstall/.test(mainSource) && /updater\.autoInstallOnAppQuit\s*=\s*true/.test(mainSource),
+  "install is a button action: beezilla:update:install is the only quitAndInstall caller and autoInstallOnAppQuit stays false (#785: an ordinary quit never installs; #289 asks for a prompt, not a silent install on quit)",
+  /beezilla:update:install[\s\S]{0,400}quitAndInstall/.test(mainSource) && /updater\.autoInstallOnAppQuit\s*=\s*false/.test(mainSource),
 );
 pin(
   "main.mjs gates the prerelease channel on BZ_UPDATE_PRERELEASE, off by default (issue #289)",
