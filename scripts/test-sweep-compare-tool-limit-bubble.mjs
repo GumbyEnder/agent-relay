@@ -46,7 +46,7 @@ async function runFailure(data) {
   vm.createContext(c);
   vm.runInContext(slice, c);
   await c.sendChatMessage();
-  return { messages: c.chatState.messages, errorBox };
+  return { messages: c.chatState.messages, errorBox, input };
 }
 
 // The tool_limit failure: the sentence pendingToolError writes for the person
@@ -67,5 +67,19 @@ assert.equal(
 );
 assert.equal(r.errorBox.textContent, INTERNAL, "the internal text still reaches the chatError line");
 assert.ok(!r.messages.some((m) => m.content.includes("0xdeadbeef")), "no internal error text reaches the conversation");
+
+// Dec 29 incident: provider_outage earns the bubble on the same principle as
+// tool_limit — the server's reply is a person-facing sentence, and the generic
+// one tells the person to retry when retrying cannot help.
+const OUTAGE = "Our AI provider is out of budget right now — that's on BeeZilla's side, not yours.";
+r = await runFailure({ ok: false, code: "provider_outage", reply: OUTAGE, error: "Provider outage — the AI key has reached its spend limit.", context: null, slots: null });
+assert.equal(r.messages.at(-1).content, OUTAGE, "the provider_outage sentence is the bubble");
+assert.equal(r.errorBox.textContent, "Provider outage — the AI key has reached its spend limit.", "the outage detail stays on the chatError line");
+assert.ok(!r.messages.some((m) => m.content.includes("spend limit")), "provider internals stay out of the conversation");
+assert.equal(r.input.value, "compare these for me", "the typed message stays in the composer so it can be re-sent");
+
+// The generic failure still clears the composer — retention is outage-only.
+r = await runFailure({ ok: false, code: "empty_reply", error: INTERNAL, context: null, slots: null });
+assert.equal(r.input.value, "", "a generic failure does not touch the composer");
 
 console.log("PASS compare-tool-limit-bubble");

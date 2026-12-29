@@ -225,7 +225,21 @@ export async function transcribeAudio(
   const ms = Date.now() - started;
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
-    throw new Error(`transcription failed (${res.status}): ${detail.slice(0, 300)}`);
+    // Dec 29 incident: a gateway 402 body is raw provider JSON
+    // ({"status":402,"code":"key_spend_limit_reached",...}) and the dictation
+    // status line showed it verbatim. The raw body goes to the log only; what
+    // is thrown is a person-facing sentence, classified so the transcribe route
+    // can answer with the provider_outage code instead of a retry-it error.
+    console.error("[buzzy/asr] transcription failed:", res.status, detail.slice(0, 300));
+    const spendLimit =
+      res.status === 402 || /key_spend_limit_reached|spend limit/i.test(detail);
+    const err = new Error(
+      spendLimit
+        ? "Transcription is temporarily unavailable — the AI key has reached its spend limit."
+        : `Transcription failed (${res.status}).`,
+    );
+    (err as Error & { providerOutage?: boolean }).providerOutage = spendLimit;
+    throw err;
   }
   const data = (await res.json()) as {
     choices?: Array<{ message?: { content?: string } }>;

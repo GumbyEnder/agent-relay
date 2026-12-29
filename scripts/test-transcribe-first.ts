@@ -31,7 +31,10 @@ asked[0]!(null); asked[1]!("Stop.");
 assert.equal((await words).text, "Stop.");
 words = start(2);
 asked.forEach((answer) => answer(null));
-await assert.rejects(words, /^Error: transcription failed \(503\): busy$/);
+// Dec 29 incident: the raw provider body never reaches the message — asr.ts
+// classifies the failure into a person-facing sentence (503 busy is a plain
+// failure here; the 402 spend-limit sentence is asserted in the sweep test).
+await assert.rejects(words, /^Error: Transcription failed \(503\)\.$/);
 console.log("PASS one that fails is no failure, two that fail are one");
 
 words = start(1);

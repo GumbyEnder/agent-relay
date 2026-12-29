@@ -661,6 +661,21 @@ export function transportKind(err: unknown): LlmFailureKind | null {
 }
 
 /**
+ * True when the provider rejected the KEY's budget rather than the request —
+ * Dec 29 incident: a 402 `key_spend_limit_reached` from the gateway. Deliberately
+ * NOT a transportKind: retrying or falling back to another model cannot help
+ * while the key is capped, so this must fail fast like a 4xx — but the person
+ * gets told it is BeeZilla's side, not asked to check their model in Settings.
+ */
+export function isProviderSpendLimit(err: unknown): boolean {
+  if (err instanceof Error) {
+    const status = (err as Error & { status?: unknown }).status;
+    if (status === 402) return true;
+  }
+  return /key_spend_limit_reached|spend limit/i.test(err instanceof Error ? err.message : String(err ?? ""));
+}
+
+/**
  * A controller that ends when the clock runs out or the person leaves, each with
  * its OWN reason, so the retry rule can tell a slow provider (try the next model)
  * from an empty room (stop now). `rearm` restarts the clock, which is what a

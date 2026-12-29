@@ -1243,11 +1243,20 @@ export default defineEventHandler(async (event) => {
       }
       return { ok: true, text: r.text, ms: r.ms, model: r.model };
     } catch (e) {
-      setResponseStatus(event, 502);
+      // Dec 29 incident: a gateway key at its spend limit answers with the
+      // provider's raw JSON. asr.ts classifies that into a person-facing
+      // sentence; answer with the outage code so the page can say whose side
+      // the problem is on instead of asking for a retry that cannot help.
+      const outage = !!(e as Error & { providerOutage?: boolean })?.providerOutage;
+      setResponseStatus(event, outage ? 503 : 502);
       return {
         ok: false,
-        error: e instanceof Error ? e.message : "transcription failed",
-        code: "transcribe_failed",
+        error: outage
+          ? "Transcription is temporarily unavailable — the AI key has reached its spend limit. This is on BeeZilla's side, not yours; please try again later."
+          : e instanceof Error
+            ? e.message
+            : "transcription failed",
+        code: outage ? "provider_outage" : "transcribe_failed",
       };
     }
   }

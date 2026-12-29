@@ -17,7 +17,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { chatCompletion, chatCompletionFull, chatCompletionStream, resolveModel, resolveReasoningModel, CATALOG_IS_LOCAL, CATALOG_DEFAULT_PROVIDER, isEmptyCompletion, assistantToolCallsMessage, toolResultMessage, isTurnAborted, TurnAbortedError, personFacingLlmError, transportKind, turnTraceLine } from "./llm";
+import { chatCompletion, chatCompletionFull, chatCompletionStream, resolveModel, resolveReasoningModel, CATALOG_IS_LOCAL, CATALOG_DEFAULT_PROVIDER, isEmptyCompletion, assistantToolCallsMessage, toolResultMessage, isTurnAborted, TurnAbortedError, personFacingLlmError, transportKind, isProviderSpendLimit, turnTraceLine } from "./llm";
 import type { CallLedger, CallUsage, CompletionUsage, ChatTurnMessage, ToolCall } from "./llm";
 // CR-67 (#745): the turn's usage ledger context. Wrapping the whole turn is what makes
 // every model call inside it — the answer, the retries, the side calls — count against
@@ -6096,6 +6096,37 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
         sessionId: mintedSessionId ?? undefined,
         error: personFacingLlmError(err),
         code: "llm_error",
+        context: ctx,
+        slots: Object.keys(newlyExtracted).length ? newlyExtracted : undefined,
+      };
+    }
+    // Dec 29 incident: the gateway key hit its spend limit (402
+    // key_spend_limit_reached). A 4xx, but NOT a request fault — the refuse
+    // branch below tells the person to check their model in Settings and try
+    // again, and neither can help until BeeZilla tops the key up. Say whose
+    // side it is on, and let the client keep the message in the composer.
+    if (isProviderSpendLimit(err)) {
+      console.warn(
+        turnTraceLine("llm_failed", {
+          userId,
+          sessionId: turnSessionId,
+          jobId,
+          surface,
+          model: turnModel,
+          attemptId: req.attemptId ?? null,
+          kind: "spend_limit",
+          status: 402,
+          ms: Date.now() - turnStart,
+        }),
+      );
+      console.error("[buzzy/chat] provider spend limit reached:", err instanceof Error ? err.message : err);
+      return {
+        ok: false,
+        reply:
+          "Our AI provider is out of budget right now — that's on BeeZilla's side, not yours. Your message wasn't lost; it's still in your box, so you can send it again once we're back.",
+        sessionId: mintedSessionId ?? undefined,
+        error: "Provider outage — the AI key has reached its spend limit. Retrying won't help until BeeZilla tops it up.",
+        code: "provider_outage",
         context: ctx,
         slots: Object.keys(newlyExtracted).length ? newlyExtracted : undefined,
       };
