@@ -8843,7 +8843,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (!spoken && voice.beat && beatTyped(text)) { input.value = ""; return; }
       if (chatSendInFlight) return;
       chatSendInFlight = true;
-      if (window.bzTrack) window.bzTrack("chat_turn", { lane: spoken ? "voice" : "text" });
+      // typeof-guard: the send-guard sweep test runs this function in a bare vm context
+      // without window; analytics must never throw inside sendChatMessage.
+      if (typeof window !== "undefined" && window.bzTrack) window.bzTrack("chat_turn", { lane: spoken ? "voice" : "text" });
       if (voice.live) voice.live.busy(true);
       // Asked in writing to count out loud: a phone lets a page make sound only from a press, and this is it.
       else if (/breath|count/i.test(text) && typeof ensureAudio === "function") {
