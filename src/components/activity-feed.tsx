@@ -14,7 +14,7 @@ export function ActivityFeed({ events }: { events: MissionEvent[] }) {
             key={ev.id}
             className="border-b border-border/60 px-4 py-2.5 last:border-0"
           >
-            <p className="text-xs leading-relaxed text-fg">{ev.message}</p>
+            <p className="text-xs leading-relaxed text-fg">{ev.message.replace(/\\n/g, " ").replace(/\\r/g, " ")}</p>
             <p className="mt-1 text-[11px] text-fg-subtle tabular">
               <RelativeTime ts={ev.at} /> · {ev.kind.replace(/_/g, " ")}
             </p>

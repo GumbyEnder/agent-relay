@@ -50,6 +50,7 @@ export function BoardColumn({
    */
   hint?: string;
 }) {
+  const [doneLimit, setDoneLimit] = useState(20);
   const meta = COLUMNS.find((c) => c.id === columnId)!;
   const agentMap = Object.fromEntries(agents.map((a) => [a.id, a]));
   const [menuOpen, setMenuOpen] = useState(false);
@@ -246,7 +247,7 @@ export function BoardColumn({
           "flex min-h-[120px] flex-1 flex-col gap-2 overflow-y-auto px-1 pb-3 scrollbar-thin",
         )}
       >
-        {missions.map((m) => (
+        {(columnId === "done" ? missions.slice(0, doneLimit) : missions).map((m) => (
           <MissionCard
             key={m.id}
             mission={m}
@@ -276,6 +277,15 @@ export function BoardColumn({
             }
           />
         ))}
+        {columnId === "done" && missions.length > doneLimit && (
+          <button
+            type="button"
+            className="mt-1 w-full rounded border border-border py-2 text-xs text-fg-muted hover:bg-bg-subtle"
+            onClick={() => setDoneLimit((n) => n + 20)}
+          >
+            Load more ({missions.length - doneLimit} more)
+          </button>
+        )}
         {missions.length === 0 && (
           <button
             type="button"

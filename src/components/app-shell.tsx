@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { Toaster, toast } from "sonner";
 import { ActivityFeed } from "@/components/activity-feed";
+import { AgentFirstOverview } from "@/components/agent-first-overview";
 import { AdminPortal } from "@/components/admin-portal";
 import { AgentStrip } from "@/components/agent-strip";
 import { AgentProfilePanel } from "@/components/agent-profile-panel";
@@ -62,6 +63,7 @@ import { adminPublicUrl } from "@/lib/surface";
 import { listStaleMissions, DEFAULT_STALE_HEARTBEAT_MS } from "@/lib/stale-heartbeat";
 
 type MainView =
+  | "overview"
   | "board"
   | "live"
   | "calls"
@@ -72,6 +74,7 @@ type MainView =
   | "feedback";
 
 const VIEWS: { id: MainView; label: string; icon: typeof Activity }[] = [
+  { id: "overview", label: "Overview", icon: LayoutDashboard },
   { id: "board", label: "Board", icon: LayoutDashboard },
   { id: "live", label: "Live", icon: Activity },
   { id: "calls", label: "Calls", icon: MessageSquareWarning },
@@ -131,7 +134,9 @@ export function AppShell({
     createBoard,
     openMissionOnBoard,
     openUserProfile,
+    _hydrated,
   } = state;
+  const [opsFeedOpen, setOpsFeedOpen] = useState(false);
 
   const [mobileFeed, setMobileFeed] = useState(false);
   const [theme, setTheme] = useState<ThemeId>("dark");
@@ -191,6 +196,16 @@ export function AppShell({
   useEffect(() => {
     if (initialView) setMainView(initialView);
   }, [initialView, setMainView]);
+
+  // Opt-in preview flag: localStorage.setItem("ar.defaultOverview", "1") makes
+  // Overview the landing view; default remains the kanban (Missions).
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has("view") && window.location.pathname === "/" && localStorage.getItem("ar.defaultOverview") === "1") {
+      setMainView("overview");
+    }
+  }, [setMainView]);
 
   useEffect(() => {
     if (!initialProjectSlug) return;
@@ -441,6 +456,7 @@ export function AppShell({
         }}
       />
 
+      {mainView !== "overview" && (
       <header className="shrink-0 border-b border-border bg-bg-elevated/80 backdrop-blur-sm">
         <div className="flex flex-wrap items-center gap-3 px-3 py-3 sm:px-4">
           <div className="mr-auto flex min-w-0 items-center gap-3">
@@ -781,6 +797,7 @@ export function AppShell({
           </div>
         </div>
       </header>
+      )}
 
       {mainView === "board" && (
         <AgentStrip
@@ -799,6 +816,7 @@ export function AppShell({
       )}
 
       {/* Mobile board picker — rail is md+ only */}
+      {mainView !== "overview" && (
       <div className="flex items-center gap-2 border-b border-border px-3 py-2 md:hidden">
         <label className="shrink-0 text-[10px] font-medium uppercase tracking-wider text-fg-subtle">
           Board
@@ -836,9 +854,11 @@ export function AppShell({
           ))}
         </select>
       </div>
+      )}
 
       <div className="flex min-h-0 flex-1">
         {/* Board rail — switch only; create lives next to Mission in the header */}
+        {mainView !== "overview" && (
         <aside className="hidden w-44 shrink-0 flex-col border-r border-border bg-bg-elevated/30 md:flex lg:w-52">
           <div className="border-b border-border px-3 py-2.5 text-[10px] font-medium uppercase tracking-wider text-fg-subtle">
             Boards
@@ -912,15 +932,29 @@ export function AppShell({
                 </button>
               </li>
             ))}
-            {projects.length === 0 && (
+            {projects.length === 0 && !_hydrated && (
+              <li className="space-y-2 px-2 py-4 text-[11px] text-fg-subtle" aria-busy="true">
+                <div className="h-4 animate-pulse rounded bg-bg-subtle" />
+                <div className="h-4 w-3/4 animate-pulse rounded bg-bg-subtle" />
+              </li>
+            )}
+            {projects.length === 0 && _hydrated && (
               <li className="px-2 py-4 text-[11px] text-fg-subtle">
                 No boards yet. Use <span className="text-fg-muted">+ Board</span> in the header.
               </li>
             )}
           </ul>
         </aside>
+        )}
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {mainView === "overview" && (
+            <AgentFirstOverview
+              theme={theme === "light" ? "light" : "dark"}
+              onToggleTheme={() => onTheme(theme === "light" ? "dark" : "light")}
+              onSelectView={(v) => selectView(v)}
+            />
+          )}
           {mainView === "board" && firstAgentBoard ? (
             <FirstAgentWizard
               key={firstAgentBoard.id}
@@ -974,8 +1008,31 @@ export function AppShell({
                   ))}
                 </div>
               </main>
-              <aside className="hidden w-64 shrink-0 border-l border-border bg-bg-elevated/40 xl:block">
-                <ActivityFeed events={events} />
+              <aside className={opsFeedOpen ? "hidden w-64 shrink-0 border-l border-border bg-bg-elevated/40 xl:block" : "hidden w-11 shrink-0 border-l border-border bg-bg-elevated/40 xl:flex xl:flex-col xl:items-center xl:pt-3"}>
+                {opsFeedOpen ? (
+                  <div className="relative flex h-full flex-col">
+                    <button
+                      type="button"
+                      className="absolute right-2 top-3 z-10 rounded px-1.5 py-0.5 text-[11px] text-fg-subtle hover:bg-bg-subtle"
+                      onClick={() => setOpsFeedOpen(false)}
+                      aria-label="Collapse Ops feed"
+                    >
+                      Hide
+                    </button>
+                    <ActivityFeed events={events.filter((e) => e.kind !== "agent_registered")} />
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setOpsFeedOpen(true)}
+                    title="Show Ops feed"
+                    aria-label="Show Ops feed"
+                    className="text-[11px] text-fg-muted hover:text-fg"
+                    style={{ writingMode: "vertical-rl" }}
+                  >
+                    Ops feed ({events.filter((e) => e.kind !== "agent_registered").length})
+                  </button>
+                )}
               </aside>
             </div>
           )}
