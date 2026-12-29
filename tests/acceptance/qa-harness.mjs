@@ -95,11 +95,11 @@ const SCENARIOS = [
   {
     id: "QA-05",
     title: "Denial on reads, chat stamping, summary, mutations, search, file render/download and sharing",
-    automation: "auto",
+    automation: "partial",
     checksWhat:
       "Unauthenticated access to reads, search, method-gated mutations, the agent API and the session endpoint is denied (401/403/405/redirect); no session leak.",
-    deferred:
-      "Authenticated cross-account denial (a second account) for chat stamping, summary, mutations, file render/download and sharing requires human evidence: a two-account test transcript showing 403/404 denials and matching audit entries.",
+    humanEvidence:
+      "Authenticated cross-account denial (a second account) for chat stamping, summary, mutations, file render/download and sharing requires human evidence: a two-account test transcript showing 403/404 denials and matching audit entries. Until that evidence exists this scenario reports SKIP, not PASS.",
   },
   {
     id: "QA-06",
