@@ -207,7 +207,7 @@ import { ownerWordsFromJobData } from "./ownerWords";
 import { resolveActingAccount, guard, canPerform, denialReason, TEAM_ACTIONS, DELEGATABLE, authorize, type MemberRole } from "./team";
 import { STATEMENT_IDS, DEEPENING_IDS } from "./questions";
 import { createHash } from "node:crypto";
-import { transcribeAudio, transcribeFirst, formatFromContentType, ASR_MAX_BYTES, normalizeVocab } from "./asr";
+import { transcribeAudio, transcribeFirst, formatFromContentType, ASR_MAX_BYTES, normalizeVocab, transcribeErrorPayload } from "./asr";
 import {
   ASR_MAX_SECONDS,
   ASR_PER_IP_HOUR,
@@ -1243,12 +1243,17 @@ export default defineEventHandler(async (event) => {
       }
       return { ok: true, text: r.text, ms: r.ms, model: r.model };
     } catch (e) {
-      setResponseStatus(event, 502);
-      return {
-        ok: false,
-        error: e instanceof Error ? e.message : "transcription failed",
-        code: "transcribe_failed",
-      };
+      // Dec 29 incident (#20315): a gateway key at its spend limit answers
+      // with the provider's raw JSON, and the dictation line showed it
+      // verbatim. The raw exception message never goes out — asr.ts
+      // classifies the failure (outage / busy / invalid audio) into a
+      // person-facing sentence, and transcribeErrorPayload maps it to the
+      // status + code. Everything unclassified gets one fixed sentence; the
+      // detail stays in the log.
+      console.error("[buzzy/transcribe] failed:", e instanceof Error ? e.message : e);
+      const payload = transcribeErrorPayload(e);
+      setResponseStatus(event, payload.httpStatus);
+      return { ok: false, error: payload.error, code: payload.code };
     }
   }
 

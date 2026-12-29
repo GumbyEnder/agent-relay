@@ -31,7 +31,14 @@ asked[0]!(null); asked[1]!("Stop.");
 assert.equal((await words).text, "Stop.");
 words = start(2);
 asked.forEach((answer) => answer(null));
-await assert.rejects(words, /^Error: transcription failed \(503\): busy$/);
+// Dec 29 incident + #20315: the raw provider body never reaches the message —
+// asr.ts classifies the failure into a person-facing sentence (a 503 is an
+// outage: "not your side, try again in a moment"; the 402 spend-limit and 429
+// busy sentences are asserted in test-provider-error-classify.ts).
+await assert.rejects(
+  words,
+  /^Error: The transcription provider is having trouble right now — that's not your side\. Try again in a moment\.$/,
+);
 console.log("PASS one that fails is no failure, two that fail are one");
 
 words = start(1);

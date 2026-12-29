@@ -9118,6 +9118,21 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             input.disabled = true;
             document.getElementById("chatSend").disabled = true;
           }
+          // Dec 29 incident (#20315): provider fault — the reply promises the
+          // message "is still in your box", so make that true: keep the typed
+          // text in the composer (only if the person hasn't already re-typed
+          // something) so it can be re-sent. Outage (402 spend limit, 5xx,
+          // timeout, dropped connection), busy (429) and refusals all keep it:
+          // none of them is the person's fault, and none invalidates what they
+          // wrote. A generic failure still clears the box.
+          if (
+            (data.code === "provider_outage" ||
+              data.code === "provider_busy" ||
+              data.code === "provider_refused") &&
+            text &&
+            !input.value
+          )
+            input.value = text;
           if (data.slots) {
             Object.assign(chatState.slots, data.slots);
             renderSlotChecklist();
@@ -9132,10 +9147,20 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             // before finishing…"), so it is the one failure that earns the
             // bubble. Every other ok:false keeps the generic sentence — internal
             // error text belongs on the chatError line, never in the conversation.
+            // Dec 29 extension: the provider-fault codes earn the bubble too, on
+            // the same principle — the server's reply is a person-facing
+            // sentence, and the generic one tells the person to retry when
+            // retrying cannot help (#20315: outage, busy and refusals all
+            // qualify; a generic failure still gets only the generic line).
             content:
               data.code === "tool_limit" && data.error
                 ? data.error
-                : "Sorry about that — I couldn't process your message. Please try again.",
+                : (data.code === "provider_outage" ||
+                    data.code === "provider_busy" ||
+                    data.code === "provider_refused") &&
+                  data.reply
+                  ? data.reply
+                  : "Sorry about that — I couldn't process your message. Please try again.",
           });
           renderChatMessages();
           return;
