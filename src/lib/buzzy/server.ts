@@ -149,6 +149,7 @@ import { liveVoiceNote } from "./liveVoice";
 import { beatAfter, beatAfterNote, beatAsk, BEAT_CARE, BEAT_MAYBE, BEAT_UNSURE, beatDoubt, beatEnds, beatMentioned, beatNote, beatPromised, beatWritten, despair, DESPAIR_NOTE, mayBeUnwell, NEVER_COUNT_YOURSELF, onlyScared, speaksAgainst, toldOfThem, unwell, UNWELL_NOTE, type BeatNow, type BeatPlan } from "./onBeat";
 import { breathingIsFine } from "./beatCare";
 import { beatSet, type BeatEvent } from "./beatVoice";
+import { voiceShelf } from "./voiceShelf";
 import { offeredTools, offeredHiveTools, offeredToolNames, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
 import { checkToolArguments, argumentRepairMessage } from "./toolSchemas";
 import { planDates, asksForSchedule, todayLocalIso, type PlanStepInput } from "./planDates";
@@ -1053,7 +1054,7 @@ async function mayStart(req: ChatRequest, before: string[] = [], yes = false): P
  * words are made ready while the rest is answered, and the page gets them the moment that answer has ended.
  */
 function countNext(req: ChatRequest, plan: BeatPlan, may: Promise<boolean>, say: typeof voiceCompletion): () => Promise<void> {
-  const set = beatSet(plan, say, { voice: req.voiceName });
+  const set = beatSet(plan, say, { voice: req.voiceName, shelf: voiceShelf });
   set.catch(() => {});
   return async () => (await may) ? set.then((s) => { if (!req.speech?.signal?.aborted) req.onBeat!(s); }, (err) => noCount(req, err)) : undefined;
 }
@@ -1365,7 +1366,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     let read: Readout | null = null;
     try {
       if (speech && beat.lead) req.onBeat!({ says: beat.lead });
-      const set = await beatSet(beat, theirVoice.say, { voice: req.voiceName, speak: speech?.onAudio });
+      const set = await beatSet(beat, theirVoice.say, { voice: req.voiceName, speak: speech?.onAudio, shelf: voiceShelf });
       // "Stop" over the opening line: nothing starts. The words are kept for the next time.
       if (speech?.signal?.aborted) {
         step.done("You stopped it before it began");
@@ -4507,7 +4508,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       const promised = req.onBeat && !req.beatNow?.on && !breathing && !notCounted && !unwell(message) ? beatPromised(spoken.text, message) : null;
       next.maybe = undefined;
       if (promised && (maybe || (await mayStart(req, justBefore)))) {
-        beatReady = beatSet({ ...promised, lead: "" }, theirVoice.say, { voice: req.voiceName }).then(
+        beatReady = beatSet({ ...promised, lead: "" }, theirVoice.say, { voice: req.voiceName, shelf: voiceShelf }).then(
           (set) => { if (!req.speech?.signal?.aborted) req.onBeat!(set); },
           (err) => noCount(req, err),
         );

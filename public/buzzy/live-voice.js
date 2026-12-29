@@ -39,6 +39,15 @@
                            // count coming back through the speakers has less
     room: 900,             // …and after this much, in one go, the count makes room for it
     breath: 900,           // while it counts: a longer sound without any voice in it is a breath, and nobody is asked
+    tone: 60,              // while it counts: a sound with this much voice in it is a word
+    soon: [200, 320],      // while it counts, a word is asked about when this much of it is said…
+    over: 80,              // …and again after this much quiet, without waiting to see whether more comes
+    retry: 1000,           // …and, if no "stop" has come back this long after the word ended, the whole clip once more
+    hush: 160,             // a "stop" heard that early is believed after this much quiet…
+    rest: 320,             // …when no more than this was said after the piece that was asked about, the end of the same word
+    few: 1500,             // nobody needs longer than this to say it…
+    guesses: 7,            // …or more guesses than this
+    spare: 150,            // guesses for one count, so a room full of voices costs a cent at most
   };
   var VOICED = 0.5;        // how much a frame repeats itself, 0 to 1, for it to be a voice (Praat's own line is 0.45)
   var FLOOR_MIN = 0.012, FLOOR_MAX = 0.05, OVER_REPLY_MIN = 0.02, OVER_REPLY_MAX = 0.08;
@@ -60,6 +69,8 @@
   // "Stop" over BeeZilla's voice is done by stopping. It is not a message to answer.
   var HUSH = /^(?:(?:okay |ok |please )?(?:stop(?: talking| it)?|wait(?: wait)?|hold on|hang on|quiet|shh+|shush|pause|enough|that's enough|one (?:sec|second|moment|minute))(?: please| beezilla)?)$/;
   function isHush(text) { return HUSH.test(words(text).join(" ")); }
+  // The one word that can't wait for its pause: nothing but "stop".
+  var STOP = /^(?:(?:ok|okay|alright|no|now|and|please|wait|hey|oh|um|uh|beezilla) )*stop(?: (?:it|now|please|stop|thanks|thank you|beezilla))*$/;
 
   // How long a pause has to last before it ends the turn. A transcriber puts a full stop
   // after nearly anything, so the last word decides first.
@@ -107,7 +118,8 @@
 
   /**
    * host:
-   *   transcribe(samples, rate) → Promise<string>   "" when nothing was said; rejects on failure
+   *   transcribe(samples, rate, soon) → Promise<string>   "" when nothing was said; rejects on failure. `soon`: a guess in
+   *                             the middle of a word, asked for besides the real one
    *   send(text, heard)         → a turn starts; `heard` is where the last reply was cut off, or ""
    *   began(), dropped()        they started to speak; it came to nothing (a cough, a mm-hm)
    *   volume(0..1, count), hold(), resume()         the reply's sound; `count`: the loudness of the counting under it
@@ -129,6 +141,7 @@
     var counting = false;    // BeeZilla counts on the beat; `playing` is still only a reply
     var since = Infinity;    // ms since it stopped
     var along = false;       // the last words were counts: somebody counts along, or the room gives them back
+    var spare = 0, era = 0;  // guesses left for this count, and which count it is
     var floor = 0.004, overMin = OVER_REPLY_MIN, playedMs = 0;
     var ring = [], ringMs = 0, run = 0;
     var u = null;            // the utterance being said now
@@ -164,7 +177,13 @@
       u = { id: ++seq, chunks: ring, ms: ringMs, rate: 0, speech: run, quiet: 0, loudest: 0, over: playing,
             // while it counts: how much of it is a voice, and how much of that, in one go, can't be BeeZilla's own
             voiced: 0, theirs: 0, most: 0, cut: 0,
-            parts: [], now: "", text: "", version: 0, asked: -1, answered: -1, nowAt: -1, probed: false };
+            parts: [], now: "", text: "", version: 0, asked: -1, answered: -1, nowAt: -1, probed: false,
+            // while it counts: all that was said (nothing is ever taken off), and since the last gap; how loud it was a moment
+            // ago and at its loudest since that gap, and whether it is a word at all; whether a vowel is heard now, and how many
+            // have begun; how often it was guessed, how many answers heard "stop", and in how much of it, with how many vowels
+            // begun; whether that has been settled, and how much was said when the count ended with it
+            all: run, part: run, last: 0, peak: 0, word: false, vowel: false, vowels: 0, guesses: 0, mid: 0, retried: false,
+            stops: 0, stopAt: -1, stopVowels: 0, known: false, done: -1 };
       host.began();
       ring = []; ringMs = 0;
     }
@@ -177,13 +196,86 @@
       drop();
     }
 
+    /** All of it so far, in one piece. */
+    function clipped() {
+      var n = 0, i, at = 0;
+      for (i = 0; i < u.chunks.length; i++) n += u.chunks[i].length;
+      var clip = new Float32Array(n);
+      for (i = 0; i < u.chunks.length; i++) { clip.set(u.chunks[i], at); at += u.chunks[i].length; }
+      return clip;
+    }
+    // "Stop" while it counts. Waiting for the pause after it, and only then for the transcriber, lets two more counts be
+    // said (1.8 s on beezilla.net, 26 December 2026; the transcriber takes 0.8 to 2.7 s for one word). So a word is asked
+    // about while it is being said and again as it ends, and the first answer that is a plain "stop" counts. All the rest,
+    // "slower" too, waits for its pause as ever. Never while a reply is spoken over the count: that may be its own words.
+    function guess() {
+      if (!spare || u.over || u.all > T.few || u.guesses >= T.guesses || (along && u.most < 100)) return;
+      var mine = u, had = u.all, vowels = Math.max(1, u.vowels), now = era;   // ("st" has none yet: its vowel still comes)
+      u.guesses++; spare--;
+      host.transcribe(clipped(), u.rate, true).then(function (t) {
+        if (now !== era || !STOP.test(words(t).join(" "))) return;
+        mine.stops++;
+        if (had > mine.stopAt) { mine.stopAt = had; mine.stopVowels = vowels; }
+        guessed(mine);
+      }, function () { /* the same words are asked for at their pause */ });
+    }
+    /**
+     * The latency tail (#956): a guess answer can take seconds — median 1.5 s, and up to 6.8 s on beezilla.net,
+     * 28 December 2026 — and the count must not wait for the tail. About a second after the word has ended, with
+     * no "stop" back yet, the whole clip is asked for once more: one extra transcription per utterance, inside the
+     * same guesses and spare caps, and never while a reply is spoken over the count. An answer that is not a plain
+     * "stop" is ignored, so a later "stop" still counts, and what guessed() asks of an answer stands as ever.
+     */
+    function retry() {
+      if (!spare || u.over || u.all > T.few || u.guesses >= T.guesses || (along && u.most < 100) || u.retried) return;
+      var mine = u, had = u.all, vowels = Math.max(1, u.vowels), now = era;
+      u.guesses++; spare--; u.retried = true;
+      host.transcribe(clipped(), u.rate).then(function (t) {
+        if (now !== era || !STOP.test(words(t).join(" "))) return;
+        mine.stops++;
+        if (had > mine.stopAt) { mine.stopAt = had; mine.stopVowels = vowels; }
+        guessed(mine);
+      }, function () { /* the count goes on; what the pause asked for stands */ });
+    }
+    /**
+     * Is that "stop" all they said? The word has one vowel. When another one begins after it, that is another word, however short,
+     * and "stop saying hold" is somebody's wish for the count. Its "p", or a breath after it, has none. And is it a word at all?
+     * Transcribers make some out of breath now and then: without any voice in it, as in a whisper, two answers have to say so.
+     */
+    function guessed(it) {
+      if (!on || !counting || it.known || it.over || it.stopAt < 0 || it.quiet < T.hush) return;
+      if (it.all - it.stopAt > T.rest || it.vowels > it.stopVowels) return;
+      if (it.voiced < T.tone && it.stops < 2) return;
+      it.known = true;
+      host.counted("Stop.", true);
+      if (counting) return;
+      it.done = it.speech;
+      if (playing || held) stopReply();
+    }
+    /** One more frame of what they say while it counts, how long it was quiet before, and how much of a voice is in it: is it time for a guess? */
+    function listen(ms, rms, loud, gap, voice) {
+      // A breath is one long rush. A word has a voice in it, or a sound four times as loud as the moment before: the "t" of
+      // "stop", whose vowel can be too short to tell that it is one.
+      if (u.voiced >= T.tone || (loud && u.last && rms > 4 * u.last)) u.word = true;
+      u.last = Math.max(rms, 1e-4);
+      if (loud && gap >= T.hush) u.part = u.mid = u.peak = 0;
+      u.peak = Math.max(u.peak, rms);
+      // A vowel begins with a clear voice, a third as loud as the loudest moment or more, and lasts until the voice is gone. (In the
+      // middle of one "stop", as BeeZilla's voice says it, the measure falls to 0.37; the creak at its end is a sixth as loud. The next
+      // count, given back loudly by the speakers, can pass for one: then "stop" waits for its pause, as everything else does.)
+      if (u.vowel ? voice < 0.3 || rms < u.peak / 4 : voice >= VOICED && rms > u.peak / 3) { u.vowel = !u.vowel; if (u.vowel) u.vowels++; }
+      if (loud) {
+        u.all += ms; u.part += ms;
+        if (u.word && u.part >= T.soon[u.mid]) { u.mid++; guess(); }
+      } else if (u.word && gap < T.over && u.quiet >= T.over && u.all >= T.speech) guess();
+      // The tail: a second after the word, with no "stop" back, the whole clip is asked for once more.
+      else if (u.word && u.quiet >= T.retry && u.stopAt < 0 && u.all >= T.speech) retry();
+    }
+
     function ask() {
       var mine = u, version = u.version, part = null;
       var had = { cut: u.cut, chunks: u.chunks.length, ms: u.ms, speech: u.speech, voiced: u.voiced };
-      var n = 0, i;
-      for (i = 0; i < u.chunks.length; i++) n += u.chunks[i].length;
-      var clip = new Float32Array(n), at = 0;
-      for (i = 0; i < u.chunks.length; i++) { clip.set(u.chunks[i], at); at += u.chunks[i].length; }
+      var clip = clipped();
       var long = u.speech >= noWords;
       u.asked = version;
       if (u.ms > T.longClip) {
@@ -206,8 +298,9 @@
         if (!on || u !== mine || u.cut !== had.cut) return;
         failures++;
         // A lost connection doesn't end a count: it needs none.
-        var meant = !counting || u.most >= T.voice;
+        var meant = !counting || u.most >= T.voice, done = u.done >= 0 && u.speech - u.done <= T.rest;
         drop();
+        if (done) return;
         if (counting) { if (meant) host.say("I didn't catch that. Say it again?"); return; }
         if (failures >= 3) end("BeeZilla can't hear you right now. Live voice is off; typing still works.");
         else host.say("I didn't catch that. Say it again?");
@@ -234,6 +327,8 @@
       u.text = u.parts.map(function (p) { return p.text; }).concat(u.now).filter(Boolean).join(" ");
       if (!allIn()) { paint(); return; }   // still talking: a caption, not the turn yet
       if (!u.text) { noise(); return; }
+      u.known = true;
+      if (u.done >= 0 && STOP.test(words(u.text).join(" "))) { drop(); return; }   // done long ago, by a guess: no message, however late this comes
       if (u.over && (isEcho(u.text, host.said()) || (u.speech < T.hold && isEchoBit(u.text, host.said())))) { overMin = Math.min(OVER_REPLY_MAX, overMin * 1.6); drop(); return; }
       if ((playing || busy) && isGoOn(u.text) && !(playing && host.asking())) { drop(); return; }
       if (counting || since < T.after) {
@@ -324,14 +419,16 @@
       }
 
       u.chunks.push(samples); u.ms += ms;
+      var gap = u.quiet, voice = counting && loud ? voiced(samples, rate) : 0;
       if (loud) {
         u.speech += ms;
         if (u.quiet >= 250) u.theirs = 0;   // crumbs of an echo, one after each count, are not a sentence
-        if (counting && voiced(samples, rate) >= VOICED) { u.voiced += ms; if (!(host.sounding && host.sounding())) u.most = Math.max(u.most, u.theirs += ms); }
+        if (voice >= VOICED) { u.voiced += ms; if (!(host.sounding && host.sounding())) u.most = Math.max(u.most, u.theirs += ms); }
         u.loudest = Math.max(u.loudest, rms);
-        if (u.asked === u.version) u.version++;   // carried on: the words asked for are not all of them
+        if (u.asked === u.version) { u.version++; u.known = false; }   // carried on: the words asked for are not all of them
         u.quiet = 0;
       } else u.quiet += ms;
+      if (counting) { listen(ms, rms, loud, gap, voice); guessed(u); }
 
       if (counting) {
         // The beat is never held. A reply spoken over it is turned down, then silent; whether that ends it is for their
@@ -390,6 +487,7 @@
         if (!on || counting === yes) return;
         counting = yes; idle = 0;
         since = yes ? Infinity : 0; along = false;
+        if (yes) { spare = T.spare; era++; }
         // Whatever held the opening line lets go: from here on nothing stands still.
         if (yes && held) { held = false; host.resume(); }
         if (!yes) letGo();
@@ -415,7 +513,7 @@
       },
       muted: function () { return muted; },
       /** Another conversation is on screen now: nothing said for the old one goes into it. */
-      reset: function () { waiting = heard = ""; u = null; run = 0; host.dropped(); playing = false; held = false; ducked = hushed = false; paint(); },
+      reset: function () { waiting = heard = ""; u = null; run = 0; era++; host.dropped(); playing = false; held = false; ducked = hushed = false; paint(); },
       end: end,
       state: function () {
         return { on: on, muted: muted, playing: playing, busy: busy, counting: counting, held: held, ducked: ducked, waiting: waiting,

@@ -19,6 +19,9 @@
  *   GET  /api/buzzy/sessions        — list user's sessions (?companyId= scopes)
  *   POST /api/buzzy/sessions        — create a session
  *   PATCH /api/buzzy/sessions/:id   — rename session title
+ *   DELETE /api/buzzy/sessions/:id  — delete the conversation and everything inside it
+ *                                    (the job, documents, papers, video books and the
+ *                                    usage ledger survive — see deleteSession)
  *   POST /api/buzzy/sessions/:id/summary — generate AI summary
  *   POST /api/buzzy/papers          — read a dropped or pasted paper into proposed lines
  *   GET  /api/buzzy/papers          — latest paper on the active company (?companyId, ?jobId)
@@ -82,7 +85,7 @@ import { lockdownVoiceSays, saidLockdown, voiceAccountFor } from "./voiceAccount
 import { readBeatNow } from "./onBeat";
 import type { BeatEvent } from "./beatVoice";
 import { summarizeSessionNow } from "./sessions";
-import { AGENT_PARAM, listSessions, patchSession, pinFields } from "./sessionList";
+import { AGENT_PARAM, deleteSession, listSessions, patchSession, pinFields } from "./sessionList";
 import { publicCategories } from "./sessionCategories";
 import { readChatBody, ChatBodyTooLarge } from "./chatBody";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
@@ -209,7 +212,7 @@ import { ownerWordsFromJobData } from "./ownerWords";
 import { resolveActingAccount, guard, canPerform, denialReason, TEAM_ACTIONS, DELEGATABLE, authorize, type MemberRole } from "./team";
 import { STATEMENT_IDS, DEEPENING_IDS } from "./questions";
 import { createHash } from "node:crypto";
-import { transcribeAudio, formatFromContentType, ASR_MAX_BYTES, normalizeVocab } from "./asr";
+import { transcribeAudio, transcribeFirst, formatFromContentType, ASR_MAX_BYTES, normalizeVocab } from "./asr";
 import {
   ASR_MAX_SECONDS,
   ASR_PER_IP_HOUR,
@@ -1249,7 +1252,8 @@ export default defineEventHandler(async (event) => {
     // clip is a time-to-transcript number, so guesses are not recorded.
     const partial = queryValue(fullPath, "partial") === "1";
     try {
-      const r = await transcribeAudio(audio, format, vocab, hears.kind === "own" ? hears.account : undefined);
+      const account = hears.kind === "own" ? hears.account : undefined;
+      const r = await (partial ? transcribeAudio : transcribeFirst)(audio, format, vocab, account);
       // Time to transcript is a product number, not a log line. Recorded with
       // lane "asr" so ops can tell the browser recognizer apart from this path.
       if (!partial) {
@@ -7513,6 +7517,26 @@ export default defineEventHandler(async (event) => {
         ...pinFields(s),
       },
     };
+  }
+
+  // ── DELETE /api/buzzy/sessions/:id — delete a conversation (ownership enforced) ──────
+  // The conversation and everything that only exists inside it go; the job, its
+  // documents, papers, video books and the usage ledger survive (deleteSession).
+  // The receipt counts the rows removed, per table, like account deletion does.
+  const deleteMatch = path.match(/^\/api\/buzzy\/sessions\/([A-Za-z0-9_-]+)$/);
+  if (method === "DELETE" && deleteMatch) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    const deleted = await deleteSession(sql, { id: deleteMatch[1]!, userId: user.id });
+    if (!deleted) {
+      setResponseStatus(event, 404);
+      return { error: "session not found", code: "not_found" };
+    }
+    return { ok: true, deleted };
   }
 
   // ── POST /api/buzzy/sessions/:id/summary — one-line conversation label ──

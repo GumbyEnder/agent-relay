@@ -71,12 +71,13 @@ const ASR_USER_TEXT = "Transcribe the audio verbatim.";
 /**
  * Correct ASR text only, after silence filtering. Keep in sync with Talk's
  * brandName: require a Be/Bee prefix (not bare "Zil" or "Zilla"), allow the
- * heard "Bezella" and clipped "Beezill", and consume only an explicit .net or
- * spoken "dot net". Never retarget another host, email or longer word.
+ * heard "Bezella", clipped "Beezill" and misheard "Beezillic" (M-06 daily
+ * 2026-12-28), and consume only an explicit .net or spoken "dot net".
+ * Never retarget another host, email or longer word.
  */
 const brandFix = (text: string) =>
   text.replace(
-    /(^|[^\p{L}\p{M}\p{N}_@./-])(?:bee?[ \t-]?(?:zilla?|zila)|bee?zella)([ \t]+dot[ \t]+net|[ \t]*\.net)?(?![\p{L}\p{M}\p{N}_@-]|[ \t]*\.[\p{L}\p{N}]|[ \t]+dot[ \t]+\p{L})/giu,
+    /(^|[^\p{L}\p{M}\p{N}_@./-])(?:bee?[ \t-]?(?:zilla?|zila|zilli?[ck]?)|bee?zella)([ \t]+dot[ \t]+net|[ \t]*\.net)?(?![\p{L}\p{M}\p{N}_@-]|[ \t]*\.[\p{L}\p{N}]|[ \t]+dot[ \t]+\p{L})/giu,
     (_, before: string, domain?: string) => before + (domain ? "beezilla.net" : "BeeZilla"),
   );
 
@@ -259,6 +260,22 @@ export async function transcribeAudio(
     ms,
     model: ASR_MODEL,
   };
+}
+
+/** About eight seconds of what the pages record (16 kHz, 16 bit, mono). */
+const SHORT = 256 * 1024;
+
+/**
+ * The words of a clip somebody is waiting for: a short one is asked about twice at once, and the first answer counts. For a
+ * few words the transcriber takes 0.8 to 2.7 seconds, and which it will be is chance: half of the answers came within 1.4
+ * seconds and nine in ten within 2.7, but of two at once, within 1.1 and 1.5 (beezilla.net, 26 December 2026, 12 pairs). It
+ * doubles a cost of about a hundredth of a cent, next to the answer that follows. "Nothing was said" is an answer too: words made
+ * out of noise would be a turn that nobody took, which is worse than saying something again.
+ */
+export async function transcribeFirst(audio: Uint8Array, format: AsrFormat, vocab: string[] = [], account?: SpeechAccount): Promise<AsrResult> {
+  const one = () => transcribeAudio(audio, format, vocab, account);
+  if (audio.byteLength > SHORT) return one();
+  return Promise.any([one(), one()]).catch((err) => { throw err instanceof AggregateError ? err.errors[0] : err; });
 }
 
 /** Content-Type → format, for the client that posts a raw audio body. */
