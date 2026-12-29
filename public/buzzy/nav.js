@@ -101,9 +101,11 @@
         message: String((ev && ev.message) || "script error").slice(0, 500),
         source: ev && ev.filename ? ev.filename + ":" + (ev.lineno || 0) : location.pathname,
       }, MAX);
-      // Analytics copy: message only, truncated — never the diag log itself.
+      // Analytics copy: fixed category + error constructor name only. Never
+      // send message text — parse/runtime messages can echo user content
+      // (e.g. JSON.parse errors include the offending input).
       if (window.bzTrack) window.bzTrack("js_error", {
-        message: String((ev && ev.message) || "script error").slice(0, 120),
+        name: String((ev && ev.error && ev.error.name) || "Error").slice(0, 60),
         page: location.pathname,
       });
     });

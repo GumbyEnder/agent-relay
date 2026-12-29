@@ -351,9 +351,21 @@
           });
       }
 
+      // Analytics enters through bzT. The shared helpers (window.bzTrack)
+      // are injected just before </body>, so boot-synchronous code — the
+      // ?link=expired signal below — runs BEFORE they exist. Queue events
+      // then; the op snippet drains window.__bzPending once it defines
+      // bzTrack. Never throw: analytics must never take the page down.
+      function bzT(name, props) {
+        try {
+          if (typeof window.bzTrack === "function") { window.bzTrack(name, props || {}); return; }
+          (window.__bzPending = window.__bzPending || []).push([name, props || {}]);
+        } catch (e) {}
+      }
+
       function sendLink(addr, kind) {
         var t = begin();
-        if (window.bzTrack) window.bzTrack("magic_link_requested", { kind: kind });
+        bzT("magic_link_requested", { kind: kind });
         return api("POST", "/api/auth/sign-in/magic-link", {
           email: addr,
           callbackURL: afterLinkURL(),
@@ -363,10 +375,10 @@
           if (!live(t)) return;   // the visitor changed the email meanwhile
           if (tooMany(res)) return;
           if (!res.ok) {
-            if (window.bzTrack) window.bzTrack("login_failed", { method: "magic_link", reason: "send_failed" });
+            bzT("login_failed", { method: "magic_link", reason: "send_failed" });
             show("error", "We couldn't send the email. Try again."); return;
           }
-          if (window.bzTrack) window.bzTrack("magic_link_sent", { kind: kind });
+          bzT("magic_link_sent", { kind: kind });
           clearMsg();
           toSentStep(addr, kind);
         }).catch(function () {
@@ -408,7 +420,7 @@
             if (!live(t)) return;
             if (res.ok) {
               if (window.bzIdentify && res.data && res.data.user) window.bzIdentify(res.data.user.id);
-              if (window.bzTrack) window.bzTrack("login_success", { method: "password" });
+              bzT("login_success", { method: "password" });
               seedIdentity(res.data); signedIn(fromTimer); return;
             }
             if (password.value !== pass) return; // typed on meanwhile
@@ -431,7 +443,7 @@
               return;
             }
             lastWrong = pass;
-            if (window.bzTrack) window.bzTrack("login_failed", { method: "password", reason: "bad_password" });
+            bzT("login_failed", { method: "password", reason: "bad_password" });
             wrongPassword(true);
           })
           .catch(function () { if (live(t)) show("error", "Network problem. Try again."); })
@@ -558,7 +570,8 @@
       syncUrl();
 
       if (params.get("link") === "expired" || params.get("error")) {
-        if (window.bzTrack) window.bzTrack("login_failed", { method: "magic_link", reason: "link_expired" });
+        // Boot-synchronous: helpers aren't injected yet; bzT queues this.
+        bzT("login_failed", { method: "magic_link", reason: "link_expired" });
         show("error", "That link has expired or was already used. Put in your email to get a new one.");
       } else if (params.get("verified") === "1") {
         show("ok", "Email confirmed. Put in your email to sign in.");
@@ -574,7 +587,7 @@
             // verified: this is the only place a link sign-in is observable
             // (the click happened in the mail client, off our pages).
             if (window.bzIdentify) window.bzIdentify(session.user.id);
-            if (window.bzTrack) window.bzTrack("login_success", { method: "magic_link" });
+            bzT("login_success", { method: "magic_link" });
             if (!status.data.hasPassword) return toSetStep(session.user, false);
             if (status.data.canReplace) return toSetStep(session.user, true);
             enter();

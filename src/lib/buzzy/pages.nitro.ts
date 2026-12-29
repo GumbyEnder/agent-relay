@@ -53,6 +53,11 @@ const opSnippet = (host: string | undefined) =>
     // like op itself: analytics must never be able to take a page down.
     "window.bzTrack=function(n,p){try{if(typeof window.op==='function'){var q=p||{};q.app='web';window.op('track',n,q);}}catch(e){}};",
     "window.bzIdentify=function(id){try{if(typeof window.op==='function'&&id)window.op('identify',{profileId:String(id)});}catch(e){}};",
+    // Pages can fire events before this snippet runs (e.g. login.html's
+    // boot-time ?link=expired signal): they queue on window.__bzPending and
+    // we drain into bzTrack now that it exists. The op proxy buffers calls
+    // until op1.js loads, so nothing is lost below either.
+    "var bzP=window.__bzPending||[];window.__bzPending=[];for(var bzI=0;bzI<bzP.length;bzI++){try{window.bzTrack(bzP[bzI][0],bzP[bzI][1]);}catch(e){}}",
     "})();",
     "</script>",
     '<script src="https://openpanel.dev/op1.js" defer async></script>',
