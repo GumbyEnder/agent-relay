@@ -18,7 +18,7 @@ import { RuntimeSupervisor } from "./supervisor.mjs";
 import { ROOT, runtimeLib } from "./paths.mjs";
 import { installLogging, logLine, logPaths } from "./logger.mjs";
 import { connectAccount } from "./connect.mjs";
-import { updateGuard } from "./update-guard.mjs";
+import { updateGuard, applyUpdateEvent } from "./update-guard.mjs";
 
 // FIRST, before anything that can throw. 0.2.0 died at module-link time and left
 // no trace anywhere; every launch now writes a session block to
@@ -223,12 +223,21 @@ function registerSettingsIpc() {
     ipcMain.handle("beezilla:update:status", wrap(() => ({ version: app.getVersion(), ...updateState })));
     ipcMain.handle("beezilla:update:check", wrap(async () => {
       if (!updaterRef) updaterRef = await installUpdater();
-      else await updaterRef.checkForUpdates().catch((err) => logLine(`[update] check failed: ${err?.message ?? err}`));
+      else await checkForUpdatesTracked(updaterRef);
       return { version: app.getVersion(), ...updateState };
     }));
     ipcMain.handle("beezilla:update:download", wrap(async () => {
       if (!updaterRef) return { ok: false, error: "updates are not available on this build" };
-      await updaterRef.downloadUpdate();
+      try {
+        await updaterRef.downloadUpdate();
+      } catch (err) {
+        // The owner pressed a button; an unreported rejection here reads as
+        // "clicked, nothing happened" forever.
+        const msg = err?.message ?? String(err);
+        updateState = applyUpdateEvent(updateState, "error", msg);
+        logLine(`[update] download failed: ${msg}`);
+        return { ok: false, error: msg, version: app.getVersion(), ...updateState };
+      }
       return { version: app.getVersion(), ...updateState };
     }));
     ipcMain.handle("beezilla:update:install", wrap(async () => {
@@ -274,6 +283,27 @@ function registerSettingsIpc() {
 // touch threw ReferenceError inside a promise — silently, because nothing logged.
 let updateState = { available: null, downloaded: null, downloading: null, error: null, checkedAt: null };
 let updaterRef = null;
+
+/**
+ * One doorway for every "check now" path (boot aside — see installUpdater,
+ * which needs the 25 s race). Starting a check clears the previous result's
+ * error FIRST, so a manual retry that succeeds reports success instead of the
+ * attempt before it ("reset the previous error on each check", #969 review).
+ * Returns false when the check failed, so a manual entry can SAY it failed
+ * instead of falling silently onto the "up to date" / nothing branch.
+ */
+async function checkForUpdatesTracked(updater) {
+  updateState = applyUpdateEvent(updateState, "check-started");
+  try {
+    await updater.checkForUpdates();
+    return true;
+  } catch (err) {
+    const msg = err?.message ?? String(err);
+    updateState = applyUpdateEvent(updateState, "error", msg);
+    logLine(`[update] check failed: ${msg}`);
+    return false;
+  }
+}
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -322,10 +352,7 @@ function installMenu() {
                 });
                 return;
               }
-              await updaterRef.checkForUpdates().catch((err) => {
-                logLine(`[update] manual check failed: ${err?.message ?? err}`);
-                return null;
-              });
+              await checkForUpdatesTracked(updaterRef);
               if (updateState.available) {
                 void dialog
                   .showMessageBox(mainWindow ?? undefined, {
@@ -338,9 +365,32 @@ function installMenu() {
                     cancelId: 1,
                   })
                   .then(({ response }) => {
-                    if (response === 0) void updaterRef?.downloadUpdate();
+                    if (response !== 0) return;
+                    // downloadUpdate() rejects on feed/pipe failures — an
+                    // ignored rejection here was the classic "clicked Download,
+                    // nothing happened, forever" report.
+                    updaterRef?.downloadUpdate().catch((err) => {
+                      const msg = err?.message ?? String(err);
+                      updateState = applyUpdateEvent(updateState, "error", msg);
+                      logLine(`[update] download failed: ${msg}`);
+                      void dialog.showMessageBox(mainWindow ?? undefined, {
+                        type: "warning",
+                        title: "BeeZilla update",
+                        message: "The update download failed.",
+                        detail: `${msg}\nNothing was installed or changed. The log has the details — retry from this menu once the cause is fixed.`,
+                      });
+                    });
                   });
-              } else if (!updateState.error) {
+              } else if (updateState.error) {
+                // A manual check that FAILED used to fall out the bottom and
+                // show nothing — the click that silently did nothing.
+                void dialog.showMessageBox(mainWindow ?? undefined, {
+                  type: "warning",
+                  title: "BeeZilla updates",
+                  message: "Could not check for updates.",
+                  detail: `${updateState.error}\nThe log has the details.`,
+                });
+              } else {
                 void dialog.showMessageBox(mainWindow ?? undefined, {
                   type: "info",
                   title: "BeeZilla updates",
@@ -900,34 +950,45 @@ async function installUpdater() {
     logLine(`[update] feed config unreadable: ${err?.message ?? err}`);
   }
   updater.on("update-available", (info) => {
-    updateState = { ...updateState, available: info?.version ?? null, error: null };
+    updateState = applyUpdateEvent(updateState, "update-available", info?.version ?? null);
     logLine(`[update] ${info?.version} available (installed ${app.getVersion()})`);
   });
   updater.on("update-not-available", () => {
-    updateState = { ...updateState, available: null, checkedAt: Date.now() };
+    // Used to stamp checkedAt WITHOUT clearing error — one failed check
+    // (a DNS blip, the 25 s timeout) then ghosted "update check unavailable"
+    // over every later clean answer, forever.
+    updateState = applyUpdateEvent(updateState, "update-not-available", Date.now());
     logLine(`[update] up to date (${app.getVersion()})`);
   });
   updater.on("download-progress", (p) => {
-    updateState = { ...updateState, downloading: Math.round(p?.percent ?? 0) };
+    updateState = applyUpdateEvent(updateState, "download-progress", p?.percent ?? 0);
   });
   updater.on("update-downloaded", (info) => {
-    updateState = { ...updateState, downloaded: info?.version ?? null, downloading: null };
+    updateState = applyUpdateEvent(updateState, "update-downloaded", info?.version ?? null);
     logLine(`[update] ${info?.version} downloaded — waiting for the owner`);
   });
   updater.on("error", (err) => {
-    updateState = { ...updateState, error: String(err?.message ?? err) };
+    updateState = applyUpdateEvent(updateState, "error", err?.message ?? err);
     logLine(`[update] error: ${err?.message ?? err}`);
   });
   try {
+    updateState = applyUpdateEvent(updateState, "check-started");
     // Bound the whole check: a check that never answers must read as "no answer",
     // not as "fine".
     await Promise.race([
       updater.checkForUpdates(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("no answer within 25 s")), 25_000)),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("no answer within 25 s")), 25_000),
+      ),
     ]);
     logLine(`[update] check finished (state ${JSON.stringify(updateState)})`);
   } catch (err) {
-    logLine(`[update] check failed: ${err?.message ?? err}`);
+    // A failed BOOT check used to be log-only: status stayed "not checked yet"
+    // while the renderer menu then answered "up to date" from stale state.
+    // Fail loudly in state so every surface reads the truth.
+    const msg = err?.message ?? String(err);
+    updateState = applyUpdateEvent(updateState, "error", msg);
+    logLine(`[update] check failed (continuing): ${msg}`);
   }
   return updater;
 }

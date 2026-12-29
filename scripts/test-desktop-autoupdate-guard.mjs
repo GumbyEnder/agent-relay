@@ -82,7 +82,7 @@ const releaseSrc = read("../desktop/release.mjs");
 const settingsSrc = read("../public/buzzy/settings.html");
 
 // main.mjs
-check("main.mjs imports updateGuard", /import \{ updateGuard \} from "\.\/update-guard\.mjs"/.test(mainSrc));
+check("main.mjs imports updateGuard", /import \{[^}]*updateGuard[^}]*\} from "\.\/update-guard\.mjs"/.test(mainSrc));
 check("main.mjs consults the guard before installing the updater", /updateGuard\(\{ isPackaged: app\.isPackaged \}\)/.test(mainSrc));
 check("main.mjs checks for updates on boot (non-blocking, after the window)", /installUpdater\(\)\.then/.test(mainSrc));
 check("main.mjs never auto-downloads (owner decides)", /updater\.autoDownload = false/.test(mainSrc));

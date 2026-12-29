@@ -33,3 +33,42 @@ export function updateGuard({ isPackaged, env = process.env } = {}) {
   }
   return { enabled: true, reason: null };
 }
+
+/**
+ * The updater's state transitions, as a pure function over
+ * { available, downloaded, downloading, error, checkedAt } — the same shape
+ * main.mjs publishes over `beezilla:update:status`.
+ *
+ * Extracted so the "stale error" bug can never come back: before this, each
+ * event listener patched updateState by hand, and `update-not-available`
+ * never cleared `error` — one failed check (a DNS blip, the 25 s timeout)
+ * ghosted "update check unavailable" over every LATER clean answer, until
+ * something happened to fail again. Errors also survived across check
+ * attempts, so a manual retry that succeeded still reported the old failure.
+ *
+ * The rules, in one place:
+ *   - starting a check clears the previous error (a new answer is coming);
+ *   - a definitive answer (available / not-available / downloaded) clears it;
+ *   - only a NEW error sets it.
+ *
+ * No I/O, no Electron import: like updateGuard above, this ships inside
+ * app.asar and the hermetic tests import it directly.
+ */
+export function applyUpdateEvent(state, event, value) {
+  switch (event) {
+    case "check-started":
+      return { ...state, error: null };
+    case "update-available":
+      return { ...state, available: value ?? null, error: null };
+    case "update-not-available":
+      return { ...state, available: null, error: null, checkedAt: value ?? Date.now() };
+    case "download-progress":
+      return { ...state, downloading: Math.round(value ?? 0) };
+    case "update-downloaded":
+      return { ...state, downloaded: value ?? null, downloading: null, error: null };
+    case "error":
+      return { ...state, error: value instanceof Error ? value.message : String(value ?? "unknown update error") };
+    default:
+      return state;
+  }
+}
