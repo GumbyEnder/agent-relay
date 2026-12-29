@@ -930,43 +930,12 @@ async function installUpdater() {
   } catch (err) {
     logLine(`[update] feed config unreadable: ${err?.message ?? err}`);
   }
-  updater.on("update-available", (info) => {
-    // #785: a check that already timed out has told the owner "Could not
-    // check for updates." — its late answer must not clear that error and
-    // show the update as if the check had answered. The failure stands until
-    // a NEW check (which resets updateCheckLateEpoch) does. The error and
-    // download-progress events are deliberately NOT guarded: a dead download
-    // must still clear the stuck percentage (#785).
-    if (updateCheckLateEpoch !== 0) {
-      logLine(`[update] late ${info?.version} available — the check already timed out; the failure stands`);
-      return;
-    }
-    updateState = { ...updateState, available: info?.version ?? null, error: null };
-    logLine(`[update] ${info?.version} available (installed ${app.getVersion()})`);
-  });
-  updater.on("update-not-available", () => {
-    // #785: same guard — a late "up to date" from a timed-out check would
-    // stamp checkedAt and make the failed check look like it answered.
-    if (updateCheckLateEpoch !== 0) {
-      logLine("[update] late up-to-date answer — the check already timed out; the failure stands");
-      return;
-    }
-    updateState = { ...updateState, available: null, checkedAt: Date.now() };
-    logLine(`[update] up to date (${app.getVersion()})`);
-  });
-  updater.on("download-progress", (p) => {
-    updateState = { ...updateState, downloading: Math.round(p?.percent ?? 0) };
-  });
-  updater.on("update-downloaded", (info) => {
-    updateState = { ...updateState, downloaded: info?.version ?? null, downloading: null, error: null };
-    logLine(`[update] ${info?.version} downloaded (installed ${app.getVersion()}) — waiting for the owner`);
-  });
-  updater.on("error", (err) => {
-    // A dead download must not leave the percentage stuck on the line (#785),
-    // and the error itself lands in state so Settings can say so (#840/#289).
-    updateState = { ...updateState, downloading: null, error: String(err?.message ?? err) };
-    logLine(`[update] error: ${err?.message ?? err}`);
-  });
+  // #20226: the event handlers live in installUpdateEvents() below, installed
+  // once here when the updater is created. The check-phase events only log —
+  // each check's own result in runDesktopUpdateCheck() is the sole writer of
+  // available/checkedAt — while the download events keep #785/#840's handling.
+  installUpdateEvents(updater);
+
   return updater;
 }
 
@@ -985,12 +954,12 @@ function checkDesktopUpdates() {
 }
 
 // The epoch guard behind #785's late-event protection. Declared between the
-// two functions on purpose: scripts/test-desktop-update-feedback.mjs slices
-// the source from "function checkDesktopUpdates()" to app.whenReady() and
-// runs it against a fake updater that emits no events, so the check owns its
-// success state inside that slice — while the event handlers in
-// installUpdater() read these same module-level bindings and drop a timed-out
-// check's late answer instead of letting it mask the failure.
+// functions on purpose: scripts/test-desktop-update-feedback.mjs slices the
+// source from "function checkDesktopUpdates()" to app.whenReady() and runs it
+// against a fake updater, so the check and its event handling both live
+// inside that slice. installUpdater() sits earlier in the file (it owns the
+// updater config) but delegates the events to installUpdateEvents(), which
+// reads these same module-level bindings.
 let updateCheckEpoch = 0;
 let updateCheckLateEpoch = 0;
 
@@ -1004,13 +973,11 @@ async function runDesktopUpdateCheck() {
       return;
     }
     // Bound the wait and use THIS check's answer (#785). The updater events
-    // stay the live path for the version-pair log lines and the Settings
-    // display (#840/#289 architecture — the acceptance test pins them), but a
-    // check that never answers must not be resurrected by a late event: the
-    // race drops the late answer here, and updateCheckLateEpoch tells
-    // update-available / update-not-available to drop the same answer's
-    // events, so the failure stands until a NEW check answers. The write
-    // below is this check's authoritative state.
+    // only log (#20226): this check's own result is the ONLY writer of
+    // available/checkedAt, so a check that never answers is not resurrected
+    // by a late event, and a superseded check's events cannot touch state at
+    // all — the failure stands until a NEW check answers. The write below is
+    // this check's authoritative state.
     const result = await Promise.race([
       updaterRef.checkForUpdates(),
       new Promise((_, reject) => {
@@ -1021,19 +988,71 @@ async function runDesktopUpdateCheck() {
     const available = result?.isUpdateAvailable === true ? result?.updateInfo?.version : null;
     if (result?.isUpdateAvailable !== false && !available) throw new Error("no usable update result");
     // Authoritative state for THIS check. No log line here on purpose: the
-    // version-pair success lines belong to the #840/#289 event handlers above
+    // version-pair success lines belong to the events in installUpdateEvents()
     // (pinned by #289's acceptance test), and a second line would double-log.
     updateState = { ...updateState, available, checkedAt: Date.now(), error: null };
   } catch (err) {
     if (epoch !== updateCheckEpoch) return; // a newer check owns the state now
-    // A timed-out check's late events are dropped from here on (#785); a
-    // failed check keeps its failure until the owner checks again.
+    // A timed-out check's late events are logged as late from here on (#785);
+    // a failed check keeps its failure until the owner checks again.
     if (err?.message === "no answer within 25 s") updateCheckLateEpoch = epoch;
     updateState = { ...updateState, available: null, checkedAt: null, error: "Could not check for updates. Try again." };
     logLine(`[update] check failed: ${err?.message ?? err}`);
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+// #840/#289's event handling, split by who owns what (#20226). The
+// check-phase events (update-available / update-not-available / check-phase
+// errors) only LOG: each check's own result in runDesktopUpdateCheck() is the
+// sole writer of available/checkedAt, so a timed-out or superseded check's
+// events cannot resurrect the update or paint a newer result as failed. The
+// download events keep #785/#840's handling verbatim: a dead download must
+// still clear the stuck percentage.
+//
+// Residual, accepted: electron-updater gives its events no check identity, so
+// while a NEWER check is pending, a superseded check's event still logs under
+// the new check's name. That log line is best-effort; the state is not, by
+// construction. updateCheckLateEpoch labels a dead check's events as late
+// while no newer check has started.
+function installUpdateEvents(updater) {
+  updater.on("update-available", (info) => {
+    if (updateCheckLateEpoch !== 0) {
+      logLine(`[update] late ${info?.version} available — the check already timed out; the failure stands`);
+      return;
+    }
+    logLine(`[update] ${info?.version} available (installed ${app.getVersion()})`);
+  });
+  updater.on("update-not-available", () => {
+    if (updateCheckLateEpoch !== 0) {
+      logLine("[update] late up-to-date answer — the check already timed out; the failure stands");
+      return;
+    }
+    logLine(`[update] up to date (${app.getVersion()})`);
+  });
+  updater.on("download-progress", (p) => {
+    updateState = { ...updateState, downloading: Math.round(p?.percent ?? 0) };
+  });
+  updater.on("update-downloaded", (info) => {
+    updateState = { ...updateState, downloaded: info?.version ?? null, downloading: null, error: null };
+    logLine(`[update] ${info?.version} downloaded (installed ${app.getVersion()}) — waiting for the owner`);
+  });
+  updater.on("error", (err, message) => {
+    // electron-updater emits "error" twice per failed check: once here with
+    // the "Cannot check for updates: …" message (AppUpdater.js checkForUpdates
+    // catch), then the rejection the race in runDesktopUpdateCheck() already
+    // owns. A stale check's failure must not paint a newer result as
+    // unavailable, so check-phase errors only log. Download-phase errors keep
+    // landing: a dead download must not leave the percentage stuck (#785),
+    // and the error itself lands in state so Settings can say so (#840/#289).
+    if (typeof message === "string" && message.startsWith("Cannot check for updates")) {
+      logLine(`[update] error: ${err?.message ?? err}`);
+      return;
+    }
+    updateState = { ...updateState, downloading: null, error: String(err?.message ?? err) };
+    logLine(`[update] error: ${err?.message ?? err}`);
+  });
 }
 
 app.whenReady().then(async () => {
