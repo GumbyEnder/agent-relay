@@ -18,6 +18,7 @@ import { RuntimeSupervisor } from "./supervisor.mjs";
 import { ROOT, runtimeLib } from "./paths.mjs";
 import { installLogging, logLine, logPaths } from "./logger.mjs";
 import { connectAccount } from "./connect.mjs";
+import { updateGuard } from "./update-guard.mjs";
 
 // FIRST, before anything that can throw. 0.2.0 died at module-link time and left
 // no trace anywhere; every launch now writes a session block to
@@ -302,6 +303,51 @@ function installMenu() {
             // BZ_CONNECT_DISABLED=1 turns it off (air-gapped or white-label builds).
             enabled: process.env.BZ_CONNECT_DISABLED !== "1",
             click: () => void refreshManagedAccount({ interactive: true }),
+          },
+          {
+            label: "Check for Updates…",
+            // Manual entry to the same flow the boot check runs (issue #289):
+            // check, and when an update is available ask before downloading —
+            // never a surprise restart. Unpackaged/dev runs answer honestly
+            // through the update:status IPC ("updates are not available on
+            // this build") rather than pretending.
+            click: async () => {
+              if (!updaterRef) updaterRef = await installUpdater();
+              if (!updaterRef) {
+                void dialog.showMessageBox(mainWindow ?? undefined, {
+                  type: "info",
+                  title: "BeeZilla updates",
+                  message: "Updates are not available on this build.",
+                  detail: "Auto-update runs only in an installed copy (and never with BZ_DISABLE_UPDATES=1 or an un-flagged BZ_RUNTIME=local dev run). See the log for the reason.",
+                });
+                return;
+              }
+              await updaterRef.checkForUpdates().catch((err) => {
+                logLine(`[update] manual check failed: ${err?.message ?? err}`);
+                return null;
+              });
+              if (updateState.available) {
+                void dialog
+                  .showMessageBox(mainWindow ?? undefined, {
+                    type: "question",
+                    title: "BeeZilla update",
+                    message: `BeeZilla ${updateState.available} is available (you have ${app.getVersion()}).`,
+                    detail: "Download it now? The update applies when you restart — nothing installs or restarts on its own.",
+                    buttons: ["Download", "Later"],
+                    defaultId: 0,
+                    cancelId: 1,
+                  })
+                  .then(({ response }) => {
+                    if (response === 0) void updaterRef?.downloadUpdate();
+                  });
+              } else if (!updateState.error) {
+                void dialog.showMessageBox(mainWindow ?? undefined, {
+                  type: "info",
+                  title: "BeeZilla updates",
+                  message: `BeeZilla ${app.getVersion()} is up to date.`,
+                });
+              }
+            },
           },
           { type: "separator" },
           {
@@ -786,12 +832,12 @@ async function installUpdater() {
   // Every exit from here says why. Silent returns are how the updater would ship
   // broken for a third time — an early `return null` with no line is indistinguishable
   // from "no updates available" in the log, which is exactly what nobody can debug.
-  if (!app.isPackaged) {
-    logLine(`[update] skipped: app.isPackaged is false (running as a script, not an install)`);
-    return null;
-  }
-  if (process.env.BZ_DISABLE_UPDATES === "1") {
-    logLine("[update] disabled by BZ_DISABLE_UPDATES");
+  // The decision itself is a pure function (update-guard.mjs) so the rules —
+  // packaged-only, BZ_DISABLE_UPDATES kill switch, BZ_RUNTIME=local off unless
+  // BZ_ENABLE_UPDATES=1 — are tested without Electron (issue #289).
+  const guard = updateGuard({ isPackaged: app.isPackaged });
+  if (!guard.enabled) {
+    logLine(`[update] skipped: ${guard.reason}`);
     return null;
   }
   logLine(
