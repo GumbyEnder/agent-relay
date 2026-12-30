@@ -112,6 +112,19 @@ check(cOut.includes("Day 5: design a poster for the bakery window."), "(c) the p
 check(/did not produce an image/.test(cOut) === false, "(c) no image apology in the plan");
 check(/You can download it below/.test(cOut) === false, "(c) no dangling download promise in the plan");
 
+// (d)–(f) False "picture delivered" claims that claimsImageInThisReply and the
+//     old DIRECT_DELIVERY missed (no "here's", no "attached", no article-then-
+//     noun straight after the verb). Each must collapse to the honest line.
+for (const [label, claim] of [
+  ["(d) 'Your image is ready. Take a look:' is a false ready claim", "Your image is ready. Take a look:"],
+  ["(e) 'I generated a beautiful image of a lighthouse.' has an adjective before the noun", "I generated a beautiful image of a lighthouse."],
+  ["(f) 'The image has been saved to your Library.' is a false saved claim", "The image has been saved to your Library."],
+] as Array<[string, string]>) {
+  const out = guardImageDelivery(claim, NO);
+  check(out === HONEST_NO_IMAGE_SENTENCE, label + " → the honest no-image line");
+  check(out !== claim, label + " → never left as written");
+}
+
 // (a2) a direct "made + noun" delivery claim is still caught when phrased like
 //      the model actually writes it, and a plan-days "design a banner" is not.
 check(

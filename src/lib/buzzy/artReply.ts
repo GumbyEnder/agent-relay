@@ -137,25 +137,40 @@ function claimsImageInThisReply(sentence: string): boolean {
 
 /**
  * A sentence where the speaker, first-person present, claims to have MADE an
- * image and the artifact noun is right after the verb — "I generated the image",
- * "I've made your poster". This is a delivery claim about a picture existing in
- * this turn. Planning prose uses the future or the task name instead ("design a
- * poster", "create a banner"), which does not match "made/made/…" + noun.
+ * image and the artifact noun follows the verb (adjectives welcome) — "I
+ * generated the image", "I've made your poster", "I generated a beautiful
+ * image of a lighthouse". This is a delivery claim about a picture existing in
+ * this turn. Planning prose uses the future or the bare task name instead
+ * ("design a poster", "create a banner"), which does not match "made/…" + noun.
  */
 const DIRECT_DELIVERY = new RegExp(
-  String.raw`\bi(?:['’]?ve| have)?\s+(?:generated|created|rendered|produced|made|drew|drawn)\s+(?:(?:a|an|the|your)\s+)?${ATTACHED_IMAGE_NOUN.source}`,
+  String.raw`\bi(?:['’]?ve| have)?\s+(?:generated|created|rendered|produced|made|drew|drawn)\s+(?:(?:a|an|the|your)\s+)?(?:(?:[\w’'-]+\s+){0,6})${ATTACHED_IMAGE_NOUN.source}`,
+  "i",
+);
+
+/**
+ * A direct ready-or-persisted delivery claim about this turn's picture — "Your
+ * image is ready", "The image has been saved to your Library". These describe
+ * an artifact that exists now, never work to be done later, so they are false
+ * when no image was rendered.
+ */
+const READY_OR_SAVED = new RegExp(
+  String.raw`${ATTACHED_IMAGE_NOUN.source}[^.!?\n]{0,30}\b(?:ready|(?:been )?saved|stored)\b`,
   "i",
 );
 
 /**
  * True when the reply directly claims a picture was made and delivered in THIS
  * reply ("Here's your image", "I've attached it below", "I generated the image.
- * You can download it below.") — as opposed to planning prose that only mentions
+ * You can download it below.", "Your image is ready", "The image has been saved
+ * to your Library") — as opposed to planning prose that only mentions
  * banners/logos/posters as work to be done on a future day.
  */
 function claimsImageDeliveredInThisReply(reply: string): boolean {
   const sentences = String(reply || "").match(SENTENCE) ?? [];
-  return sentences.some(claimsImageInThisReply) || DIRECT_DELIVERY.test(reply);
+  return sentences.some(claimsImageInThisReply) ||
+    DIRECT_DELIVERY.test(reply) ||
+    READY_OR_SAVED.test(reply);
 }
 
 export function guardImageDelivery(
