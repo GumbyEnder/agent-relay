@@ -23,8 +23,9 @@
  */
 import type { Sql } from "@/lib/db";
 import { sealSecret, openSecret } from "./userKeys";
-import { deliveryEnabled } from "./mailGate";
+import { deliveryEnabled, deliveryEnabledFor } from "./mailGate";
 import { mailProviderConfigured } from "./mailSender";
+import { cleanDeliveryUrl } from "./deliveryGuard";
 
 export const CHANNELS = ["email", "slack", "webhook", "publish"] as const;
 export type Channel = (typeof CHANNELS)[number];
@@ -129,15 +130,16 @@ export async function createAccount(
     config = input.config as Record<string, unknown>;
   }
   // A webhook account may carry its destination URL in config; keep it bounded.
-  // https to any host; http ONLY to loopback and only when the deployment
-  // explicitly allows local delivery (BZ_DELIVERY_ALLOW_LOCAL=1 — the probe's
-  // local stub server), mirroring the deliveryChannels.ts rule.
+  // The same SSRF guard as a delivery destination: https to any public host;
+  // private/loopback http ONLY when the deployment explicitly allows local
+  // delivery (BZ_DELIVERY_ALLOW_LOCAL=1 — the probe's local stub server),
+  // mirroring the deliveryChannels.ts rule via the shared deliveryGuard.
   if (typeof config.url === "string") {
     const url = config.url.trim();
     const allowLocal = (process.env.BZ_DELIVERY_ALLOW_LOCAL ?? "").trim() === "1";
-    const loopbackHttp = allowLocal && /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/[^\s]*)?$/i.test(url);
-    if (url.length > 300 || (!/^https:\/\//i.test(url) && !loopbackHttp)) {
-      return { ok: false, code: "bad_config", error: "The webhook URL has to start with https:// (or http://127.0.0.1 on a local runtime) and be under 300 characters." };
+    const usable = cleanDeliveryUrl(url, allowLocal);
+    if (url.length > 300 || !usable) {
+      return { ok: false, code: "bad_config", error: "The webhook URL has to start with https:// (or be the local stub on a local runtime) and be under 300 characters." };
     }
     config = { ...config, url };
   } else if ("url" in config) {
@@ -267,8 +269,21 @@ export async function testConnection(sql: Sql, userId: string, id: string): Prom
       network: false,
     });
   }
+  // Slack and webhook are external channels behind their own default-off flag.
+  // With the flag unset there is NO network call at all — not even a probe.
+  if (!deliveryEnabledFor(provider)) {
+    const flag = provider === "slack" ? "BZ_SLACK_DELIVERY" : "BZ_WEBHOOK_DELIVERY";
+    return reply(200, {
+      ok: false,
+      code: "delivery_off",
+      note: `${provider} delivery is off on this deployment (${flag} is not 1) — nothing would be probed.`,
+      network: false,
+    });
+  }
   // slack / webhook: one READ-ONLY GET to the configured URL. Slack's webhook
-  // URL is the secret; a generic webhook's URL may live in config.url.
+  // URL is the secret; a generic webhook's URL may live in config.url. The
+  // same SSRF guard as a delivery destination is applied (private/loopback
+  // hosts refused unless the deployment allows local delivery).
   const allowLocal = (process.env.BZ_DELIVERY_ALLOW_LOCAL ?? "").trim() === "1";
   const url =
     provider === "slack"
@@ -276,12 +291,9 @@ export async function testConnection(sql: Sql, userId: string, id: string): Prom
       : typeof (row.config as Record<string, unknown> | null)?.url === "string"
         ? String((row.config as Record<string, unknown>).url)
         : null;
-  const usable =
-    !!url &&
-    (/^https:\/\//i.test(url) ||
-      (allowLocal && /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/[^\s]*)?$/i.test(url)));
+  const usable = !!url && !!cleanDeliveryUrl(url, allowLocal);
   if (!usable) {
-    return reply(200, { ok: false, code: "bad_url", note: "No usable https URL is configured for this account.", network: false });
+    return reply(200, { ok: false, code: "bad_url", note: "No usable public https URL is configured for this account.", network: false });
   }
   try {
     const res = await fetch(url, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(5000) });

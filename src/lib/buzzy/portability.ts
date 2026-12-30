@@ -321,6 +321,10 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   // The privacy mode (0057) and, since 0065, the public handle for shared boards.
   buzzy_privacy_mode: "DELETE FROM buzzy_privacy_mode WHERE user_id = $1 RETURNING 1",
   buzzy_outbound_actions: "DELETE FROM buzzy_outbound_actions WHERE user_id = $1 RETURNING 1",
+  // Connected delivery channels (#596, 0107): the sealed credential and the
+  // delivery-attempt audit belong to the account and go with it.
+  buzzy_delivery_attempts: "DELETE FROM buzzy_delivery_attempts WHERE user_id = $1 RETURNING 1",
+  buzzy_connected_accounts: "DELETE FROM buzzy_connected_accounts WHERE user_id = $1 RETURNING 1",
   buzzy_telemetry: "DELETE FROM buzzy_telemetry WHERE user_id = $1 RETURNING 1",
   buzzy_documents: "DELETE FROM buzzy_documents WHERE user_id = $1 RETURNING 1",
   buzzy_document_decisions: "DELETE FROM buzzy_document_decisions WHERE user_id = $1 RETURNING 1",

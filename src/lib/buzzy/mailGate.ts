@@ -134,6 +134,23 @@ export function deliveryEnabled(): boolean {
   return String(process.env.BZ_MAIL_DELIVERY ?? "").trim() === "1";
 }
 
+/**
+ * Per-channel delivery flag, same convention as BZ_MAIL_DELIVERY: a channel is
+ * OFF until its deployment explicitly sets the flag to "1". Every external
+ * channel is opt-in so a fresh deployment makes no network requests at all.
+ */
+const CHANNEL_FLAGS: Record<"email" | "slack" | "webhook", string> = {
+  email: "BZ_MAIL_DELIVERY",
+  slack: "BZ_SLACK_DELIVERY",
+  webhook: "BZ_WEBHOOK_DELIVERY",
+};
+
+export function deliveryEnabledFor(channel: string): boolean {
+  const flag = CHANNEL_FLAGS[channel as "email" | "slack" | "webhook"];
+  if (!flag) return false; // publish has no surface — nothing to switch on
+  return String(process.env[flag] ?? "").trim() === "1";
+}
+
 const asPlan = (raw: unknown): PlanName => {
   const v = String(raw ?? "").toLowerCase();
   return v === "starter" || v === "pro" || v === "free" ? (v as PlanName) : "free";

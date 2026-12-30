@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS buzzy_delivery_attempts (
   -- The buzzy_outbound_actions row the approval came from, when there was one.
   approval_ref      TEXT,
   status            TEXT NOT NULL
-                    CHECK (status IN ('not_approved', 'sent', 'failed', 'skipped', 'not_supported')),
+                    CHECK (status IN ('not_approved', 'reserved', 'sending', 'sent', 'failed', 'skipped', 'not_supported')),
   -- { code, reason, ... } — the provider's answer, truncated; never a secret.
   provider_response JSONB NOT NULL DEFAULT '{}'::jsonb,
   -- How many times the channel was actually tried (bounded by the executor).
@@ -61,6 +61,9 @@ CREATE TABLE IF NOT EXISTS buzzy_delivery_attempts (
   idempotency_key   TEXT NOT NULL,
   created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- One atomically-reserved row per (user, idempotency key): a second concurrent
+  -- or sequential call with the same key loses the INSERT and never sends (see
+  -- deliveryChannels.reserveAttempt).
   UNIQUE (user_id, idempotency_key)
 );
 CREATE INDEX IF NOT EXISTS buzzy_delivery_attempts_user
@@ -73,3 +76,15 @@ ALTER TABLE buzzy_outbound_actions DROP CONSTRAINT IF EXISTS buzzy_outbound_acti
 ALTER TABLE buzzy_outbound_actions
   ADD CONSTRAINT buzzy_outbound_actions_kind_check
   CHECK (kind IN ('email', 'share_link', 'slack', 'webhook', 'publish'));
+
+-- The delivery gate needs a status that means "the owner approved this exact
+-- send but it has not happened yet": previously the only decided statuses were
+-- 'blocked' (approved but not delivered) and 'sent' (already delivered), and
+-- either would let a delivery executor race or double-send. 'approved' is that
+-- one-shot state — deliveryChannels consumes it atomically to 'sent' before any
+-- network work, so one yes can never be spent twice. Additive: every existing
+-- value stays valid.
+ALTER TABLE buzzy_outbound_actions DROP CONSTRAINT IF EXISTS buzzy_outbound_actions_status_check;
+ALTER TABLE buzzy_outbound_actions
+  ADD CONSTRAINT buzzy_outbound_actions_status_check
+  CHECK (status IN ('pending', 'blocked', 'sent', 'cancelled', 'approved'));
