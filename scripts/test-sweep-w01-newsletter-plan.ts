@@ -1,27 +1,34 @@
 /**
- * W-01 — a newsletter PLANNING turn must not be read as an image turn (buzzygrok
- * #20328 item 5).
+ * W-01 — a newsletter PLANNING turn must not be read as an image turn, and a
+ * reply that claims an image was delivered must never be left in pieces when no
+ * image was rendered (buzzygrok #20328 item 5, #20501 HOLD).
  *
  * A person asks for a one-week project plan to launch a monthly newsletter, with
  * milestones by day and a single next action. The model runs plan_dates and its
- * plan naturally talks about the work (banners, logos, posters). Before the fix,
+ * plan naturally talks about the work (banners, logos, posters). Before the fix
  * the honest-artifact guard's broad claimsImage() matched one of those plan
- * sentences (an image noun next to a claim verb) and — because a plan_dates turn
- * renders no document — replaced the WHOLE plan with the image-turn apology:
+ * sentences (an image noun next to a claim verb like "Here's / with a banner and
+ * logo") and stripped the opening line, or — because a plan_dates turn renders
+ * no document — replaced the WHOLE plan with the image-turn apology:
  *
  *   "I did not produce an image on that turn — nothing was rendered and nothing
  *    was saved. Ask me to draw it and I will."
  *
- * The guard now strips only the claiming sentence and keeps the turn's real plan
- * text (the same shape deliveryClaims.ts uses for Library claims). This runs the
- * whole turn hermetically: a local stand-in gateway answers with realistic plan
- * text, no network, no spend. The reply must NOT be the image apology and must
- * still carry the plan and the single next action.
+ * The guard must only act on a DIRECT picture-in-this-reply claim (a hard false
+ * promise when no image was rendered) and must leave planning prose that merely
+ * names banners/logos/posters as work 100% intact. It must also never return a
+ * bare, dangling "You can download it below." after stripping the claiming
+ * sentence, with no image behind it.
+ *
+ * This runs the whole turn hermetically via a local stand-in gateway (no
+ * network, no spend) and pins guardImageDelivery directly on the exact strings
+ * from the review.
  *
  * Run: npx tsx scripts/test-sweep-w01-newsletter-plan.ts
  */
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { guardImageDelivery, HONEST_NO_IMAGE_SENTENCE } from "../src/lib/buzzy/artReply";
 
 const PLAN_ANSWER =
   "Here's your one-week plan to launch your monthly newsletter, with a banner and logo for the header:\n" +
@@ -71,6 +78,52 @@ function handleGateway(req: any, res: any, body: string) {
   );
 }
 
+// ── guardImageDelivery, directly, on the exact review strings ────────────────
+// No image rendered; no document; no book. Everything that claims a delivered
+// picture must land on the honest no-image line (or return planning prose
+// intact), never on a bare orphan "You can download it below.".
+const NO = { renderedImage: false, bookPictures: false, renderedDocText: false };
+console.log("\nguardImageDelivery direct cases (no image, no document):");
+
+// (a) "I generated the image." + a download tail MUST NOT come back as just
+//     "You can download it below." — the user is told no image was produced.
+const aOut = guardImageDelivery("I generated the image. You can download it below.", NO);
+check(aOut !== "You can download it below.", "(a) not left with a dangling 'You can download it below.'");
+check(aOut.includes("did not produce an image"), "(a) tells the user no image was produced");
+check(aOut === HONEST_NO_IMAGE_SENTENCE, "(a) collapses to the honest no-image line");
+
+// (b) "Here's your image…" with no image behind it → the honest fallback.
+const bOut = guardImageDelivery("Here's your image. It's blue and shows a lighthouse at dusk.", NO);
+check(bOut.includes("did not produce an image"), "(b) tells the user no image was produced");
+check(bOut === HONEST_NO_IMAGE_SENTENCE, "(b) collapses to the honest no-image line");
+
+// (c) The full newsletter plan — planning prose stays intact, never stripped,
+//     never replaced with the image apology.
+const cOut = guardImageDelivery(PLAN_ANSWER, NO);
+check(
+  cOut === PLAN_ANSWER,
+  "(c) the newsletter plan is returned byte-identical (no claiming sentence stripped, no apology)",
+);
+check(
+  cOut.includes("Here's your one-week plan to launch your monthly newsletter, with a banner and logo for the header:"),
+  "(c) the plan's opening sentence survives verbatim",
+);
+check(cOut.includes("Day 5: design a poster for the bakery window."), "(c) the poster planning line survives");
+check(/did not produce an image/.test(cOut) === false, "(c) no image apology in the plan");
+check(/You can download it below/.test(cOut) === false, "(c) no dangling download promise in the plan");
+
+// (a2) a direct "made + noun" delivery claim is still caught when phrased like
+//      the model actually writes it, and a plan-days "design a banner" is not.
+check(
+  guardImageDelivery("Here's your logo, ready to use.", NO) === HONEST_NO_IMAGE_SENTENCE,
+  "a direct 'Here's your logo, ready' is a false claim → the honest line",
+);
+check(
+  guardImageDelivery("Day 1: design a banner for the header.", NO) === "Day 1: design a banner for the header.",
+  "a planning 'design a banner' line is left intact",
+);
+
+// ── a whole turn, hermetically ─────────────────────────────────────────────
 const gateway = createServer((req, res) => {
   let body = "";
   req.setEncoding("utf8");
@@ -87,7 +140,6 @@ process.env.BZ_CHAT_MODEL = "m-primary";
 
 const server = await import("../src/lib/buzzy/server");
 
-// ── a whole turn, hermetically ─────────────────────────────────────────────
 const MESSAGE =
   "Help me plan a one-week project to launch a monthly newsletter for my bakery. " +
   "Give me the milestones by day and tell me the single next action I should take today.";
@@ -102,10 +154,17 @@ try {
 
 const reply: string = turn?.reply ?? "";
 if (!reply) check(false, "the turn answered");
-check(/did not produce an image/.test(reply) === false, "the reply is NOT the image-turn apology");
-check(/(set up the subscriber list|Days 1–2|write issue one)/.test(reply), "the plan's milestones are delivered");
-check(/next action|subscriber signup page/.test(reply), "the single next action for today is kept");
-check(/bakery window|poster/.test(reply), "the plan's own content (a poster for the bakery) survives");
+else {
+  check(/did not produce an image/.test(reply) === false, "the reply is NOT the image-turn apology");
+  check(
+    reply.includes("Here's your one-week plan to launch your monthly newsletter, with a banner and logo for the header:"),
+    "the plan's OPENING sentence is preserved verbatim (it is not treated as a picture-delivery claim)",
+  );
+  check(/(set up the subscriber list|Days 1–2|write issue one)/.test(reply), "the plan's milestones are delivered");
+  check(/Day 5: design a poster for the bakery window\./.test(reply), "the poster/bakery planning line survives");
+  check(/next action|subscriber signup page/.test(reply), "the single next action for today is kept");
+  check(/You can download it below/.test(reply) === false, "no dangling download promise anywhere in the reply");
+}
 
 gateway.close();
 console.log(failures ? `\n${failures} failure(s)` : "\nall w-01 newsletter-plan checks passed");

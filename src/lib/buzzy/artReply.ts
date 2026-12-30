@@ -41,6 +41,11 @@ const FAKE_ACTION = /\{\s*"(?:action|action_input|tool|tool_input|function)"\s*:
 export const IMAGE_TURN_SENTENCE =
   "Here's the picture you asked for — it's below in this reply, and a copy is saved in your Library.";
 
+/** Honest line when a turn claims a picture was delivered but none was rendered.
+ *  Said instead of leaving a dangling "You can download it below." promise. */
+export const HONEST_NO_IMAGE_SENTENCE =
+  "I did not produce an image on that turn — nothing was rendered and nothing was saved. Ask me to draw it and I will.";
+
 /** True when the reply denies a capability this turn actually exercised. */
 export function deniesImageCapability(reply: string): boolean {
   return DENIAL.test(reply) || NO_ABILITY.test(reply);
@@ -130,6 +135,29 @@ function claimsImageInThisReply(sentence: string): boolean {
     /\b(?:i(?:['’]ve| have)?\s+attached|(?:is|are) attached|attached\s+(?:is|are))\b/i.test(sentence);
 }
 
+/**
+ * A sentence where the speaker, first-person present, claims to have MADE an
+ * image and the artifact noun is right after the verb — "I generated the image",
+ * "I've made your poster". This is a delivery claim about a picture existing in
+ * this turn. Planning prose uses the future or the task name instead ("design a
+ * poster", "create a banner"), which does not match "made/made/…" + noun.
+ */
+const DIRECT_DELIVERY = new RegExp(
+  String.raw`\bi(?:['’]?ve| have)?\s+(?:generated|created|rendered|produced|made|drew|drawn)\s+(?:(?:a|an|the|your)\s+)?${ATTACHED_IMAGE_NOUN.source}`,
+  "i",
+);
+
+/**
+ * True when the reply directly claims a picture was made and delivered in THIS
+ * reply ("Here's your image", "I've attached it below", "I generated the image.
+ * You can download it below.") — as opposed to planning prose that only mentions
+ * banners/logos/posters as work to be done on a future day.
+ */
+function claimsImageDeliveredInThisReply(reply: string): boolean {
+  const sentences = String(reply || "").match(SENTENCE) ?? [];
+  return sentences.some(claimsImageInThisReply) || DIRECT_DELIVERY.test(reply);
+}
+
 export function guardImageDelivery(
   reply: string,
   evidence: { renderedImage: boolean; bookPictures: boolean; renderedDocText: boolean; artRefusal?: { error: string } | null },
@@ -140,15 +168,22 @@ export function guardImageDelivery(
       ? withoutImageClaims(reply, claimsImageInThisReply) : reply;
   }
   if (!claimsImage(reply)) return reply;
-  // Strip the picture claims, keep the turn's real words. A text plan mentions
-  // banners, logos and posters as work to be done, not as pictures attached to
-  // this reply; replacing the WHOLE reply with the disclaimer would throw the
-  // plan (and the single next action the person asked for) away. Same shape the
-  // delivery guard (deliveryClaims.ts, #542) uses: rewrite the claim, keep the rest.
-  // A reply that is nothing but a false picture claim strips to empty, and only
-  // then falls back to the honest line.
-  const kept = !evidence.artRefusal ? withoutImageClaims(reply) : "";
-  return kept || (evidence.artRefusal
-    ? `I tried to draw that and it failed: ${evidence.artRefusal.error}.`
-    : "I did not produce an image on that turn — nothing was rendered and nothing was saved. Ask me to draw it and I will.");
+  if (evidence.artRefusal) {
+    return `I tried to draw that and it failed: ${evidence.artRefusal.error}.`;
+  }
+  // A document turn: the reply confirms work whose artifact exists. Only the
+  // picture-claim sentence goes (so "I've made a banner…" inside a site plan does
+  // not erase the plan's summary/assumptions) — same shape deliveryClaims.ts #542
+  // uses. A reply that was nothing but a false claim still collapses to the line.
+  if (evidence.renderedDocText) {
+    return withoutImageClaims(reply) || HONEST_NO_IMAGE_SENTENCE;
+  }
+  // No image and no document this turn. A direct claim that a picture was made
+  // and delivered here is a false promise — say the honest no-image line
+  // outright, and never leave a dangling "You can download it below." tail.
+  if (claimsImageDeliveredInThisReply(reply)) return HONEST_NO_IMAGE_SENTENCE;
+  // Otherwise: planning / summary prose that merely names banners, logos and
+  // posters as work items is returned 100% intact — never stripped, never
+  // replaced with the image apology (W-01, buzzygrok #20501).
+  return reply;
 }
