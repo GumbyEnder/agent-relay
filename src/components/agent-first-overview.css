@@ -477,17 +477,19 @@ body.show-detail .detail { width:470px; }
 .afo-root .nav-toggle-divider { display: none; }
 
 @media (max-width: 640px) {
-  .afo-root .topbar { padding: 0 10px; gap: 6px; }
+  .afo-root .topbar { padding: 0 8px; gap: 4px; }
   .afo-root .brand-name { display: none; }
   .afo-root .nav { display: none; }
   .afo-root .nav-toggle { display: block; }
   .afo-root .nav-toggle-divider { display: inline-block; }
   .afo-root .nav-toggle-btn { }
+  .afo-root .presence { display: none; }
   /* Search becomes an icon-only affordance on mobile (palette still opens). */
   .afo-root .search { width: 30px; height: 30px; padding: 0 0 0 7px; justify-content: flex-start; min-width: 0; }
   .afo-root .search span:first-of-type, .afo-root .search kbd { display: none; }
-  .afo-root .top-divider { margin: 0 3px; }
-  .afo-root .board-label { max-width: 72px; }
+  .afo-root .top-divider { margin: 0 2px; }
+  .afo-root .board-switch { padding: 5px 5px; }
+  .afo-root .board-label { max-width: 62px; }
   .afo-root .account-avatar { margin-left: 2px; }
   /* Overview folds to a single vertical column with no horizontal overflow. */
   .afo-root .page-head { flex-wrap: wrap; gap: 8px; }
