@@ -6761,10 +6761,22 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       let profileText = "";
       try {
         const profile = await getProfile(sql, userId);
-        profileText = Object.values(profile.fields).map((f) => f.value).join("\n");
+        // Confirmed profile facts only: every stored profile field carries the
+        // owner-set origin ("you set this"); filter explicitly so nothing else
+        // could ever become sender evidence.
+        profileText = Object.values(profile.fields)
+          .filter((f) => f.origin === "you set this")
+          .map((f) => f.value)
+          .join("\n");
       } catch { /* a profile that cannot be read is not sender evidence */ }
       const companyText = [companyName ?? "", ...(companyFacts ?? []).map((f) => `${f.label} ${f.value}`)].join("\n");
-      const invoiceOwnerText = [ownerWordsForRepair, ...discoveryInOwnerText, profileText, companyText].join("\n");
+      // Sender evidence is ONLY owner words, form-entered owner answers
+      // (tagged in jobDiscoveryForm — token-overlap-filtered inferred values
+      // never count), and confirmed profile/company facts. #20623 item 2.
+      const invoiceFormAnswers = Object.entries({ ...jobDiscovery, ...discoveryValues })
+        .filter(([id]) => jobDiscoveryForm.has(id))
+        .map(([, v]) => v);
+      const invoiceOwnerText = [ownerWordsForRepair, ...invoiceFormAnswers, profileText, companyText].join("\n");
       const settled = settleInvoiceDraft(invoiceSurface, {
         ownerWords: invoiceOwnerText,
         searchTitles: searchWorkTitlesThisTurn,

@@ -167,6 +167,121 @@ ok("invoiceUnderSpecifiedAsk flags refusedSaveRequest + clears rendered artifact
 ok("under-specified branch sets invoiceUnderSpecifiedAsk and cleanReply = settled.ask",
   /invoiceUnderSpecifiedAsk = true;\s*cleanReply = settled\.ask;/.test(serverText));
 
+// ── #20623 item 2: whole sender block, form-only discovery, heading detection ──
+console.log("H-23 part 3: sender block under From, evidence limits, heading/number detection");
+{
+  const RECALLED = "THE NEW US SAFETY STANDARD FOR CEILINGS";
+  const OWNER_EVIDENCE = "hey can you send an invoice to Northfield Homes for the ceiling job, $940\nSKYX Platforms Corp.";
+
+  // Exact reported shape: untraceable recalled title on the line UNDER From.
+  const UNDER_FROM = [
+    "# INVOICE",
+    "",
+    "**From:** SKYX Platforms Corp.",
+    RECALLED,
+    "",
+    "To: Northfield Homes",
+    "Invoice Number: 1042",
+    "Date: 2026-12-30",
+    "Total: $940.00",
+  ].join("\n");
+  ok("looksLikeInvoice catches the bold From invoice", looksLikeInvoice(UNDER_FROM));
+  const underSettled = settleInvoiceDraft(UNDER_FROM, {
+    ownerWords: OWNER_EVIDENCE,
+    searchTitles: [RECALLED],
+  });
+  ok("title under 'From: SKYX Platforms Corp.' no longer passes unchanged",
+    underSettled.underSpecified && !!underSettled.ask && !underSettled.text.includes("SAFETY STANDARD"),
+    JSON.stringify(underSettled));
+  ok("under-From recalled title is reported in searchTitleSenders",
+    underSettled.searchTitleSenders.includes(RECALLED));
+  ok("the traced company line itself is kept in settled text",
+    underSettled.text.includes("**From:** SKYX Platforms Corp."));
+
+  // Legitimate profile address lines under From survive byte-identical.
+  const PROFILE_ADDR = ["450 Brazos Street, Suite 210", "Austin, TX 78701"];
+  const GOOD_WITH_ADDR = [
+    "**From:** SKYX Platforms Corp.",
+    ...PROFILE_ADDR,
+    "",
+    "To: Northfield Homes",
+    "Invoice #: 1042",
+    "Amount: $940",
+  ].join("\n");
+  const addrSettled = settleInvoiceDraft(GOOD_WITH_ADDR, {
+    ownerWords: `${OWNER_EVIDENCE}\n${PROFILE_ADDR.join("\n")}`, // confirmed profile address facts
+    searchTitles: [RECALLED],
+  });
+  ok("legitimate profile address lines under From are kept and unflagged",
+    addrSettled.text === GOOD_WITH_ADDR && !addrSettled.underSpecified && addrSettled.strippedSenders.length === 0,
+    JSON.stringify(addrSettled));
+
+  // Label-only From line with traced name/address below it survives.
+  const labelOnly = settleInvoiceDraft(
+    ["From:", "SKYX Platforms Corp.", ...PROFILE_ADDR, "", "To: Northfield Homes", "Invoice Number: 1042"].join("\n"),
+    { ownerWords: `${OWNER_EVIDENCE}\n${PROFILE_ADDR.join("\n")}` },
+  );
+  ok("label-only 'From:' with traced company + address block survives",
+    labelOnly.text.includes("SKYX Platforms Corp.") && !labelOnly.underSpecified);
+
+  // Inferred discovery value (no figures/dates, so discoveryTokensOwned would pass
+  // it) must NOT trace as sender evidence when it is not in owner words/form answers.
+  const inferredOnlySender = settleInvoiceDraft(
+    ["# Invoice", "From: Skyward Inferred Ventures", "To: Northfield Homes", "Invoice #: 1042", "Amount: $940"].join("\n"),
+    { ownerWords: "invoice Northfield Homes $940\ninvoice" }, // inferred value deliberately absent
+  );
+  ok("an untraceable inferred discovery sender is stripped (not trusted)",
+    inferredOnlySender.strippedSenders.includes("Skyward Inferred Ventures") && inferredOnlySender.underSpecified);
+
+  // Heading-only and invoice-number-only surfaces WITHOUT a From line are covered.
+  const NO_FROM_PLACEHOLDER = [
+    "# INVOICE",
+    "",
+    "To: [Client Name]",
+    "Date: 2026-12-30",
+    "Amount: $380.00",
+  ].join("\n");
+  ok("'# INVOICE' with 'To: [Client Name]' and no From line is detected as an invoice",
+    looksLikeInvoice(NO_FROM_PLACEHOLDER));
+  const noFromSettled = settleInvoiceDraft(NO_FROM_PLACEHOLDER, { ownerWords: "invoice for 380 dollars" });
+  ok("...and turns into an ask naming the missing client (placeholder still caught without From)",
+    noFromSettled.underSpecified && /client/i.test(noFromSettled.ask ?? ""));
+
+  const INV_NUM_ONLY = ["Invoice Number: 1042", "Bill to: Northfield Homes", "Total: $380"].join("\n");
+  ok("invoice-number field without From or heading is detected as an invoice", looksLikeInvoice(INV_NUM_ONLY));
+  const invNumSettled = settleInvoiceDraft(INV_NUM_ONLY, { ownerWords: "invoice Northfield Homes $380" });
+  ok("complete invoice-number-only invoice with no blanks is not turned into a false ask",
+    !invNumSettled.underSpecified, JSON.stringify(invNumSettled));
+
+  // Ordinary letters are NOT changed by the wider invoice detection.
+  const PROSE_LETTER = [
+    "Dear Sam,",
+    "",
+    "Thank you for paying invoice 1042. Your invoice number reference was helpful.",
+    "Please find the details below.",
+    "",
+    "Best regards,",
+    "Dana",
+  ].join("\n");
+  ok("ordinary letter mentioning invoice number in prose is NOT an invoice", !looksLikeInvoice(PROSE_LETTER));
+  const ORDINARY_FROM_LETTER = ["From: Dana Whitfield", "To: Sam Rivera", "", "Dear Sam,", "Re: invoice 1042 payment", "Best, Dana"].join("\n");
+  ok("letter with From + To + invoice reference and no invoice field is NOT an invoice", !looksLikeInvoice(ORDINARY_FROM_LETTER));
+
+  // Server wiring pins: sender evidence never includes discoveryInOwnerText and
+  // only includes jobDiscoveryForm-tagged form answers + owner-set profile fields.
+  const blockStart = serverText.indexOf('      let profileText = "";\n      try {\n        const profile = await getProfile(sql, userId);');
+  const blockEnd = serverText.indexOf("settleInvoiceDraft(invoiceSurface", blockStart);
+  const invoiceEvidenceBlock = serverText.slice(blockStart, blockEnd);
+  ok("server sender-evidence block located", blockStart >= 0 && blockEnd > blockStart);
+  ok("server invoiceOwnerText excludes discoveryInOwnerText and discoveryTokensOwned",
+    !invoiceEvidenceBlock.includes("discoveryInOwnerText") && !invoiceEvidenceBlock.includes("discoveryTokensOwned"),
+    invoiceEvidenceBlock);
+  ok("server invoiceOwnerText admits only jobDiscoveryForm-tagged form answers",
+    /invoiceFormAnswers = Object\.entries\(\{ \.\.\.jobDiscovery, \.\.\.discoveryValues \}\)\s*\.filter\(\(\[id\]\) => jobDiscoveryForm\.has\(id\)\)/.test(invoiceEvidenceBlock));
+  ok("server profile evidence filtered to owner-set ('you set this') fields",
+    /\.filter\(\(f\) => f\.origin === "you set this"\)/.test(invoiceEvidenceBlock));
+}
+
 if (failed) {
   console.error(`\n${failed} check(s) failed`);
   process.exit(1);

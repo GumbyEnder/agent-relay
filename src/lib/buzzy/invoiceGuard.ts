@@ -43,10 +43,28 @@ const SENDER_LABELS_SRC = "(?:from|issued by|prepared by|sent by|supplier|vendor
 const SENDER_LINE_SRC =
   "^[ \\t]*(?:[-*•][ \\t]*)?(?:\\*{0,2}|#{1,6}[ \\t]*)?" +
   SENDER_LABELS_SRC +
-  "(?:\\*{0,2})?[ \\t]*[:\\-–—][ \\t]*(\\S.*)$";
+  "(?:\\*{0,2})?[ \\t]*[:\\-–—][ \\t]*(.*)$";
 /** One anchored match per line (no `g` flag — `test`/`exec` stay stateless).
- *  The `m` flag lets `looksLikeInvoice` test a whole multi-line surface. */
+ *  The `m` flag lets `looksLikeInvoice` test a whole multi-line surface.
+ *  Value may be empty so a label-only "**From:**" line's block is checked. */
 const SENDER_LINE_RE = new RegExp(SENDER_LINE_SRC, "im");
+
+/** Lines that END the sender address/contact block (next invoice field, list, etc.). */
+const SENDER_BLOCK_STOP_RE =
+  /^\s*(?:[-*•]\s*)?(?:\*{0,2})?(?:to|bill\s+to|invoice\s+to|client|customer|recipient|date|invoice\s*(?:number|no\.?|#)?|inv\s*#|due(?:\s+date)?|total|subtotal|amount|balance(?:\s+due)?|terms|notes?|description|item|service|job|project|reference|po\s*#|for|from|issued\s+by|prepared\s+by|sent\s+by|supplier|vendor|seller)\b\s*[:#\-–—]/i;
+
+function isSenderBlockBreak(line: string): boolean {
+  const t = String(line ?? "");
+  if (!t.trim()) return true;
+  if (/^\s*#{1,6}\s/.test(t) || /^\s*\|/.test(t)) return true;
+  if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(t)) return true;
+  if (/^\s*\**invoice\s*\**$/i.test(t)) return true;
+  return SENDER_BLOCK_STOP_RE.test(t);
+}
+
+function cleanSenderLineText(raw: string): string {
+  return String(raw ?? "").replace(/\*/g, " ").replace(/\s+/g, " ").trim();
+}
 
 /** Words that carry no identity in a sender value: filler and company suffixes. */
 const SENDER_STOPWORDS = new Set([
@@ -157,13 +175,16 @@ function isPlaceholderOnlyLine(line: string): boolean {
 export function looksLikeInvoice(text: string): boolean {
   const src = String(text ?? "");
   if (!src.trim()) return false;
+  // An invoice is identified by its own heading or its invoice-number field —
+  // a From line is NOT required (an invoice missing From must still be checked).
+  // Ordinary letters mentioning "invoice 1042" in prose match none of these.
+  const invoiceHeading =
+    /^\s*#{1,6}\s*\**invoice\b/im.test(src) || /^\s*\**invoice\s*\**$/im.test(src);
+  const invoiceNumberField =
+    /^\s*(?:[-*•]\s*)?(?:\*\*)?(?:invoice\s*(?:number|no\.?|#)|inv\s*(?:#|no\.?))\s*\**\s*[:#\-–—]/im.test(src);
+  if (invoiceHeading || invoiceNumberField) return true;
   if (!SENDER_LINE_RE.test(src)) return false;
-  return (
-    /\b(?:bill to|invoice to)\b/i.test(src) ||
-    /\binvoice\s*(?:number|no\.?|#)\b/i.test(src) ||
-    /^\s*#{1,6}\s*\**invoice\b/im.test(src) ||
-    /^\s*\**invoice\s*\**\s*$/im.test(src)
-  );
+  return /\b(?:bill to|invoice to)\b/i.test(src) || /\binvoice\s*(?:number|no\.?|#)\b/i.test(src);
 }
 
 export interface InvoiceSettleOptions {
@@ -216,20 +237,54 @@ export function settleInvoiceDraft(text: string, opts: InvoiceSettleOptions): In
   const searchTitleSenders: string[] = [];
   const missing: string[] = [];
   const outLines: string[] = [];
+  let missingSenderBlock = false;
+  const isTitleHit = (v: string) =>
+    titles.some((t) => v.toLowerCase() === t || v.toLowerCase().includes(t));
 
-  for (const line of src.split("\n")) {
+  const lines = src.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     const sender = SENDER_LINE_RE.exec(line);
     if (sender) {
-      const rawValue = sender[1];
-      const value = rawValue.replace(/\*/g, " ").replace(/\s+/g, " ").trim();
-      const traced = senderTraced(value, evidence);
-      const titleHit = titles.some((t) => value.toLowerCase() === t || value.toLowerCase().includes(t));
-      if (titleHit) searchTitleSenders.push(value);
-      if (!traced) {
-        strippedSenders.push(value);
-        continue; // the line goes — an untraceable sender is never printed
+      const value = cleanSenderLineText(sender[1] ?? "");
+      let tracedInline = false;
+      if (value) {
+        const traced = senderTraced(value, evidence);
+        if (isTitleHit(value)) searchTitleSenders.push(value);
+        if (traced) {
+          tracedInline = true;
+          outLines.push(line);
+        } else {
+          strippedSenders.push(value); // an untraceable sender line is never printed
+        }
+      } else {
+        outLines.push(line); // label-only "**From:**" — keep only if its block traces
       }
-      outLines.push(line);
+
+      // Whole sender block: lines under From (extra name lines, street/city
+      // address lines, contact lines). A recalled title on the line UNDER
+      // "From: SKYX Platforms Corp." is caught here; legitimate profile
+      // address lines trace to profile/company evidence and are kept verbatim.
+      let blockKept = tracedInline ? 1 : 0;
+      let j = i + 1;
+      for (; j < lines.length && j - i <= 5; j++) {
+        const next = lines[j];
+        if (isSenderBlockBreak(next)) break;
+        const blockVal = cleanSenderLineText(next.replace(/^\s*[-*•]\s+/, ""));
+        if (!blockVal) break;
+        if (senderTraced(blockVal, evidence)) {
+          outLines.push(next);
+          blockKept++;
+        } else {
+          strippedSenders.push(blockVal);
+          if (isTitleHit(blockVal)) searchTitleSenders.push(blockVal);
+        }
+      }
+      i = j - 1;
+      if (!tracedInline && blockKept === 0 && !value) {
+        outLines.pop(); // drop the dangling label-only From line
+        missingSenderBlock = true;
+      }
       continue;
     }
 
@@ -250,16 +305,17 @@ export function settleInvoiceDraft(text: string, opts: InvoiceSettleOptions): In
   }
 
   const settledText = outLines.join("\n");
-  const underSpecified = strippedSenders.length > 0 || missing.length > 0;
+  const senderProblem = strippedSenders.length > 0 || missingSenderBlock;
+  const underSpecified = senderProblem || missing.length > 0;
   let ask: string | null = null;
   if (underSpecified) {
     const needs: string[] = [];
-    if (strippedSenders.length) {
+    if (senderProblem) {
       needs.push("who the invoice is from — your name or business, in your own words");
     }
     for (const m of missing) needs.push(m);
-    const why = strippedSenders.length
-      ? "its From line would name someone you never said"
+    const why = senderProblem
+      ? "its From line would name someone or carry a detail you never said"
       : "it would go out with blanks in it";
     ask =
       `I can't write this invoice yet — ${why}. ` +
