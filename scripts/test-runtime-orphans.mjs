@@ -93,6 +93,7 @@ const waitForRuntime = async (dataDir, ms = 60_000) => {
     if (alive(serverPid)) {
       try {
         process.kill(serverPid, "SIGKILL");
+      // eslint-disable-next-line no-empty
       } catch {}
     }
   }
@@ -139,6 +140,7 @@ const waitForRuntime = async (dataDir, ms = 60_000) => {
     for (const pid of [launcherPid, serverPid]) {
       try {
         process.kill(pid, "SIGKILL");
+      // eslint-disable-next-line no-empty
       } catch {}
     }
   }

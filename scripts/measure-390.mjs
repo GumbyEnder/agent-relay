@@ -31,6 +31,7 @@ const TOKEN = "measure-token-390";
 
 const reachable = (port) => new Promise((done) => {
   const s = connect(port, "127.0.0.1");
+  // eslint-disable-next-line no-empty
   const fin = (ok) => { try { s.destroy(); } catch {} done(ok); };
   s.setTimeout(600); s.once("connect", () => fin(true)); s.once("timeout", () => fin(false)); s.once("error", () => fin(false));
 });
@@ -44,8 +45,11 @@ let cleaned = false;
 async function cleanup() {
   if (cleaned) return;
   cleaned = true;
+  // eslint-disable-next-line no-empty
   if (child && child.exitCode === null && child.signalCode === null) { try { child.kill("SIGTERM"); } catch {} }
+  // eslint-disable-next-line no-empty
   try { rmSync(data, { recursive: true, force: true }); } catch {}
+  // eslint-disable-next-line no-empty
   if (browser) { try { await browser.close(); } catch {} }
 }
 process.on("SIGINT", () => { cleanup().then(() => process.exit(130)); });

@@ -41,6 +41,7 @@ function config(env) {
   let publicOrigin;
   if (env.BZ_PUBLIC_URL?.trim()) {
     let url;
+    // eslint-disable-next-line no-empty
     try { url = new URL(env.BZ_PUBLIC_URL.trim()); } catch {}
     if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password
       || url.pathname !== "/" || url.search || url.hash || !authority(url.host)) {
@@ -92,6 +93,7 @@ function serviceLogs(dir) {
   const file = join(dir, "gateway.log");
   const pathAt = (index) => index === 0 ? file : file + "." + index;
   function log(message, error = false) {
+    // eslint-disable-next-line no-control-regex
     const safe = String(message).replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, " ");
     if (error) console.error(safe);
     else console.log(safe);
@@ -126,7 +128,9 @@ function serviceLogs(dir) {
 function appVersion() {
   // The packaged version sits next to app/. The checkout's root package has
   // the shared engine version, so use the desktop BeeZilla release version.
+  // eslint-disable-next-line no-empty
   try { return readFileSync(join(ROOT, "../VERSION"), "utf8").trim(); } catch {}
+  // eslint-disable-next-line no-empty
   try { return JSON.parse(readFileSync(join(ROOT, "desktop/package.json"), "utf8")).version; } catch {}
   return "unknown";
 }
@@ -174,6 +178,7 @@ export function createAcmeListener({ tls, publicOrigin, publicHosts = [] }) {
       res.writeHead(status, responseHeaders({ "content-length": Buffer.byteLength(body), ...headers }));
       res.end(req.method === "HEAD" ? undefined : body);
     };
+    // eslint-disable-next-line no-control-regex
     if (!["GET", "HEAD"].includes(req.method) || !/^\/(?!\/)[^\\\x00-\x20\x7f]*$/.test(req.url)) {
       return send(400);
     }
@@ -198,6 +203,7 @@ function startupError(err, port) {
   if (err.code === "EACCES" && port > 0 && port < 1024) {
     return "BeeZilla needs CAP_NET_BIND_SERVICE to listen on port " + port + ". Check the systemd service capability settings.";
   }
+  // eslint-disable-next-line no-control-regex
   if (err.code === "BUILD_MISSING") return ("The built local runtime is missing from " + RUNTIME_ENTRY + ".").replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
   const code = err.code ? err.code + " " : "";
   return "BeeZilla could not start. " + redactRuntimeLine(code + err.message);

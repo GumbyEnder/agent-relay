@@ -25,6 +25,7 @@ export function storeManagedAccount({ dataDir, cipher, connect, relay, writeKeys
   if (!search) {
     const path = searchStorePath(dataDir);
     let raw;
+    // eslint-disable-next-line no-empty
     try { raw = JSON.parse(readRegular(path)); } catch {}
     if (isRelayUrl(raw?.gateway, "/search")) {
       // Remove the dead relay credentials without decrypting or rewriting the

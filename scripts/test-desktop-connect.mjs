@@ -241,6 +241,7 @@ let dataDir = mkdtempSync(join(tmpdir(), "bz-connect-"));
   let result = null;
   try {
     result = JSON.parse(line.slice(line.indexOf("CONNECT_RESULT:") + "CONNECT_RESULT:".length));
+  // eslint-disable-next-line no-empty
   } catch {}
 
   check("the fake cloud was asked for a token", mintCalls >= 2, `${mintCalls} mint call(s)`);
@@ -271,6 +272,7 @@ let dataDir = mkdtempSync(join(tmpdir(), "bz-connect-"));
   let result = null;
   try {
     result = JSON.parse(line.slice(line.indexOf("CONNECT_RESULT:") + "CONNECT_RESULT:".length));
+  // eslint-disable-next-line no-empty
   } catch {}
   check("a 503 is refused", result?.ok !== true, result?.error);
   check("the 503 message names the deployment, not the user", /not configured|not available/i.test(String(result?.error ?? "")), String(result?.error ?? "").slice(0, 80));
@@ -289,6 +291,7 @@ let dataDir = mkdtempSync(join(tmpdir(), "bz-connect-"));
   let result = null;
   try {
     result = JSON.parse(line.slice(line.indexOf("CONNECT_RESULT:") + "CONNECT_RESULT:".length));
+  // eslint-disable-next-line no-empty
   } catch {}
 
   check("sign-in still succeeds when search is missing", result?.ok === true, result?.error ?? line.slice(0, 60));
@@ -346,6 +349,7 @@ searchMode = "ok";
   let result = null;
   try {
     result = JSON.parse(line.slice(line.indexOf("REFRESH_RESULT:") + "REFRESH_RESULT:".length));
+  // eslint-disable-next-line no-empty
   } catch {}
   const stored = readStore(dataDir);
   const storedExpiry = stored?.expiresAt ? Date.parse(stored.expiresAt) : 0;
@@ -385,6 +389,7 @@ searchMode = "ok";
   });
   const line = out.split("\n").find((l) => l.includes("REFRESH_RESULT:")) ?? "";
   let result = null;
+  // eslint-disable-next-line no-empty
   try { result = JSON.parse(line.slice(line.indexOf("REFRESH_RESULT:") + "REFRESH_RESULT:".length)); } catch {}
   check("a silent refresh with no cloud session reports 'sign in needed'", result?.ok === false && result?.needsSignIn === true, result?.error ?? line.slice(0, 80));
   check("a failed refresh does not invent a credential", readStore(dataDir)?.keyCipher === "bz1.expired.payload", "store untouched");

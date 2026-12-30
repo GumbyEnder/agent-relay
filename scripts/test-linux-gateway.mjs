@@ -691,6 +691,7 @@ async function scriptLayer() {
         return { status: mode, json: async () => ({ ok: true, data: {} }) };
       },
       BroadcastChannel: class {
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
         constructor(name) { assert.equal(name, "beezilla-connect"); listener = this; }
         close() {}
       },

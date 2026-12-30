@@ -47,7 +47,9 @@ export function replaceConfig(text, values) {
   const parts = text.split(/(\r?\n)/);
   const newline = text.includes("\r\n") ? "\r\n" : "\n";
   for (const [key, value] of Object.entries(values)) {
+    // eslint-disable-next-line no-control-regex
     if (/[\x00-\x1f\x7f]/.test(value)) throw new Error("BeeZilla settings must fit on one line.");
+    // eslint-disable-next-line no-useless-escape
     const encoded = /^[A-Za-z0-9_.:/,@+\[\]-]*$/.test(value) ? value : '"' + value.replace(/["\\]/g, "\\$&") + '"';
     const replacement = key + "=" + encoded;
     const index = parts.findLastIndex((line, i) => i % 2 === 0 && assignment.exec(line)?.[1] === key);
@@ -160,6 +162,7 @@ export function probeHealth({ secure, listen }, timeout = 1500) {
       response.once("error", () => resolve({ ok: false, certificate }));
       response.on("end", () => {
         let ok = false;
+        // eslint-disable-next-line no-empty
         try { ok = response.statusCode === 200 && JSON.parse(body).ok === true; } catch {}
         resolve({ ok, certificate });
       });

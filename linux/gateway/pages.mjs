@@ -4,6 +4,7 @@ const html = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => e
 export function safeNext(value) {
   if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//")) return "/buzzy/talk";
   // Browsers normalize controls and backslashes before resolving Location.
+  // eslint-disable-next-line no-control-regex
   if (/[\\\u0000-\u0020\u007f]/.test(value)) return "/buzzy/talk";
   const path = new URL(value, "https://beezilla.invalid").pathname;
   if (path.startsWith("//")) return "/buzzy/talk";
