@@ -144,11 +144,56 @@ const check = (name: string, ok: boolean, detail?: string) => {
   );
 }
 
-// ── Bare "wrote" with a repeated item noun is still a conflict ────────────
+// ── Plain sums and separate locations are NOT conflicts (reviewer holds) ──
+{
+  // NEGATIVE 1: two write-counts summed "altogether" is a plain sum, not a conflict.
+  const emailsAsk =
+    "Lena wrote 10 emails and Omar wrote 12 emails. How many emails did they write altogether?";
+  const emailsReply = "They wrote 22 emails.";
+  check("emails-together ask is not a conflict", unresolvedCountConflict(emailsAsk) === null);
+  check(
+    "emails-together reply is left byte-identical",
+    flagUnresolvedCounts(emailsReply, emailsAsk) === emailsReply,
+  );
+
+  // NEGATIVE 2: two counts at two different named stores, an additive "in total".
+  const storesAsk =
+    "Lena counted 72 mugs at Store A and Omar counted 64 mugs at Store B. How many mugs are there in total?";
+  const storesReply = "There are 136 mugs in total.";
+  check("Store A vs Store B 'in total' ask is not a conflict", unresolvedCountConflict(storesAsk) === null);
+  check(
+    "Store A vs Store B 'in total' reply is left byte-identical",
+    flagUnresolvedCounts(storesReply, storesAsk) === storesReply,
+  );
+
+  // Same two stores WITHOUT an additive "in total" still do not conflict: the two named
+  // locations are two separate store counts, never a conflict of one total.
+  const storesNoTotal = "Lena counted 72 mugs at Store A and Omar counted 64 mugs at Store B.";
+  check(
+    "Store A vs Store B without 'in total' is still not a conflict",
+    unresolvedCountConflict(storesNoTotal) === null,
+  );
+
+  // Plain sum without store letters: an additive "in total" over one kind of item.
+  const sumAsk = "Lena counted 72 mugs and Omar counted 64 mugs. How many mugs in total?";
+  const sumReply = "136 mugs.";
+  check("plain 'mugs in total' ask is not a conflict", unresolvedCountConflict(sumAsk) === null);
+  check(
+    "plain 'mugs in total' reply is left byte-identical",
+    flagUnresolvedCounts(sumReply, sumAsk) === sumReply,
+  );
+}
+
+// ── Bare "wrote" without explicit conflict context is a sum, not a conflict ─
+// `wrote` is a generic verb (emails, notes, lines). Two write-counts are only an
+// unresolved conflict when the ask flags them as disagreeing/unchecked (the H-45
+// prompt — "my two counts ... disagree ... havent checked" — is the retest case). A
+// bare "wrote 72 mugs, wrote 64 mugs" carries no conflict framing, so it must not fire
+// on its own — leaving the reply untouched rather than inventing a conflict.
 {
   check(
-    "bare 'lena wrote 72 mugs, omar wrote 64 mugs' is flagged (mugs repeated)",
-    unresolvedCountConflict("lena wrote 72 mugs, omar wrote 64 mugs") !== null,
+    "bare 'lena wrote 72 mugs, omar wrote 64 mugs' is not flagged (no conflict context)",
+    unresolvedCountConflict("lena wrote 72 mugs, omar wrote 64 mugs") === null,
   );
 }
 

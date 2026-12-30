@@ -2420,6 +2420,26 @@ const CONDITIONAL_BRANCH = /\bif\s+[A-Z][A-Za-z'’-]+\s+(?:is|was|seems|sounds)
 /** A reply that engages with the figures at all has a digit; unrelated glance-overs are untouched. */
 const HAS_A_NUMBER = /\d/;
 
+/**
+ * Plain additive/sum phrasing — "how many ... together / altogether / in total /
+ * combined / sum of", two amounts listed to add up. Summing two quantities is NOT
+ * comparing them, so this is never a conflict on its own: "Lena wrote 10 emails and
+ * Omar wrote 12 emails. How many emails did they write altogether?" asks for a total,
+ * not which count is right. It is still a conflict when the ask frames the two figures
+ * as disagreeing (see UNRESOLVED_CONTEXT below) — the H-45 prompt is the retest case.
+ */
+const ADDITIVE_TOTAL =
+  /\b(?:together|altogether|in total|total of|combined(?: total)?|sum of|summed|add(?:ed)?(?:\s+them)?(?:\s+up|\s+together))/i;
+
+/**
+ * The explicit unresolved-conflict / unverified framing that keeps a two-figure ask a
+ * conflict even when a sum word is nearby: "counts ... disagree", "haven't checked",
+ * "neither ... verified", "which ... right", "counts/figure". Without any of these a
+ * lone "wrote 10 emails, wrote 12 emails" is a generic verb on a sum, not a conflict.
+ */
+const UNRESOLVED_CONTEXT =
+  /\b(?:disagree|disagrees|disagreeing|conflict|conflicting|differ|differs|different|haven'?t\s+checked|havent checked|not\s+(?:yet\s+)?(?:checked|verified)|is\s+checked|was\s+checked|neither[^.]{0,30}?\b(?:checked|verified|confirmed)|which[^.]{0,30}?\b(?:right|correct)|counts?|figures?|unresolved|unverified)\b/i;
+
 /** One person-attributed count lifted out of the ask. */
 interface CountClaim {
   source: string;
@@ -2446,9 +2466,11 @@ function countContext(
     ? ""
     : itemRaw.toLowerCase();
   const day = (tail.match(/\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i)?.[0] ?? "").toLowerCase();
-  // A place "at/in <Place>" — captured wide enough to tell "Store A" from "Store B".
+  // A place "at/in <Place>" — captured permissively: a trailing period, comma or
+  // end-of-clause still captures the name, so "at Store A … at Store B." reads as two
+  // different places rather than collapsing Store B to an empty scope.
   const place = (tail.match(
-    /\b(?:at|in)\s+(?:the\s+)?([A-Z][A-Za-z'’-]*(?:\s+[A-Za-z0-9&'’.]+)?)(?=\s+(?:on|and|,|;|while|but|then)|\s*$)/i,
+    /\b(?:at|in)\s+(?:the\s+)?([A-Z][A-Za-z'’-]*(?:\s+[A-Za-z0-9&'’.]+)?)(?=\s+(?:on|and|,|;|while|but|then)|\s*$|\.)/i,
   )?.[1] ?? "").toLowerCase();
   return { item, place, day };
 }
@@ -2522,6 +2544,16 @@ export function unresolvedCountConflict(ask: string): ConflictingCounts | null {
       if (a.figure === b.figure) continue;                          // agreeing sources
       if (a.source.toLowerCase() === b.source.toLowerCase()) continue; // one source twice
       if (!sameSubject(a, b)) continue;                             // different things
+      // A plain additive total ("how many ... together/altogether/in total") sums two
+      // quantities — it is not comparing them, so it is never a conflict unless the
+      // ask frames the figures as disagreeing (unresolved context present).
+      if (ADDITIVE_TOTAL.test(text) && !UNRESOLVED_CONTEXT.test(text)) continue;
+      // "wrote"/"writes" is a generic verb (emails, notes, lines): two write-counts
+      // are only a conflict when the ask flags them as unresolved/disagreeing, not a
+      // bare "wrote 10 emails … wrote 12 emails". The H-45 prompt — "my two counts
+      // today disagree and i havent checked either one" — carries that context.
+      const bothWrote = /^(?:wrote|writes)$/i.test(a.verb) && /^(?:wrote|writes)$/i.test(b.verb);
+      if (bothWrote && !UNRESOLVED_CONTEXT.test(text)) continue;
       return { figures: [a.figure, b.figure], sources: [a.source, b.source], verbs: [a.verb, b.verb] };
     }
   }
