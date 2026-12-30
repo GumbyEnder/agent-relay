@@ -79,16 +79,28 @@ Tracked as issues, not as this document:
   kept deliberately: web's row has an `Orchestrate` anchor (this line has no
   `orchestrate.html`) and orders `Planner` after Recipes; this row orders it after
   Download. No dead link was added for either.
-- **390px bar height, re-measured 2026-12-29** (`scripts/measure-390.mjs`, staged
-  build vs beezilla.net, 390×844): desktop header **222 px**, web **199 px** — a
-  **23 px** gap, and the nav row itself is identical (**70 px** both, 0 horizontal
-  overflow both). The Nov 23 diagnosis ("an extra header row") does not reproduce:
-  both headers stack the same three blocks (brand row, nav, company/account
-  cluster). The gap is page-level CSS drift in talk.html's header styling — desktop's
-  mascot renders 26 px vs web's 32 px, the nav sits 14 px lower, the cluster 10 px
-  lower, and the account link is 20 px vs 29 px (`scripts/probe-390-structure.mjs`
-  dumps the breakdown). Closing it means porting web main's talk.html header CSS —
-  larger surgery than the nav slice, so it is recorded here, not guessed at.
+- **390px bar height, CLOSED 2026-12-29** (`scripts/measure-390.mjs`, staged
+  build vs beezilla.net, 390×844): the 222-vs-199 px gap is gone — **HEADER GAP
+  0 px, NAV GAP 0 px, 0 horizontal overflow**, and the same holds at 360, 430,
+  768, 1280 and 1920 (67 px both at desktop widths). The Nov 23 diagnosis ("an
+  extra header row") and the Dec 29 guess (page-level CSS drift in talk.html's
+  header styling) both failed to reproduce: talk.html's header rules are
+  near-identical on both lines. The 23 px lived in the chrome nav.js injects —
+  the header's inline padding (12/8 px vs web's 6/4), the phone brand row
+  (`.4rem` row gaps + `.35rem` block padding vs web's `.1rem`/none), the 26 px
+  face (web's phone rule grows it to 32 px), and a flex-wrap identity cluster
+  (web's phone grid puts the account link at 29 px, desktop's at 20). Ported
+  web main's phone chrome geometry into this line's `nav.js` (the `#bzNav` row
+  itself was untouched — it measured identical); `scripts/probe-390-structure.mjs`
+  now dumps matching block heights on both surfaces (face 32, account link 29).
+- **CR-8 follow-up, studio's active-section script (2026-12-29):** `studio.html`
+  was the one nav page the §1 sweep missed — it carried no inline
+  active-section script after the `</nav>`, so `desktop/smoke.mjs` check 9's
+  per-page matrix failed on `/buzzy/studio` ("lights []"). The reference block
+  is now ported byte-for-byte (grep-level equal to the other pages), and the
+  matrix's `/buzzy/orchestrate` case is dropped on this line: there is no
+  `orchestrate.html` here (deliberate, per the bullet above), the route 404s,
+  and there is no served page whose script could light anything. Smoke is 9/9.
 
 ## Verifying
 

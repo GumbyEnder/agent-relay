@@ -376,7 +376,10 @@ try {
     ["/buzzy/talk", "talk"],
     ["/buzzy/profile", ""],
     ["/buzzy/graph", ""],
-    ["/buzzy/orchestrate", ""],
+    // No /buzzy/orchestrate case: this line ships no orchestrate.html (PARITY.md
+    // records the missing anchor as deliberate), so the route 404s here and there
+    // is no served page whose inline script could light anything. Web main's
+    // matrix keeps the case because web has the page.
   ];
   for (const [pathname, want] of ACTIVE_CASES) {
     const pg = pathname === "/buzzy/talk" ? talk : await get(pathname);

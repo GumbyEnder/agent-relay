@@ -396,14 +396,25 @@
       // (the desktop bar is one unbroken strip) — the inline value cannot be
       // outranked by a stylesheet any other way.
       "@media (max-width:640px){",
-      ".bz-brandrow{height:auto;min-height:0;flex-wrap:wrap;row-gap:.4rem;padding:.35rem 0}",
-      ".bz-brandrow .bz-cluster{margin-left:0;width:100%;flex-wrap:wrap;row-gap:.4rem;gap:.5rem}",
+      // CR-8 follow-up §2: the phone chrome geometry is web main's, measured
+      // (measure-390, 2026-12-29: desktop 222px vs web 199px at 390×844). The
+      // brand row stacks tighter (.1rem gaps, no block padding), the face grows
+      // to 32px, and the identity cluster becomes a two-row grid — company on a
+      // row of its own, account + Ask sharing the row under it — which is also
+      // what makes the account link 29px instead of 20px. The link row below is
+      // untouched: it measured identical (70px, 0 overflow) on both surfaces.
+      ".bz-brandrow{height:auto;min-height:0;flex-wrap:wrap;row-gap:.1rem;padding:0 0 .1rem}",
+      ".bz-brandrow .bz-brand img{width:32px;height:32px}",
+      ".bz-brandrow .bz-cluster{margin-left:0;width:100%;gap:.4rem}",
       // The link row keeps its place under the brand on a phone, but it is the
       // SAME row as the brand (no second bar a page can style away).
       ".bz-brandrow #bzNav{order:3;flex:1 1 100%;width:100%;flex-wrap:wrap!important;justify-content:flex-start;gap:.3rem .85rem;overflow-x:visible}",
-      "#bzChrome{flex-wrap:wrap;row-gap:.35rem}",
-      "#bzChrome .bz-co-wrap{flex:1 1 8rem;min-width:0}",
-      "#bzChrome select.bz-co-select{max-width:100%;width:100%}",
+      "#bzChrome{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.4rem .5rem;width:100%;flex-wrap:nowrap}",
+      "#bzChrome .bz-co-wrap{grid-column:1 / -1;display:flex;align-items:center;gap:.45rem;min-width:0;width:100%}",
+      "#bzChrome .bz-co-label{flex:0 0 auto}",
+      "#bzChrome select.bz-co-select{flex:1 1 auto;min-width:0;max-width:100%;width:100%}",
+      "#bzChrome .bz-account{min-width:0!important;max-width:100%;justify-self:stretch;font-size:.9rem;padding:.2rem 0}",
+      "#bzChrome button.bz-ask{justify-self:end;font-size:.78rem;padding:.28rem .6rem}",
       ".bz-navbar{display:none}",
       ".bz-navbar::-webkit-scrollbar{display:none}",
       "#bzNav{flex-wrap:wrap!important;gap:.3rem .85rem}",
@@ -1351,7 +1362,10 @@
     header.style.boxSizing = "border-box";
     header.style.margin = "0";
     applyBleed();
-    header.style.padding = "12px 24px 8px";
+    // Web main's number (measure-390, 2026-12-29: the desktop bar was 10px taller
+    // than beezilla.net's on padding alone — 12/8 vs 6/4). The chrome owns its own
+    // box, so both lines ship the same box.
+    header.style.padding = "6px 24px 4px";
     header.innerHTML = "";
 
     var brandRow = document.createElement("div");
