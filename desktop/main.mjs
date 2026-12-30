@@ -18,7 +18,7 @@ import { RuntimeSupervisor } from "./supervisor.mjs";
 import { ROOT, runtimeLib } from "./paths.mjs";
 import { installLogging, logLine, logPaths } from "./logger.mjs";
 import { connectAccount } from "./connect.mjs";
-import { updateGuard, applyUpdateEvent } from "./update-guard.mjs";
+import { updateGuard, applyUpdateEvent, manualCheckOutcome } from "./update-guard.mjs";
 
 // FIRST, before anything that can throw. 0.2.0 died at module-link time and left
 // no trace anywhere; every launch now writes a session block to
@@ -352,8 +352,12 @@ function installMenu() {
                 });
                 return;
               }
-              await checkForUpdatesTracked(updaterRef);
-              if (updateState.available) {
+              const checkOk = await checkForUpdatesTracked(updaterRef);
+              // Test THIS attempt's result before updateState.available: an earlier
+              // boot check can have left available="0.3.8" behind, and offering that
+              // stale version after a failed retry hides the failure (#969 review).
+              const outcome = manualCheckOutcome(checkOk, updateState);
+              if (outcome === "available") {
                 void dialog
                   .showMessageBox(mainWindow ?? undefined, {
                     type: "question",
@@ -381,14 +385,14 @@ function installMenu() {
                       });
                     });
                   });
-              } else if (updateState.error) {
-                // A manual check that FAILED used to fall out the bottom and
-                // show nothing — the click that silently did nothing.
+              } else if (outcome === "error") {
+                // A manual check that FAILED always says so, even if an earlier
+                // check had found an update.
                 void dialog.showMessageBox(mainWindow ?? undefined, {
                   type: "warning",
                   title: "BeeZilla updates",
                   message: "Could not check for updates.",
-                  detail: `${updateState.error}\nThe log has the details.`,
+                  detail: `${updateState.error ?? "The update check failed."}\nThe log has the details.`,
                 });
               } else {
                 void dialog.showMessageBox(mainWindow ?? undefined, {

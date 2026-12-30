@@ -16,11 +16,11 @@
  * manual menu entry (failure dialog AND download rejection), and both IPC
  * handlers are pinned against desktop/main.mjs source.
  *
- * Run: node scripts/test-desktop-update-state.mjs
+ * Run: node scripts/test-sweep-desktop-update-state.mjs
  */
 import { readFileSync } from "node:fs";
 // Pure module — safe to import from scripts/ (no I/O, no Electron import).
-import { applyUpdateEvent } from "../desktop/update-guard.mjs";
+import { applyUpdateEvent, manualCheckOutcome } from "../desktop/update-guard.mjs";
 
 let passed = 0;
 let failed = 0;
@@ -86,6 +86,24 @@ const base = { available: null, downloaded: null, downloading: null, error: null
   check("unknown events are ignored (state untouched)", unknown.error === "x");
 }
 
+{
+  // The exact #969 review reproduction: boot check found 0.3.8, then the manual
+  // retry fails. State still carries available="0.3.8"; the menu must show the
+  // failure, never offer the stale version.
+  const bootFound = applyUpdateEvent(base, "update-available", "0.3.8");
+  const afterRetry = applyUpdateEvent(applyUpdateEvent(bootFound, "check-started"), "error", "feed 404");
+  check("boot found an update, failed manual check: state still holds available (the trap setup)",
+    afterRetry.available === "0.3.8" && afterRetry.error === "feed 404");
+  check("manualCheckOutcome picks FAILURE over a stale available version when this check failed",
+    manualCheckOutcome(false, afterRetry) === "error");
+  check("manualCheckOutcome also picks failure when error is set on an ok-flagged result",
+    manualCheckOutcome(true, afterRetry) === "error");
+  check("manualCheckOutcome offers available when THIS check succeeded and found one",
+    manualCheckOutcome(true, bootFound) === "available");
+  check("manualCheckOutcome says up-to-date on a clean no-update answer",
+    manualCheckOutcome(true, applyUpdateEvent(bootFound, "update-not-available", 123)) === "up-to-date");
+}
+
 /* ── 2. Wiring pins — main.mjs must actually USE the machine ────────────── */
 const mainSrc = readFileSync(new URL("../desktop/main.mjs", import.meta.url), "utf8");
 check("main.mjs imports applyUpdateEvent", /applyUpdateEvent/.test(mainSrc) && /from "\.\/update-guard\.mjs"/.test(mainSrc));
@@ -108,6 +126,10 @@ check(
 check(
   "manual menu entry answers a FAILED check with a dialog (was: silent)",
   /message: "Could not check for updates\."/.test(mainSrc),
+);
+check(
+  "manual menu branches on manualCheckOutcome(checkOk, updateState) BEFORE updateState.available",
+  /const checkOk = await checkForUpdatesTracked\(updaterRef\);[\s\S]{0,500}?const outcome = manualCheckOutcome\(checkOk, updateState\);[\s\S]{0,200}?if \(outcome === "available"\)[\s\S]{0,2000}?else if \(outcome === "error"\)/.test(mainSrc),
 );
 check(
   "manual menu download path catches downloadUpdate rejection and says so",

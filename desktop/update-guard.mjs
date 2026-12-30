@@ -72,3 +72,15 @@ export function applyUpdateEvent(state, event, value) {
       return state;
   }
 }
+/**
+ * What the manual "Check for Updates…" menu must show for THIS attempt.
+ * `ok` is checkForUpdatesTracked's boolean for the current check — NOT just
+ * updateState.error / updateState.available, because an earlier boot check
+ * may have left `available` set (and a failed retry deliberately keeps it).
+ * Priority: a failed current check ALWAYS wins over a stale available version.
+ */
+export function manualCheckOutcome(ok, state) {
+  if (!ok || state?.error) return "error";
+  if (state?.available) return "available";
+  return "up-to-date";
+}
