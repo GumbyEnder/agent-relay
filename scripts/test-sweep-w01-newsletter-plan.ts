@@ -125,12 +125,17 @@ for (const [label, claim] of [
   check(out !== claim, label + " → never left as written");
 }
 
-// (g)–(i) More explicit false-delivery phrasings the reviewer named — all must
-//     collapse to the honest line when no image was rendered.
+// (g)–(i)+ (6/7/8) More explicit false-delivery phrasings the reviewer named —
+//     including the readiness/created-with-modifier forms rev4's patterns missed
+//     ("Your new logo", "The final banner", "a draft image") — all must collapse
+//     to the honest line when no image was rendered.
 for (const [label, claim] of [
   ["(g) 'I generated the image. You can download it below.'", "I generated the image. You can download it below."],
   ["(h) 'Here's your image. It's blue and shows a lighthouse at dusk.'", "Here's your image. It's blue and shows a lighthouse at dusk."],
   ["(i) 'Your image is ready.' on its own", "Your image is ready."],
+  ["(6) 'Your new logo is ready. Take a look:' (adjective between determiner and noun)", "Your new logo is ready. Take a look:"],
+  ["(7) 'The final banner is ready. Take a look:' (adjective between determiner and noun)", "The final banner is ready. Take a look:"],
+  ["(8) 'I created a draft image for you.' ('draft' is an image artifact, not a container)", "I created a draft image for you."],
 ] as Array<[string, string]>) {
   const out = guardImageDelivery(claim, NO);
   check(out === HONEST_NO_IMAGE_SENTENCE, label + " → the honest no-image line");
@@ -158,6 +163,31 @@ assertIntact(
   "I've made a checklist for your banner and logo.",
   "(l) 'I've made a checklist for your banner and logo.'",
 );
+// Near-boundary controls: an imperative "make … ready for review" task line and
+// a suppressed container "I created a draft plan for your logo" neither match a
+// delivery claim (no state verb after the noun; "plan" is a container, and a
+// container can never be the direct-object image noun), so both stay intact —
+// while "I created a draft image for you" (item 8, above) IS caught.
+assertIntact(
+  "Day 3: make the final banner ready for review",
+  "(lb) 'Day 3: make the final banner ready for review' task line",
+);
+assertIntact(
+  "I created a draft plan for your logo",
+  "(lc) 'I created a draft plan for your logo' stays a plan, unlike a draft image",
+);
+
+// (6r)–(8r) The same phrasings with an image actually rendered are a TRUE claim
+//     and must come back untouched — the guard never eats a real delivery.
+const RENDERED = { renderedImage: true, bookPictures: false, renderedDocText: false };
+for (const [label, claim] of [
+  ["(6r) 'Your new logo is ready' with an image", "Your new logo is ready. Take a look:"],
+  ["(7r) 'The final banner is ready' with an image", "The final banner is ready. Take a look:"],
+  ["(8r) 'I created a draft image for you' with an image", "I created a draft image for you."],
+  ["(8x) plan prose with an image is still untouched", "I've created a weekly plan for your new logo."],
+] as Array<[string, string]>) {
+  check(guardImageDelivery(claim, RENDERED) === claim, label + " → returned byte-identical");
+}
 
 // (m) The full multi-line weekly plan that embeds the banner/logo milestone plus
 //     an opening sentence — returned byte-identical, opening line intact.
