@@ -661,6 +661,101 @@ export function transportKind(err: unknown): LlmFailureKind | null {
 }
 
 /**
+ * True when the provider rejected the KEY's budget rather than the request —
+ * Dec 29 incident: a 402 `key_spend_limit_reached` from the gateway. Deliberately
+ * NOT a transportKind: retrying or falling back to another model cannot help
+ * while the key is capped, so this must fail fast like a 4xx — but the person
+ * gets told it is BeeZilla's side, not asked to check their model in Settings.
+ */
+export function isProviderSpendLimit(err: unknown): boolean {
+  if (err instanceof Error) {
+    const status = (err as Error & { status?: unknown }).status;
+    if (status === 402) return true;
+  }
+  return /key_spend_limit_reached|spend limit/i.test(err instanceof Error ? err.message : String(err ?? ""));
+}
+
+/**
+ * The one policy for "the MODEL PROVIDER is the reason this turn failed" —
+ * #20315. The chat lane, the voice lane and the page all read from here, so
+ * the same failure gets the same sentence on every surface.
+ *
+ * Every code returned here means three things to the page:
+ *   1. it is not the person's fault — the sentence says whose side it is on;
+ *   2. the typed message is kept in the composer (talk.html restores it),
+ *      because nothing about the failure invalidates what they wrote;
+ *   3. neither sentence ever contains provider internals — no gateway bodies,
+ *      no key names, no upstream hosts.
+ *
+ * `provider_busy` (429) is told apart from `provider_outage` (spend limit,
+ * 5xx, timeout, dropped connection) on purpose: busy means "in a moment",
+ * outage means "not until we fix our side". `provider_refused` is a 4xx that
+ * is not 402/429 — the provider will not accept THIS key or model.
+ *
+ * `null` = not a provider fault: the caller keeps its own sentence and the
+ * page clears the composer.
+ */
+export function classifyProviderFailure(
+  err: unknown,
+): { code: "provider_outage" | "provider_busy" | "provider_refused"; reply: string; error: string } | null {
+  if (isProviderSpendLimit(err)) {
+    return {
+      code: "provider_outage",
+      reply:
+        "Our AI provider is out of budget right now — that's on BeeZilla's side, not yours. Your message wasn't lost; it's still in your box, so you can send it again once we're back.",
+      error: "Provider outage — the AI key has reached its spend limit. Retrying won't help until BeeZilla tops it up.",
+    };
+  }
+  const kind = transportKind(err);
+  if (kind === "rate_limit") {
+    return {
+      code: "provider_busy",
+      reply:
+        "The model's provider is getting too many requests right now — that's on their side, not yours. Your message wasn't lost; it's still in your box, so you can send it again in a moment.",
+      error: "The provider is busy — it is rate-limiting requests. This is not your side; try again in a moment.",
+    };
+  }
+  if (kind === "server") {
+    return {
+      code: "provider_outage",
+      reply:
+        "The model's provider had a server error, so I stopped — that's on their side, not yours. Your message wasn't lost; it's still in your box, so you can send it again.",
+      error: "Provider outage — the model's provider had a server error. Try again in a moment.",
+    };
+  }
+  if (kind === "timeout") {
+    return {
+      code: "provider_outage",
+      reply:
+        "The model stopped answering, so I stopped waiting — that's on the provider's side, not yours. Your message wasn't lost; it's still in your box, so you can send it again.",
+      error: "The provider stopped answering in time. This is not your side; try again.",
+    };
+  }
+  if (kind === "network") {
+    return {
+      code: "provider_outage",
+      reply:
+        "The connection to the model's provider dropped before I had an answer — that's not your side. Your message wasn't lost; it's still in your box, so you can send it again.",
+      error: "The connection to the provider dropped. This is not your side; try again.",
+    };
+  }
+  // A 4xx that is not 402/429: the provider refused THIS request. The text is
+  // kept too — the fix (Settings → model) does not need the message retyped.
+  if (err instanceof Error) {
+    const status = (err as Error & { status?: unknown }).status;
+    if (typeof status === "number" && status >= 400 && status < 500) {
+      return {
+        code: "provider_refused",
+        reply:
+          "The model refused this request — the key or the model it names is not accepted. Your message wasn't lost; it's still in your box, so check the model in Settings and send it again.",
+        error: "The provider refused this request. Check the model in Settings, then send it again.",
+      };
+    }
+  }
+  return null;
+}
+
+/**
  * A controller that ends when the clock runs out or the person leaves, each with
  * its OWN reason, so the retry rule can tell a slow provider (try the next model)
  * from an empty room (stop now). `rearm` restarts the clock, which is what a

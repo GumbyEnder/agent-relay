@@ -17,7 +17,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { chatCompletion, chatCompletionFull, chatCompletionStream, resolveModel, resolveReasoningModel, CATALOG_IS_LOCAL, CATALOG_DEFAULT_PROVIDER, isEmptyCompletion, assistantToolCallsMessage, toolResultMessage, isTurnAborted, TurnAbortedError, personFacingLlmError, transportKind, turnTraceLine } from "./llm";
+import { chatCompletion, chatCompletionFull, chatCompletionStream, resolveModel, resolveReasoningModel, CATALOG_IS_LOCAL, CATALOG_DEFAULT_PROVIDER, isEmptyCompletion, assistantToolCallsMessage, toolResultMessage, isTurnAborted, TurnAbortedError, personFacingLlmError, transportKind, isProviderSpendLimit, classifyProviderFailure, turnTraceLine } from "./llm";
 import type { CallLedger, CallUsage, CompletionUsage, ChatTurnMessage, ToolCall } from "./llm";
 // CR-67 (#745): the turn's usage ledger context. Wrapping the whole turn is what makes
 // every model call inside it — the answer, the retries, the side calls — count against
@@ -6090,12 +6090,49 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
         }),
       );
       console.error("[buzzy/chat] model call failed:", err instanceof Error ? err.message : err);
+      // #20315: a transport failure is a provider fault — busy (429) or outage
+      // (5xx, timeout, dropped connection) — so the page keeps the typed text
+      // and the sentence says which. The retrySuppressed variant keeps the
+      // "check what you have" warning: this turn's tools may already have run.
+      const fault = classifyProviderFailure(err);
+      const suppressed = !!(err as { retrySuppressed?: boolean }).retrySuppressed;
       return {
         ok: false,
-        reply: personFacingLlmError(err),
+        reply: fault && !suppressed ? fault.reply : personFacingLlmError(err),
         sessionId: mintedSessionId ?? undefined,
-        error: personFacingLlmError(err),
-        code: "llm_error",
+        error: fault ? fault.error : personFacingLlmError(err),
+        code: fault ? fault.code : "llm_error",
+        context: ctx,
+        slots: Object.keys(newlyExtracted).length ? newlyExtracted : undefined,
+      };
+    }
+    // Dec 29 incident: the gateway key hit its spend limit (402
+    // key_spend_limit_reached). A 4xx, but NOT a request fault — the refuse
+    // branch below tells the person to check their model in Settings and try
+    // again, and neither can help until BeeZilla tops the key up. Say whose
+    // side it is on, and let the client keep the message in the composer.
+    if (isProviderSpendLimit(err)) {
+      console.warn(
+        turnTraceLine("llm_failed", {
+          userId,
+          sessionId: turnSessionId,
+          jobId,
+          surface,
+          model: turnModel,
+          attemptId: req.attemptId ?? null,
+          kind: "spend_limit",
+          status: 402,
+          ms: Date.now() - turnStart,
+        }),
+      );
+      console.error("[buzzy/chat] provider spend limit reached:", err instanceof Error ? err.message : err);
+      return {
+        ok: false,
+        reply:
+          "Our AI provider is out of budget right now — that's on BeeZilla's side, not yours. Your message wasn't lost; it's still in your box, so you can send it again once we're back.",
+        sessionId: mintedSessionId ?? undefined,
+        error: "Provider outage — the AI key has reached its spend limit. Retrying won't help until BeeZilla tops it up.",
+        code: "provider_outage",
         context: ctx,
         slots: Object.keys(newlyExtracted).length ? newlyExtracted : undefined,
       };
@@ -6122,10 +6159,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       return {
         ok: false,
         reply:
-          "The model refused this request — the key or the model it names is not accepted. Nothing was saved; check the model in Settings and try again.",
+          "The model refused this request — the key or the model it names is not accepted. Your message wasn't lost; it's still in your box, so check the model in Settings and send it again.",
         sessionId: mintedSessionId ?? undefined,
-        error: "The model's provider refused the request.",
-        code: "llm_error",
+        error: "The provider refused this request. Check the model in Settings, then send it again.",
+        // #20315: refusals keep the typed text on the page — the fix (Settings
+        // → model) does not need the message retyped.
+        code: "provider_refused",
         context: ctx,
         slots: Object.keys(newlyExtracted).length ? newlyExtracted : undefined,
       };
@@ -6147,12 +6186,18 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       };
     }
     console.error("[buzzy/chat] LLM request failed:", err instanceof Error ? err.message : err);
+    // #20315: the fallback never answers with the raw err.message — talk.html
+    // shows data.error on the chatError line, and a gateway body can name
+    // hosts, keys and upstreams. A classified provider fault keeps its
+    // sentence and the person's text; anything else gets the general
+    // person-facing sentence, and the detail stays in the log above.
+    const fault = classifyProviderFailure(err);
     return {
       ok: false,
-      reply: "Sorry, I'm having trouble connecting right now. Please try again in a moment.",
+      reply: fault ? fault.reply : "Sorry, I'm having trouble connecting right now. Please try again in a moment.",
       sessionId: mintedSessionId ?? undefined,
-      error: err instanceof Error ? err.message : "LLM request failed",
-      code: "llm_error",
+      error: fault ? fault.error : personFacingLlmError(err),
+      code: fault ? fault.code : "llm_error",
       context: ctx,
       slots: Object.keys(newlyExtracted).length ? newlyExtracted : undefined,
     };

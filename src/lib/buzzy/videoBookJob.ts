@@ -53,7 +53,7 @@ import {
   type BookAsk, type BookData, type BookFormat, type BookOffer, type OpenOffer, CROSSFADE, clipLength, clipOf, clipWords, planMoves, OFFER_WORDS, bookOffers, offerLine, pickOffer, starterBudget, type Beat, type CastMember, type Question, type QuoteCarry, type Scene, type Shot,
   NARRATOR, NEUTRAL_CROWD, SOURCE_DIVINE_SPEAKER, isDivineSpeaker, bookVoiceCapacity, enforceBookVoiceCapacity, budgetView, planningCallCost, canSpend, castVoices, chooseFormat, cleanBeats, cleanPlan, clampMinutes, dollars,
   emptySpend, estimateFormats, firstJson, fitMinutes, splitSpeechBeats, layoutBoard, missingShare, musicPrompt, priceTable, round2, sheetPrompt,
-  shotPrompt, shotsFromBeats, slug, spentDollars, suggestedBudget, timeScenes, voiceList, beatSeconds, cardPrefix,
+  sceneSides, shotPrompt, shotsFromBeats, slug, spentDollars, suggestedBudget, timeScenes, voiceList, beatSeconds, cardPrefix,
   bookMusicWorld, explicitBookMusic, DEFAULT_BOOK_MUSIC,
   coloursFromHtml, domainIn, LINE_GAP, SCENE_GAP, LEAD_IN, isNarratorAlias, resolveRoleVoice, type VoiceEdit,
   type FormatEstimate, type Pillars, PREVIEW_SCENES, soundOnlyAsked,
@@ -1627,7 +1627,7 @@ function sheetQuestion(c: CastMember): string {
 
 function shotQuestion(shot: Shot, people: ShotPerson[], cast: CastMember[]): string {
   const who = people.map((p) => `${p.name} (${(cast.find((c) => c.id === p.id)?.look ?? "").replace(/\s+/g, " ").slice(0, 110)})`).slice(0, 4).join("; ");
-  return `Check this picture for a film. Answer with ONLY JSON: {"faces": [{"who": "name", "x": centre from left 0-1, "y": centre from top 0-1, "w": width 0-1, "h": height from hair to chin 0-1}], "main": {"x", "y", "w", "h": the same four numbers for the box around ${(shot.focusWords || "the main subject").slice(0, 80)}}, ${KIND_ASKED}, ${FAULTS_ASKED}; the same person twice"]}. faces: every face that can be seen, the largest first, at most 4.${who ? ` Who may be in it: ${who}.` : ""} faults is [] when there are none.`;
+  return `Check this picture for a film. Answer with ONLY JSON: {"faces": [{"who": "name", "x": centre from left 0-1, "y": centre from top 0-1, "w": width 0-1, "h": height from hair to chin 0-1, "looks": "left" | "right" | "front" (the edge of the picture the face is turned to, as you see it)}], "main": {"x", "y", "w", "h": the same four numbers for the box around ${(shot.focusWords || "the main subject").slice(0, 80)}}, ${KIND_ASKED}, ${FAULTS_ASKED}; the same person twice"]}. faces: every face that can be seen, the largest first, at most 4.${who ? ` Who may be in it: ${who}.` : ""} faults is [] when there are none.`;
 }
 
 /** BeeZilla looks over a picture it just made: whose faces are where, and is anything clearly wrong? Null when its eyes didn't answer. */
@@ -1806,7 +1806,7 @@ export function passageSpeechContext(data: BookData, scene: Scene): SourceSpeech
 
 const SCENE_SYSTEM = `You write one scene of a video book for BeeZilla. Reply with ONLY one JSON object:
 {"beats": [{"say": "the exact words spoken (12-25 words, about 6-8 seconds)", "who": "narrator or the character speaking the quote", "quoteMembers": [["every scene cast id speaking the first NEW quotation"], ["every scene cast id speaking the second NEW quotation"]], "picture": "what the picture for these words shows: the subject first, an action from these words, the place and light; era-correct; nothing the words contradict", "cast": ["ids of cast members in the picture, at most 3"], "shot": "face" | "medium" | "wide" | "detail", "focus": "where the camera should look: e.g. 'Ezekiel's face'", "move": "push" | "pull" | "pan"}]}
-Put every character's spoken words in double quotation marks, with narration outside. For text sources the worker preserves the source punctuation. For every new quotation give all of its speakers in quoteMembers, in quotation order. Use the one cast group ID if the actual speakers are a known group; otherwise list everyone who speaks together. Do not include people who have died, left, are listening or are being addressed, objects, or places. A divine voice may speak by itself only if the source reporting tag names it as speaker; never give a prayer or a shared line to the divine voice. Use an empty list if the speakers cannot be identified. A continued quote gets no additional quoteMembers entry. Each beat is one picture, so the picture must show what its words say at that moment. The book lives on faces: the camera goes into a face or comes out of one. "shot" is how close the picture is taken: "face" is one person, head and shoulders, with the feeling of these words in the face; "medium" is two or three people from the waist up, their faces seen; "wide" shows where we are, or everybody at once; "detail" is a hand, a tear or a thing the words name. At least two of every three pictures are "face" or "medium". When someone speaks, show the speaker's face, or the face of the one who hears it; when one person speaks for several beats, go back and forth between the speaker and the listener. Never two "wide" or "detail" pictures in a row, and no empty landscape when the words are about people. Vary the angle, the side and the light on the face so no two pictures look alike. Move: "pull" starts on the face and comes out to reveal, "push" goes in to the face for feeling, "pan" only across a wide scene; the first beat pulls back to reveal. Never open narration with a greeting or a meta-phrase ("Hello, world!", "Today I will…", "Once upon a time, let us…") — start the story.`;
+Put every character's spoken words in double quotation marks, with narration outside. For text sources the worker preserves the source punctuation. For every new quotation give all of its speakers in quoteMembers, in quotation order. Use the one cast group ID if the actual speakers are a known group; otherwise list everyone who speaks together. Do not include people who have died, left, are listening or are being addressed, objects, or places. A divine voice may speak by itself only if the source reporting tag names it as speaker; never give a prayer or a shared line to the divine voice. Use an empty list if the speakers cannot be identified. A continued quote gets no additional quoteMembers entry. Each beat is one picture, so the picture must show what its words say at that moment. The book lives on faces: the camera goes into a face or comes out of one. "shot" is how close the picture is taken: "face" is one person, head and shoulders, with the feeling of these words in the face; "medium" is two or three people from the waist up, their faces seen; "wide" shows where we are, or everybody at once; "detail" is a hand, a tear or a thing the words name. At least two of every three pictures are "face" or "medium". When someone speaks, show the speaker's face, or the face of the one who hears it; when one person speaks for several beats, go back and forth between the speaker and the listener. Never two "wide" or "detail" pictures in a row, and no empty landscape when the words are about people. Vary how close the picture is, the feeling and the light on the face so no two pictures look alike, but never the side: the camera stays on one side of the people for the whole scene, so two who face each other always look opposite ways. Don't write left or right in "picture"; BeeZilla places them. Move: "pull" starts on the face and comes out to reveal, "push" goes in to the face for feeling, "pan" only across a wide scene; the first beat pulls back to reveal. Never open narration with a greeting or a meta-phrase ("Hello, world!", "Today I will…", "Once upon a time, let us…") — start the story.`;
 
 async function writeScene(row: BookRow, sc: Scene): Promise<void> {
   const d = row.data;
@@ -2058,20 +2058,23 @@ async function pictureShot(sql: Sql, row: BookRow, sc: Scene, shot: Shot, i: num
       const url = await assetDataUrl(sql, row.user_id, prevShot.picture.assetId);
       if (url) { refs.push(url); roles.push({ role: "previous" }); }
     }
-    const prompt = shotPrompt(shot, sc, d.pillars, roles), file = `Scene ${sc.n} - picture ${i + 1}.jpg`;
+    const people = scenePeople(d, sc);
+    sc.sides = sceneSides(sc.shots, people, sc.sides, d.scenes.find((s) => s.n === sc.n - 1)?.sides);
+    const prompt = shotPrompt(shot, sc, d.pillars, roles, people), file = `Scene ${sc.n} - picture ${i + 1}.jpg`;
     const made = await paidPicture(sql, row, prompt, refs);
     const kept = await keepFile(sql, row, made.bytes, file, made.contentType);
     shot.picture = { ...kept, w: made.w, h: made.h };
     delete d.pictureFailures;
     delete d.picturesRefused;
     await mergeAndSave(sql, row);   // kept and counted before anything else can fail
-    const people = scenePeople(d, sc), question = shotQuestion(shot, people, d.cast);
+    const placed = shot.size === "detail" ? { people: [] } : { sides: sc.sides, people };
+    const question = shotQuestion(shot, people, d.cast);
     let check = await lookOver(sql, row, kept.assetId, question);
-    const why = check ? pictureFault(check, d.pillars.look) : "";
+    const why = check ? pictureFault(check, d.pillars.look, false, placed) : "";
     if (why) {
       const again = await onceMore(sql, row, prompt, refs, why, file, `Scene ${sc.n}, picture ${i + 1}`);
       const second = again && await lookOver(sql, row, again.assetId, question);
-      const faults = (x: PictureCheck) => pictureFault(x, d.pillars.look).split("; ").filter(Boolean).length;
+      const faults = (x: PictureCheck) => pictureFault(x, d.pillars.look, false, placed).split("; ").filter(Boolean).length;
       // The second try stays unless it is worse; without a look at it, it is trusted.
       if (again && (!second || faults(second) <= faults(check!))) { shot.picture = again; check = second; }
       await mergeAndSave(sql, row);
