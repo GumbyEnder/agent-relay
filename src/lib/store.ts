@@ -33,6 +33,7 @@ interface BoardState {
   selectedMissionId: string | null;
   selectedAgentId: string | null;
   mainView:
+    | "overview"
     | "board"
     | "live"
     | "calls"
