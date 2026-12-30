@@ -110,7 +110,7 @@ import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./del
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, blankInventedDates, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, flagUnresolvedCounts, type SearchWorkFoundHit } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, blankInventedDates, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, flagUnresolvedCounts, isCitationOnlyOrEmptyReply, askedOnlyForLinksOrSources, hasArtifactThisTurn, degenerateReplyFailureMessage, type SearchWorkFoundHit } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { markJobStarted } from "./jobLifecycle";
 import { resolveJobTitle } from "./jobTitle";
@@ -4283,6 +4283,17 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // the loop's block. Titles only: an invoice's From line may never carry a
   // recalled document title, so the guard needs to know what was recalled.
   const searchWorkTitlesThisTurn: string[] = [];
+  // h01b: the citation-only/empty final-reply guard's shared state. ONE budget
+  // across BOTH checkpoints — the early one beside the tool-echo guard and the
+  // late backstop before delivery — so a turn never buys a second degenerate
+  // retry. The turn facts the late backstop needs are mirrored here because it
+  // runs AFTER the tool try/catch, where routedModel / sideEffectRan /
+  // lastFollowUpMessages are out of scope.
+  let degenerateExtraGenerationUsed = false;
+  let turnRoutedModel: string | undefined;
+  let turnSideEffectRan = false;
+  let turnFollowUpMessages: ChatTurnMessage[] = [];
+
   try {
     // BZ-F012 / BZ-F041 / BZ-F043: versioned, reasoned model-selection policy.
     // The operator's saved controls are read here (ownership-scoped to this
@@ -4334,6 +4345,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       };
     }
     const routedModel = decision.model || undefined;
+    turnRoutedModel = routedModel;
     turnModel = routedModel || "";
     replySpan.done(`${routedModel || "the default model"}${decision.label ? ` (“${decision.label}”)` : ""} · ${String(decision.reason ?? "").slice(0, 160)}`);
     // The voice lane speaks: text AND audio stream from one call, so the
@@ -5912,6 +5924,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       // lands on the turn as it happens.
       noteMainCall(reply);
     }
+    // h01b: mirror the loop's turn facts for the late backstop (checkpoint b),
+    // which runs AFTER this try/catch where those bindings are out of scope.
+    turnSideEffectRan = sideEffectRan;
+    turnFollowUpMessages = lastFollowUpMessages;
     // ── Guard: a tool name is not an answer ────────────────────────────
     // Observed live: after a search the model returned
     // "read_web_page: https://…" as its whole reply. That is a tool artifact,
@@ -5942,6 +5958,47 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
           context: ctx,
         };
       }
+    }
+    // ── Guard: h01b — a citation-only or empty reply after a lookup is not an answer ──
+    // Live QA: after a successful web lookup the model returned only
+    // "Source: https://vibe.us/blog/meeting-action-items-tracker/" — or nothing
+    // at all. TOOL_ECHO/URL_ONLY above catch a tool artifact and a bare URL; a
+    // LABELED citation slips past both into stripUnreadCitations, which never
+    // empties a reply and leaves the body for a guard to catch. Checkpoint (a)
+    // of 2: ask once for the prose, no tools, spending the ONE budget shared
+    // with the late backstop before delivery — a turn never buys a second
+    // extra generation in total. Never fires when the person asked only for
+    // links/sources, when an artifact was produced this turn, or while tool
+    // calls are still pending (the close-out below handles those).
+    if (
+      reply.toolCalls.length === 0 &&
+      !degenerateExtraGenerationUsed &&
+      webToolsRanThisTurn({ webCitation, readPages, searchedWithSources }) &&
+      !askedOnlyForLinksOrSources(message) &&
+      !hasArtifactThisTurn({
+        renderedDocument,
+        renderedInfographic,
+        renderedAudio,
+        renderedImage,
+        renderedDocText,
+        renderedSheetTotal,
+        videoJob,
+        bookResult,
+        animationRun,
+      }) &&
+      isCitationOnlyOrEmptyReply(reply.content)
+    ) {
+      console.warn("[buzzy/chat] citation-only or empty reply after a lookup — asking for prose once");
+      noteGuard(trace, "citation_only_retry");
+      degenerateExtraGenerationUsed = true;
+      reply = await chatCompletionFull(
+        echoRetryMessages(lastFollowUpMessages, reply.content),
+        { model: routedModel, maxTokens: 1200, signal, retry: !sideEffectRan },
+      );
+      // T-16: the degenerate reply's call was real spend; the pre-retry call was
+      // already noted (4448 main lane / 5875 tool round), and this retry's
+      // ledger lands on the turn as it replaces the reply (15665 §2).
+      noteMainCall(reply);
     }
     // ── Guard: #851 — a file promise with no render behind it gets one corrective round ──
     // The strip guard below (#847) removes the promise after the fact; this gives the
@@ -7145,6 +7202,72 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     // off a refused save_request either way (16146).
     refusedSaveRequest = rememberAttempt.kind === "save_request";
     cleanReply = settled;
+  }
+  // ── Guard: h01b — the final backstop: a citation-only or empty answer never ships ──
+  // Checkpoint (b) of 2, sharing ONE budget with the early checkpoint above
+  // (degenerateExtraGenerationUsed): at most ONE extra generation per turn, in
+  // total. Placed after the citation rewrite chain and every cleanReply guard,
+  // BEFORE the ticket/carry suffix lines — a degenerate body must not ride in
+  // behind a suffix — and before the voice read-aloud, the response object, the
+  // chat-row persistence, the job save and materializeDraft: nothing below this
+  // line may deliver or store what it catches. reply.toolCalls is empty here by
+  // construction (the close-out fails the turn when a closing still carries
+  // tool calls). If the budget is already spent and the answer is STILL
+  // degenerate there is no second generation: the turn fails honestly and no
+  // draft, document version, banner or chat row ever holds the body.
+  if (
+    reply.toolCalls.length === 0 &&
+    webToolsRanThisTurn({ webCitation, readPages, searchedWithSources }) &&
+    !askedOnlyForLinksOrSources(message) &&
+    !hasArtifactThisTurn({
+      renderedDocument,
+      renderedInfographic,
+      renderedAudio,
+      renderedImage,
+      renderedDocText,
+      renderedSheetTotal,
+      videoJob,
+      bookResult,
+      animationRun,
+    }) &&
+    isCitationOnlyOrEmptyReply(cleanReply)
+  ) {
+    if (!degenerateExtraGenerationUsed) {
+      degenerateExtraGenerationUsed = true;
+      noteGuard(trace, "citation_only_backstop_retry");
+      console.warn("[buzzy/chat] settled reply is citation-only or empty — one bounded prose regeneration");
+      try {
+        const regenerated = await chatCompletionFull(
+          echoRetryMessages(turnFollowUpMessages, cleanReply),
+          { model: turnRoutedModel, maxTokens: 1200, signal, retry: !turnSideEffectRan },
+        );
+        // T-16: the regeneration is real spend — its ledger lands on the turn.
+        noteMainCall(regenerated);
+        cleanReply = regenerated.content;
+      } catch (err) {
+        // The regeneration itself died (provider down, empty completion): the
+        // turn still fails honestly below — a degenerate body is never shipped
+        // just because the fix-up call failed.
+        console.warn("[buzzy/chat] the citation-only backstop's regeneration failed:", err instanceof Error ? err.message : err);
+      }
+    }
+    if (isCitationOnlyOrEmptyReply(cleanReply)) {
+      // "— nothing was saved" is only true when the turn saved nothing: an
+      // earlier side effect (tool effects, a remembered fact, a scheduled job)
+      // already happened this turn.
+      const sideEffectsHappened = turnSideEffectRan || Boolean(rememberedThisTurn) || scheduledJobCreated.length > 0;
+      console.error("[buzzy/chat] reply stayed citation-only or empty — failing the turn honestly, nothing stored");
+      noteGuard(trace, "citation_only_honest_fail");
+      replySpan.fail("It gathered sources but the answer was only a citation, so there is none");
+      return {
+        ok: false,
+        reply: "",
+        sessionId: mintedSessionId ?? undefined,
+        error: degenerateReplyFailureMessage(sideEffectsHappened),
+        code: "empty_reply",
+        context: ctx,
+      };
+    }
   }
   // One mode: the ticket points back to their words as typed; and a question that was
   // waiting when they asked for something else is still open, said once under this

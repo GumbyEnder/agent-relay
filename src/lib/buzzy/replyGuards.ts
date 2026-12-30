@@ -2617,3 +2617,102 @@ export function flagUnresolvedCounts(reply: string, ask: string): string {
   const base = body.trimEnd();
   return base ? `${base}\n\n${countConflictQuestion(conflict)}` : countConflictQuestion(conflict);
 }
+
+// ── h01b: the citation-only / empty final-reply guard ─────────────────────
+// Live QA: after a successful web lookup the model returned ONLY a labeled
+// citation — "Source: https://vibe.us/blog/meeting-action-items-tracker/" —
+// or an empty reply. stripUnreadCitations intentionally never empties a reply
+// (a citation-only body is returned as-is for an earlier guard to catch), and
+// the TOOL_ECHO/URL_ONLY guard in server.ts matches a tool artifact and a bare
+// URL but NOT a labeled citation, so the degenerate text reached the bubble
+// and the database. These predicates let server.ts catch both shapes at two
+// checkpoints and fail the turn honestly instead of delivering them.
+
+/**
+ * True when `text` carries no answer: empty/whitespace-only, or nothing but
+ * citation labels, markdown links and URLs. "Prose" is any letter; digits,
+ * bullets, punctuation, labels and and/or glue are syntax. At least one
+ * http(s) URL must be present for the non-empty shape to count — a label with
+ * no URL is a different degeneration, not this one.
+ */
+export function isCitationOnlyOrEmptyReply(text: string): boolean {
+  const body = String(text ?? "");
+  if (!body.trim()) return true;
+  if (!/https?:\/\//i.test(body)) return false;
+  const residue = body
+    .replace(/\[[^\]]*\]\([^)]*\)/g, " ")          // [label](target) — the whole construct
+    .replace(/https?:\/\/[^\s<>"')\]]+/g, " ")      // a bare URL
+    .replace(/\b(?:sources?|links?)\s*:/gi, " ")    // Source(s): / Link: labels, bolded or bulleted
+    .replace(/\b(?:and|or)\b/gi, " ")               // glue between listed links
+    .replace(/[^\p{L}]/gu, "");                     // every non-letter is syntax
+  return residue === "";
+}
+
+const H01B_LINK_NOUN = /\b(?:links?|urls?|sources?|citations?|references?)\b/i;
+const H01B_EXCLUSIVE = /\b(?:just|only|nothing\s+but|no\s+more\s+than|list|listing|pure|bare|simply)\b/i;
+const H01B_SUBSTANCE = /\b(?:summar(?:y|ies|ize|ized|izing|ise|ised|ising)|explain|what|why|how|when|where|who|which|compare|analy[sz]e|analy[sz]ed|analy[sz]es|review|recap|overview|details?|action\s+items|tell\s+me\s+about|describe|discuss|assess|evaluate|recommend|suggest)\b/i;
+// "no summary" / "without the fluff" state the ABSENCE of a substance ask,
+// not one — they must not disqualify a links-only ask.
+const H01B_NEGATED_SUBSTANCE = /\b(?:no|without|not|skip|skipping|minus|less|zero|avoid)\s+(?:a\s+|an\s+|the\s+|any\s+)?(?:summary|summarization|summarised|summarized|analysis|details?|explanation|explain|commentary|fluff|prose|padding|recap|overview|recommendations?)\b/gi;
+
+/**
+ * True when the person asked for NOTHING but the link/list itself. The h01b
+ * guard must not retry such a turn into prose — the citation-only reply IS
+ * the ask. "Just the sources, no summary" is a links-only ask; "Summarize the
+ * sources" and "What are the meeting action items? Give me the link too" are
+ * not (a substance word survives the negation strip).
+ */
+export function askedOnlyForLinksOrSources(message: string): boolean {
+  const body = String(message ?? "").trim();
+  if (!body) return false;
+  if (!H01B_LINK_NOUN.test(body)) return false;
+  const judged = body.replace(H01B_NEGATED_SUBSTANCE, " ");
+  if (H01B_SUBSTANCE.test(judged)) return false;
+  return H01B_EXCLUSIVE.test(judged);
+}
+
+/** The document/file artifacts a turn can produce — every flag server.ts sets. */
+export interface TurnArtifactState {
+  renderedDocument?: unknown;
+  renderedInfographic?: unknown;
+  renderedAudio?: unknown;
+  renderedImage?: unknown;
+  /** Markdown/ICS body of a rendered document (set by the render tools). */
+  renderedDocText?: string | null;
+  /** A sheet's renderer-computed total — non-null only when a sheet rendered. */
+  renderedSheetTotal?: string | null;
+  videoJob?: unknown;
+  bookResult?: unknown;
+  animationRun?: unknown;
+}
+
+/**
+ * True when this turn produced a document/file artifact. The h01b guard never
+ * fires on such a turn: the artifact IS the answer, and a terse closing line
+ * beside it is not a degenerate reply.
+ */
+export function hasArtifactThisTurn(state: TurnArtifactState): boolean {
+  return Boolean(
+    state.renderedDocument ||
+      state.renderedInfographic ||
+      state.renderedAudio ||
+      state.renderedImage ||
+      String(state.renderedDocText ?? "").trim() ||
+      String(state.renderedSheetTotal ?? "").trim() ||
+      state.videoJob ||
+      state.bookResult ||
+      state.animationRun,
+  );
+}
+
+/**
+ * The h01b honest-failure line. "— nothing was saved" is only true when the
+ * turn saved nothing: an earlier side effect (a tool with effects, a
+ * remembered fact, a scheduled job) already happened, so the caller drops the
+ * clause rather than promise an empty database.
+ */
+export function degenerateReplyFailureMessage(sideEffectsOccurred: boolean): string {
+  return sideEffectsOccurred
+    ? "I gathered the sources but couldn't put the answer together. Try again."
+    : "I gathered the sources but couldn't put the answer together. Try again — nothing was saved.";
+}
