@@ -131,7 +131,16 @@ Exit codes — the contract deploy scripts key on:
 | ---- | ------- |
 | `0` | ok — sign-off holds |
 | `1` | **regression** — sign-off is withheld; `regressions[]` names each cause (`drop`, `floor`, `abort`, `transport`, `no-run`) |
-| `2` | the verdict could not be computed (no documents, unreadable, or dry-run-only). Treat as **unknown**, never as pass |
+| `2` | the verdict could not be computed: no documents, a `--run` file that is missing/unreadable/malformed/empty, an explicit `--baseline` that is missing/malformed/dry-run, or a `--previous` that is missing/dry-run. Treat as **unknown**, never as pass |
+
+Evidence rules (the HOLD on #975, message #20448): every file passed via
+`--run` must exist and be valid — one missing file beside a good one exits
+`2`, it is never skipped. A run document with zero evaluated cases (and no
+overall result behind cases) is **empty evidence** → `2`. An explicit
+`--baseline` must exist and be a valid baseline document; only the implied
+default (`evals/baseline.json` *when it exists*, which nobody passed) stays
+optional. A dry-run document passed as `--previous` or `--baseline`
+is a mock, not evidence → `2`.
 
 Wiring into a deploy script:
 
@@ -145,7 +154,9 @@ fi
 
 The gate re-checks the thresholds itself (so a verdict works even from a run
 document written by an older runner) **and** honours the runner's own `gate`
-verdict on the newest document: if the runner said hold, the gate says hold.
+verdict: if the runner said hold — on ANY evaluated document, not just the
+newest — the gate says hold. The overall floor (`--min-overall`) is checked
+against every evaluated run the same way.
 
 ## Cost model (estimated tokens per run)
 
