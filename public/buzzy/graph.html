@@ -86,7 +86,18 @@
     /* ONE navigation, defined once. Active state comes from the path — the
        whiteboard is not a nav section, so nothing gets the active class. */
     (function () {
-      var section = (location.pathname.split("/")[2] || "talk").replace(/\.html$/, "");
+      var path = location.pathname.replace(/\.html$/, "").replace(/\/+$/, "");
+      // One rule: the page's segment names its nav anchor. The hard-coded list that
+      // used to live here defaulted to "library" for every route it did not name, so
+      // /buzzy/orchestrate (and sketch, studio, capabilities, project) lit Library.
+      var seg = (path.match(/^\/buzzy\/([a-z-]+)$/) || [])[1] || "";
+      var section = "";
+      if (/^\/buzzy(\/talk)?$/.test(path)) section = "talk";
+      else if (seg === "remember") section = "memory";
+      else if (seg === "upload") section = "publish";
+      else if (seg) section = seg;
+      // Only light a link that exists; screens that are not in the nav light nothing.
+      if (section && !document.querySelector('#bzNav a[data-nav="' + section + '"]')) section = "";
       var links = document.querySelectorAll("#bzNav a[data-nav]");
       for (var i = 0; i < links.length; i++) {
         var on = links[i].getAttribute("data-nav") === section;
@@ -94,6 +105,8 @@
         if (on) links[i].setAttribute("aria-current", "page");
         else links[i].removeAttribute("aria-current");
       }
+      // Account identity is the page's own job (each page has its own session
+      // code). The nav only guarantees the links and their order.
     })();
     </script>
     </div>

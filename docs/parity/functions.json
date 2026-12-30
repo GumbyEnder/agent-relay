@@ -106,7 +106,7 @@
       "state": "both",
       "web": { "evidence": ["src/lib/buzzy/documents.ts", "src/lib/buzzy/paper.ts"], "pages": ["library"], "routes": ["/api/buzzy/documents", "/api/buzzy/jobs", "/api/buzzy/papers", "/api/buzzy/export", "/api/buzzy/review"] },
       "desktop": { "evidence": ["src/lib/buzzy/documents.ts", "src/lib/buzzy/paper.ts"], "pages": ["index"], "routes": ["/api/buzzy/documents", "/api/buzzy/jobs", "/api/buzzy/papers", "/api/buzzy/export", "/api/buzzy/review"] },
-      "note": "/buzzy/library serves index.html on both surfaces."
+      "note": "/buzzy/library serves public/buzzy/library.html on web; the desktop line has no library.html and serves public/buzzy/index.html there (the app shell opens the docs screen when the URL ends in /library)."
     },
     {
       "id": "assets.shelf",

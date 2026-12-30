@@ -358,19 +358,45 @@ try {
     runInNewContext(scriptSrc, { location: { pathname }, document, nav });
     return litIds(links);
   };
-  const inlineStudio = runScript(inlineScript, "/buzzy/studio");
-  if (!inlineStudio.includes("studio") || inlineStudio.includes("library")) {
-    fail(`the served active-section script lights ${JSON.stringify(inlineStudio)} on /buzzy/studio, expected ["studio"]`);
+  // CR-8 follow-up §1: EVERY fixed page's own served inline script AND nav.js
+  // must light the anchor the route names. remember→memory and upload→publish
+  // are the renames; profile/graph/orchestrate light NOTHING (the old inline
+  // script lit Library for every route it did not name); Library lights only
+  // on /buzzy/library. The nav row is shared, so talk's served row is the stub
+  // DOM for every page — what varies is each page's OWN inline script.
+  const ACTIVE_CASES = [
+    ["/buzzy/experts", "experts"],
+    ["/buzzy/library", "library"],
+    ["/buzzy/memory", "memory"],
+    ["/buzzy/remember", "memory"],
+    ["/buzzy/recipes", "recipes"],
+    ["/buzzy/upload", "publish"],
+    ["/buzzy/wallet", "wallet"],
+    ["/buzzy/studio", "studio"],
+    ["/buzzy/talk", "talk"],
+    ["/buzzy/profile", ""],
+    ["/buzzy/graph", ""],
+    ["/buzzy/orchestrate", ""],
+  ];
+  for (const [pathname, want] of ACTIVE_CASES) {
+    const pg = pathname === "/buzzy/talk" ? talk : await get(pathname);
+    if (pg.status !== 200) fail(`${pathname} -> ${pg.status}`);
+    const inline = pg.body.match(/<\/nav>\s*<script>([\s\S]*?)<\/script>/)?.[1];
+    if (!inline) fail(`${pathname} carries no active-section script after the nav`);
+    const wantIds = want ? [want] : [];
+    const litInline = runScript(inline, pathname);
+    if (JSON.stringify(litInline) !== JSON.stringify(wantIds)) {
+      fail(`${pathname}: the served inline script lights ${JSON.stringify(litInline)}, expected ${JSON.stringify(wantIds)}`);
+    }
+    const litNav = runScript(navJsSource, pathname);
+    if (JSON.stringify(litNav) !== JSON.stringify(wantIds)) {
+      fail(`${pathname}: nav.js lights ${JSON.stringify(litNav)}, expected ${JSON.stringify(wantIds)}`);
+    }
+    if (want !== "library" && litInline.includes("library")) {
+      fail(`${pathname}: Library lit on a non-library route`);
+    }
   }
-  const navStudio = runScript(navJsSource, "/buzzy/studio");
-  if (!navStudio.includes("studio") || navStudio.includes("library")) {
-    fail(`nav.js lights ${JSON.stringify(navStudio)} on /buzzy/studio, expected ["studio"]`);
-  }
-  const inlineTalk = runScript(inlineScript, "/buzzy/talk");
-  if (inlineTalk.length !== 1 || inlineTalk[0] !== "talk") {
-    fail(`the served active-section script lights ${JSON.stringify(inlineTalk)} on /buzzy/talk, expected ["talk"]`);
-  }
-  console.log("PASS  active-section script: /buzzy/studio lights studio (inline + nav.js), /buzzy/talk lights talk");
+  console.log(`PASS  active-section script: ${ACTIVE_CASES.length} routes light the right anchor (inline + nav.js); library only on /buzzy/library; unnamed routes light nothing`);
   ok++;
 } catch (err) {
   fail(`threw: ${err?.message ?? err}`);
