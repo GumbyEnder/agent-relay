@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   Activity,
@@ -228,6 +228,24 @@ export function AppShell({
     // re-running this effect on every selection change would revert that switch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialProjectSlug, projects, setSelectedProjectId]);
+
+  // Back/Forward to a URL with no ?project= must also sync the board to what a
+  // fresh load of that URL selects (the default scope), not keep the board we
+  // were just viewing. Skip the initial mount so stored hydration wins there.
+  const prevProjectSlugRef = useRef<string | undefined>(initialProjectSlug);
+  useEffect(() => {
+    const prev = prevProjectSlugRef.current;
+    prevProjectSlugRef.current = initialProjectSlug;
+    if (initialProjectSlug || prev === initialProjectSlug) return;
+    const list = useBoard.getState().projects;
+    const fallback =
+      list.find((p) => p.ownerUserId) ??
+      list.find((p) => p.slug === "default" || p.id === "proj_default") ??
+      list[0];
+    if (fallback && useBoard.getState().selectedProjectId !== fallback.id) {
+      setSelectedProjectId(fallback.id);
+    }
+  }, [initialProjectSlug, setSelectedProjectId]);
 
   useEffect(() => {
     void useBoard

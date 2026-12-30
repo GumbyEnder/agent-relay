@@ -13,6 +13,7 @@ import {
   Shield,
   SlidersHorizontal,
   Sun,
+  X,
 } from "lucide-react";
 import { useBoard } from "@/lib/store";
 import { isActiveAgent, isNoiseAgent } from "@/lib/agent-overview-utils";
@@ -177,6 +178,15 @@ export function OverviewTopBar({
     "?"
   ).slice(0, 1).toUpperCase();
 
+  const activeMissionFilters = isBoardView
+    ? [
+        ...(search?.trim() ? [{ key: "search", label: `“${search.trim()}”`, clear: () => setSearch?.("") }] : []),
+        ...(filterTag ? [{ key: "tag", label: `#${filterTag}`, clear: () => setFilterTag?.(null) }] : []),
+        ...(filterPriority ? [{ key: "prio", label: filterPriority.toUpperCase(), clear: () => setFilterPriority?.(null) }] : []),
+        ...(filterAgentId ? [{ key: "agent", label: agents?.find((a) => a.id === filterAgentId)?.name ?? filterAgentId, clear: () => setFilterAgent?.(null) }] : []),
+      ]
+    : [];
+
   const navItems: { id: AfoNavView; label: string }[] = [
     { id: "overview", label: "Overview" },
     { id: "board", label: "Missions" },
@@ -210,6 +220,7 @@ export function OverviewTopBar({
   );
 
   return (
+    <>
     <header className="topbar" data-testid="afo-topbar">
       <div className="brand">
         <svg className="logo" viewBox="0 0 24 24" aria-hidden="true">
@@ -301,14 +312,17 @@ export function OverviewTopBar({
         <div className="menu-wrap filter-wrap" ref={filterRef}>
           <button
             type="button"
-            className="icon-btn filter-btn"
+            className={`icon-btn filter-btn${activeMissionFilters.length ? " has-filters" : ""}`}
             aria-label="Missions filters"
             aria-haspopup="menu"
             aria-expanded={filterOpen}
-            title="Missions search and filters"
+            title={activeMissionFilters.length ? `Active filters: ${activeMissionFilters.map((f) => f.label).join(", ")}` : "Missions search and filters"}
             onClick={() => setFilterOpen((o) => !o)}
           >
             <SlidersHorizontal size={15} />
+            {activeMissionFilters.length > 0 && (
+              <span className="filter-count" data-testid="missions-filter-count">{activeMissionFilters.length}</span>
+            )}
           </button>
           {filterOpen && (
             <div className="menu-pop filter-pop" role="menu" aria-label="Missions filters">
@@ -395,6 +409,19 @@ export function OverviewTopBar({
           {activeAgents.length} active
         </span>
       </button>
+      {typeof staleRunningCount === "number" && staleRunningCount > 0 && (
+        <button
+          type="button"
+          className="stale-pill"
+          data-testid="afo-stale-pill"
+          title={`${staleRunningCount} stale running mission${staleRunningCount === 1 ? "" : "s"} past heartbeat SLA — click to inspect`}
+          onClick={() => onOpenStale?.()}
+        >
+          <Radio size={12} />
+          <span>{staleRunningCount}</span>
+          <span className="stale-word">stale</span>
+        </button>
+      )}
       {/* "More" — board tools + secondary view tabs restored from the old shell. */}
       <div className="menu-wrap" ref={moreRef}>
         <button
@@ -535,5 +562,31 @@ export function OverviewTopBar({
         )}
       </div>
     </header>
+    {activeMissionFilters.length > 0 && (
+      <div className="active-filters-bar" data-testid="missions-active-filters">
+        <span>Active filters:</span>
+        {activeMissionFilters.map((f) => (
+          <span key={f.key} className="chip">
+            {f.label}
+            <button type="button" aria-label={`Clear filter ${f.label}`} onClick={f.clear}>
+              <X size={10} />
+            </button>
+          </span>
+        ))}
+        <button
+          type="button"
+          className="text-btn clear-all"
+          onClick={() => {
+            setSearch?.("");
+            setFilterTag?.(null);
+            setFilterPriority?.(null);
+            setFilterAgent?.(null);
+          }}
+        >
+          Clear all
+        </button>
+      </div>
+    )}
+    </>
   );
 }

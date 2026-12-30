@@ -170,4 +170,21 @@ const tlBulk = buildOverviewTimeline({
 assert.equal(tlBulk.length, 1, "operator bulk accept to Done without a delivery stays a single row");
 assert.ok(tlBulk[0]!.text.includes("Review → Done"), tlBulk[0]!.text);
 
+// Round 3 guards: topbar must never clip dropdown menus or overflow its bar;
+// mobile Overview must stack with a non-collapsing Queue and a full-screen detail sheet.
+import { readFileSync } from "node:fs";
+const afoCss = readFileSync(new URL("../src/components/agent-first-overview.css", import.meta.url), "utf8");
+assert.ok(!/\.topbar\s*\{[^}]*overflow-x:\s*auto/.test(afoCss), "topbar must not use overflow-x:auto (clips dropdowns)");
+assert.ok(/\.afo-root \.topbar\s*\{\s*overflow:\s*visible/.test(afoCss), "topbar explicitly allows visible overflow for menus");
+assert.ok(afoCss.includes("position: fixed; inset: 0") && afoCss.includes("max-height: 100dvh"), "mobile detail is a full-screen sheet");
+assert.ok(afoCss.includes("grid-template-columns: minmax(0, 1fr) auto"), "mobile running rows have a full-width title track");
+assert.ok(afoCss.includes(".afo-root .queue-panel, .afo-root #queue-panel"), "mobile Queue has an explicit non-zero sizing rule");
+
+const topbarSrc = readFileSync(new URL("../src/components/overview-topbar.tsx", import.meta.url), "utf8");
+assert.ok(topbarSrc.includes('data-testid="missions-active-filters"'), "Missions shows active filters after popover closes");
+assert.ok(topbarSrc.includes('data-testid="afo-stale-pill"'), "stale warning is visible outside More");
+
+const shellSrc = readFileSync(new URL("../src/components/app-shell.tsx", import.meta.url), "utf8");
+assert.ok(shellSrc.includes("prevProjectSlugRef"), "Back to URL without ?project= resets board scope to match URL");
+
 console.log("agent-overview utils: all assertions passed");
