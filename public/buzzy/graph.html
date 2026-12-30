@@ -83,8 +83,10 @@
       <a href="/buzzy/landing" class="account-link" id="accountLink">Sign in</a>
     </nav>
     <script>
-    /* ONE navigation, defined once. Active state comes from the path — the
-       whiteboard is not a nav section, so nothing gets the active class. */
+    /* ONE navigation, defined once. Every page used to hand-write its own nav
+       and they drifted: "Talk" pointed at /buzzy/ (the Jobs/Library page), so the
+       chat was unreachable from the nav — that is why you could not get back to
+       TALK. Active state is computed here from the path, not hard-coded per page. */
     (function () {
       var path = location.pathname.replace(/\.html$/, "").replace(/\/+$/, "");
       // One rule: the page's segment names its nav anchor. The hard-coded list that

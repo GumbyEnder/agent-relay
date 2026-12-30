@@ -360,7 +360,7 @@ try {
   };
   // CR-8 follow-up §1: EVERY fixed page's own served inline script AND nav.js
   // must light the anchor the route names. remember→memory and upload→publish
-  // are the renames; profile/graph/orchestrate light NOTHING (the old inline
+  // are the renames; profile/graph light NOTHING (no data-nav anchor on desktop; orchestrate is web-only and 404s on desktop); the old inline
   // script lit Library for every route it did not name); Library lights only
   // on /buzzy/library. The nav row is shared, so talk's served row is the stub
   // DOM for every page — what varies is each page's OWN inline script.
@@ -376,7 +376,6 @@ try {
     ["/buzzy/talk", "talk"],
     ["/buzzy/profile", ""],
     ["/buzzy/graph", ""],
-    ["/buzzy/orchestrate", ""],
   ];
   for (const [pathname, want] of ACTIVE_CASES) {
     const pg = pathname === "/buzzy/talk" ? talk : await get(pathname);
