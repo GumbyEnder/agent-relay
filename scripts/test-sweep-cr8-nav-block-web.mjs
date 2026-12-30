@@ -5,12 +5,9 @@
 //
 //   usage: npx tsx scripts/test-sweep-cr8-nav-block-web.mjs
 import { readFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
-const execGit = (args, cwd = root) =>
-  execFileSync("git", args, { cwd, encoding: "utf8" });
 const buz = path.join(root, "public/buzzy");
 const functions = JSON.parse(readFileSync(path.join(root, "docs/parity/functions.json"), "utf8"));
 
@@ -40,9 +37,9 @@ for (const name of edited) {
 }
 
 // The 8 stale pages + graph.html must be byte-identical to the talk.html
-// reference. options.html already carried the reference block and is left
-// UNTOUCHED: assert it is exactly what main carries (and its block has the
-// segment-naming logic + anchor guard, never a library fallback).
+// reference. options.html is left UNTOUCHED: pure-file checks only (no git remote
+// assumptions — CI checkouts only have origin/ and shallow depth), verifying its
+// block keeps the segment-naming logic + anchor guard, never a library fallback.
 const optionsHtml = readFileSync(path.join(buz, "options.html"), "utf8");
 const os = optionsHtml.indexOf("(function () {\n      var path = location.pathname");
 const oblock = os < 0 ? null : optionsHtml.slice(os, optionsHtml.indexOf("})();", os) + "})();".length);
@@ -52,12 +49,10 @@ check("options.html nav block carries the segment-naming logic",
     && /!document\.querySelector/.test(oblock)
     && !/section = "library"/.test(oblock),
   "options.html must keep its craft-spot variant, not the library fallback");
-check("options.html is untouched vs github/main",
-  readFileSync(path.join(buz, "options.html"), "utf8")
-    === execGit(["show", "github/main:public/buzzy/options.html"]));
-check("talk.html is the reference (untouched by this branch)",
-  readFileSync(path.join(buz, "talk.html"), "utf8")
-    === execGit(["show", "github/main:public/buzzy/talk.html"]));
+check("options.html has no library-fallback initializer",
+  !optionsHtml.includes('var section = "library"'));
+check("talk.html carries the reference IIFE immediately after </nav>",
+  /<\/nav>\s*<script>[\s\S]*?var path = location\.pathname/.test(base));
 
 // Every inline <script> block on every edited page must parse.
 const parseAll = (name) => {
