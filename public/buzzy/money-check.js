@@ -19,12 +19,23 @@
     return Number.isFinite(n) ? n.toFixed(2) : "";
   }
 
-  function moneyTokens(text) {
-    var found = String(text || "").match(moneyRe()) || [];
+  // Explicit currency words ONLY ("380 dollars", "380 USD"): bare numbers such
+  // as "invoice 1042" or "30 days" never match because the currency word is
+  // required. Owner words only — never widens what a draft/paper may claim.
+  function wordMoneyRe() {
+    return /\b\d[\d,]*(?:\.\d{1,2})?\s*(?:dollars?|usd)\b/gi;
+  }
+
+  function moneyTokens(text, includeWordMoney) {
+    var found = (String(text || "").match(moneyRe()) || []).slice();
+    if (includeWordMoney) {
+      found = found.concat(String(text || "").match(wordMoneyRe()) || []);
+    }
     var out = [];
     var seen = {};
     for (var i = 0; i < found.length; i++) {
-      var num = moneyNumber(found[i]);
+      var cleaned = String(found[i]).replace(/\b(?:dollars?|usd)\b/gi, "");
+      var num = moneyNumber(cleaned);
       if (!num || seen[num]) continue;
       seen[num] = true;
       out.push(num);
@@ -128,7 +139,7 @@
     // only in a reply still reads as invented and still blocks. Paper facts and
     // the confirmed brief keep working exactly as before; this only ADDS to the
     // supplied set, it never widens the check to warn-not-block.
-    var ownerAmounts = moneyTokens(typeof src.ownerWords === "string" ? src.ownerWords : "");
+    var ownerAmounts = moneyTokens(typeof src.ownerWords === "string" ? src.ownerWords : "", true);
     var matter = hasPaper || draftAmounts.length > 0 || briefInfo.amounts.length > 0;
     if (!matter) return { items: [], blocksApproval: false, draft: draft };
 
@@ -149,12 +160,18 @@
     } else if (!paperAmount && invented.length) {
       items.push({
         tone: "wrong",
-        text:
-          "No price was on the " +
-          noun +
-          ", so none was written. This draft names " +
-          moneyList(invented) +
-          ", and nobody supplied that number.",
+        // A chat-born draft has no paper (hasPaper false): say what is actually
+        // true instead of blaming a sheet the owner never handed over. The block
+        // and the "$X, and nobody supplied that number" verdict are unchanged.
+        text: hasPaper
+          ? "No price was on the " +
+            noun +
+            ", so none was written. This draft names " +
+            moneyList(invented) +
+            ", and nobody supplied that number."
+          : "You did not state a price. This draft names " +
+            moneyList(invented) +
+            ", and nobody supplied that number.",
       });
     } else if (!paperAmount) {
       items.push({
