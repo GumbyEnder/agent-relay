@@ -41,6 +41,11 @@ const FAKE_ACTION = /\{\s*"(?:action|action_input|tool|tool_input|function)"\s*:
 export const IMAGE_TURN_SENTENCE =
   "Here's the picture you asked for — it's below in this reply, and a copy is saved in your Library.";
 
+/** Honest line when a turn claims a picture was delivered but none was rendered.
+ *  Said instead of leaving a dangling "You can download it below." promise. */
+export const HONEST_NO_IMAGE_SENTENCE =
+  "I did not produce an image on that turn — nothing was rendered and nothing was saved. Ask me to draw it and I will.";
+
 /** True when the reply denies a capability this turn actually exercised. */
 export function deniesImageCapability(reply: string): boolean {
   return DENIAL.test(reply) || NO_ABILITY.test(reply);
@@ -130,6 +135,73 @@ function claimsImageInThisReply(sentence: string): boolean {
     /\b(?:i(?:['’]ve| have)?\s+attached|(?:is|are) attached|attached\s+(?:is|are))\b/i.test(sentence);
 }
 
+// ONE consistent rule separates a picture-delivery claim from planning prose,
+// applied uniformly to both patterns below. The only thing a delivery verb (or
+// a ready/saved subject) may carry between it and the image noun is the noun
+// phrase's own modifiers: an optional article/determiner and up to three
+// ordinary adjectives. A planning-container noun ("a plan", "a checklist", "a
+// task list") or a "for/to <det>" detour in that gap means the sentence is
+// talk about work ahead ("I've created a weekly plan for your new logo"),
+// never a claim that a picture was made this turn. "draft" is deliberately NOT
+// a container: "a draft image" is a picture artifact, and "a draft plan" is
+// already rejected because "plan" is itself a container.
+const PLANNING_CONTAINER = /\b(?:plans?|checklists?|schedules?|steps?|lists?|calendars?|templates?|outlines?|roadmaps?|agenda|ideas?)\b/i;
+
+// A single allowed noun-phrase modifier: a word that is not a planning
+// container and does not begin a "for/to <det>" detour. Repeated up to three
+// times it is the only permissible gap between verb (or subject determiner)
+// and the image noun.
+const IMAGE_MODIFIERS =
+  String.raw`(?!${PLANNING_CONTAINER.source}|\b(?:for|to)\s+(?:your|the|a|an|my|our|this))\b[\w’'-]+\s+`;
+
+/**
+ * A sentence where the speaker, first-person present, claims to have DIRECTLY
+ * MADE an image this turn — "I generated the image", "I've made your poster",
+ * "I generated a beautiful image of a lighthouse", "I created a draft image for
+ * you". Only the image noun as a direct object matches: the words between the
+ * verb and the noun are limited to the object's own modifiers (an article plus
+ * up to three adjectives), and a planning container ("a weekly plan", "a
+ * checklist") or a "for/to your …" detour in that gap is rejected, so "I've
+ * created a weekly plan for your new logo" and "I've made a checklist for your
+ * banner and logo" are NOT delivery claims. Planning prose that merely names
+ * the work to be done ("design a poster", "create a banner") does not match
+ * "made/…" + noun at all.
+ */
+const DIRECT_DELIVERY = new RegExp(
+  String.raw`\bi(?:[’']?ve| have)?\s+(?:generated|created|rendered|produced|made|drew|drawn)\s+(?:(?:a|an|the|your|this|my)\s+)?(?:${IMAGE_MODIFIERS}){0,3}(?:${ATTACHED_IMAGE_NOUN.source})`,
+  "i",
+);
+
+/**
+ * A direct ready-or-persisted delivery claim about THIS turn's picture — "Your
+ * image is ready", "Your new logo is ready", "The final banner is ready", "The
+ * image has been saved to your Library". The subject must be a real
+ * determiner (your/the/this/our) + an image noun, with up to three adjective
+ * modifiers, followed by a copula or passive-state verb and then ready/saved/
+ * stored. Because "is/are/has been ready" is required right after the subject,
+ * an imperative task line ("Have the launch banner ready", "save your logo at
+ * 300px") — where the noun is not followed by a state verb — is never mistaken
+ * for a claim.
+ */
+const READY_OR_SAVED = new RegExp(
+  String.raw`\b(?:your|the|this|our)\s+(?:${IMAGE_MODIFIERS}){0,3}(?:${ATTACHED_IMAGE_NOUN.source})\s+(?:is|are|was|were|has been|have been|has|have)\s+(?:now\s+)?(?:(?:safely|successfully|been)\s+)?(?:ready|saved|stored)\b`,
+  "i",
+);
+
+/**
+ * True when the reply directly claims a picture was made and delivered in THIS
+ * reply ("Here's your image", "I've attached it below", "I generated the image.
+ * You can download it below.", "Your image is ready", "The image has been saved
+ * to your Library") — as opposed to planning prose that only mentions
+ * banners/logos/posters as work to be done on a future day.
+ */
+function claimsImageDeliveredInThisReply(reply: string): boolean {
+  const sentences = String(reply || "").match(SENTENCE) ?? [];
+  return sentences.some(claimsImageInThisReply) ||
+    DIRECT_DELIVERY.test(reply) ||
+    READY_OR_SAVED.test(reply);
+}
+
 export function guardImageDelivery(
   reply: string,
   evidence: { renderedImage: boolean; bookPictures: boolean; renderedDocText: boolean; artRefusal?: { error: string } | null },
@@ -140,8 +212,22 @@ export function guardImageDelivery(
       ? withoutImageClaims(reply, claimsImageInThisReply) : reply;
   }
   if (!claimsImage(reply)) return reply;
-  const kept = evidence.renderedDocText && !evidence.artRefusal ? withoutImageClaims(reply) : "";
-  return kept || (evidence.artRefusal
-    ? `I tried to draw that and it failed: ${evidence.artRefusal.error}.`
-    : "I did not produce an image on that turn — nothing was rendered and nothing was saved. Ask me to draw it and I will.");
+  if (evidence.artRefusal) {
+    return `I tried to draw that and it failed: ${evidence.artRefusal.error}.`;
+  }
+  // A document turn: the reply confirms work whose artifact exists. Only the
+  // picture-claim sentence goes (so "I've made a banner…" inside a site plan does
+  // not erase the plan's summary/assumptions) — same shape deliveryClaims.ts #542
+  // uses. A reply that was nothing but a false claim still collapses to the line.
+  if (evidence.renderedDocText) {
+    return withoutImageClaims(reply) || HONEST_NO_IMAGE_SENTENCE;
+  }
+  // No image and no document this turn. A direct claim that a picture was made
+  // and delivered here is a false promise — say the honest no-image line
+  // outright, and never leave a dangling "You can download it below." tail.
+  if (claimsImageDeliveredInThisReply(reply)) return HONEST_NO_IMAGE_SENTENCE;
+  // Otherwise: planning / summary prose that merely names banners, logos and
+  // posters as work items is returned 100% intact — never stripped, never
+  // replaced with the image apology (W-01, buzzygrok #20501).
+  return reply;
 }
