@@ -375,6 +375,218 @@ class FakeAudioContext {
   );
 }
 
+// ── 3. REVIEWER's HOLD: a late partial for a DISCARDED recording must not ──
+// write the abandoned words into the box nor leave chatInput read-only. Each
+// discard path ends recState WITHOUT ever sending the stretch (no dictHold), so
+// the acceptance gate in liveWords ("current OR held by dictHold for its final
+// transcription") must ignore a partial still in flight when it resolves AFTER
+// cancelRecording / quietWindow / restartTurnCapture (the barge-in path). main
+// already ignores such partials (its `recState !== r` guard); the rev4 widen
+// must keep exactly that behaviour while still landing stretch 1's late partial
+// (block 1), so this locks the discard case down on all three paths.
+{
+  const PHANTOM = "discarded phantom words";
+  const SLICE_COMMON = [
+    "var REC_RATE = 16000, LIVE_EVERY_MS = 1200, LIVE_MIN_MS = 700;",
+    "var PROBE_ON=false; var PRE_ROLL_MS=3500, PRE_ROLL_EDGE=0.015, PRE_ROLL_FLOOR=0.0004, PRE_ROLL_HEAD_MAX_MS=1200, PRE_ROLL_HEAD_GAIN_MAX=400;",
+    fn("clearVoiceNote"), fn("brandName"), fn("jobNameFix"), fn("downsampleTo16k"),
+    fn("encodeWav"), fn("polishSamples"), fn("setLastTurn"), fn("freezeMoment"),
+    fn("probeStop"), fn("probeStart"), fn("probeRingStart"), fn("probeSnapshot"),
+    fn("probeTick"), fn("preRollStop"), fn("preRollStart"), fn("preRollTake"),
+    fn("preRollPending"), fn("ensureMic"), fn("aecSettings"), fn("bargeDisarm"),
+    fn("srAvailable"), fn("liveWords"), fn("startRecording"), fn("finishRecording"),
+    fn("sendForTranscription"), fn("asrQueryString"), fn("micErrorText"), dictBlock,
+    fn("dictBusy"), fn("cancelRecording"), fn("quietWindow"), fn("restartTurnCapture"),
+    "function startListening(){ startRecording(); }",
+  ].join("\n");
+
+  const runDiscardCase = async (discardCall) => {
+    const box = { value: "", readOnly: false, scrollTop: 0, scrollHeight: 0 };
+    const sent = [];
+    let clock = 9000;
+    class CtrlDate { static now() { return clock; } }
+    const releaseParts = [];
+    const gate = async (arr) => new Promise((r) => arr.push(r));
+    const ctx = makeCommonCtx(box, sent);
+    ctx.Blob = class { constructor(p) { this.parts = p || []; } get size() { return 0; } };
+    Object.assign(ctx, {
+      Date: CtrlDate,
+      performance: { now: () => clock },
+      navigator: { mediaDevices: { getUserMedia: async () => new FakeStream() } },
+      window: Object.assign(ctx.window, { AudioContext: FakeAudioContext, webkitAudioContext: FakeAudioContext }),
+      rearmListening: () => {},
+      srAvailable: () => false,
+      asrQueryString: () => "",
+      fetch: async (url, _init) => {
+        if (String(url).indexOf("partial=1") >= 0) {
+          sent.push({ partial: true });
+          await gate(releaseParts); // stays in flight until we release it
+          return { ok: true, json: async () => ({ ok: true, text: PHANTOM }) };
+        }
+        sent.push({ partial: false });
+        return { ok: true, json: async () => ({ ok: true, text: "" }) };
+      },
+    });
+    vm.createContext(ctx);
+    vm.runInContext(SLICE_COMMON, ctx);
+
+    // Start a recording and drive ~1.3 s of speech: enough that a live partial
+    // is issued (LIVE_MIN_MS=700) but not enough to hit the 15 s cap or the 8 s
+    // silent cap, so the recording is still the current one with a partial in
+    // flight and — critically — NO segment created for it yet (the partial has
+    // not resolved).
+    await vm.runInContext("startListening();", ctx);
+    for (let i = 0; i < 100 && !ctx.recState; i++) await tick();
+    const r = ctx.recState;
+    if (!r) return { box, ctx, out: "", started: false };
+    const n = 16000 * 1.3;
+    const src = new Float32Array(n);
+    for (let i = 0; i < n; i++) src[i] = 0.3 * Math.sin((2 * Math.PI * 200 * i) / 16000);
+    const ch = 2048;
+    for (let off = 0; off < n && ctx.recState === r; off += ch) {
+      const ev = {
+        inputBuffer: { getChannelData: () => { const c = new Float32Array(ch); c.set(src.subarray(off, off + ch)); return c; } },
+      };
+      clock += 128;
+      r.proc.onaudioprocess(ev);
+    }
+    for (let i = 0; i < 20 && ctx.recState; i++) await tick();
+    const partialInFlight = releaseParts.length > 0;
+    if (partialInFlight) {
+      // End the recording without sending it, exactly as the person would.
+      await vm.runInContext(discardCall, ctx);
+      // The late partial resolves AFTER the discard.
+      for (const rl of releaseParts.splice(0)) rl();
+      await tick();
+      await tick();
+    }
+    return { box, ctx, out: box.value, started: !!r, partialInFlight };
+  };
+
+  const discardPaths = [
+    ["cancelRecording", "cancelRecording()"],
+    ["quietWindow", "quietWindow()"],
+    ["restartTurnCapture (barge-in)", "restartTurnCapture()"],
+  ];
+  for (const [name, call] of discardPaths) {
+    const { box, ctx, out, started, partialInFlight } = await runDiscardCase(call);
+    check(
+      `discard ${name}: a live partial was really in flight before the discard`,
+      started && partialInFlight,
+      `started=${started} partialInFlight=${partialInFlight}`,
+    );
+    check(
+      `discard ${name}: the late partial's words never reach the box`,
+      out.indexOf(PHANTOM) === -1,
+      JSON.stringify(out),
+    );
+    check(
+      `discard ${name}: chatInput is NOT left read-only`,
+      box.readOnly === false,
+      `readOnly=${box.readOnly}`,
+    );
+    const segsLen = ctx.dict && ctx.dict.segs ? ctx.dict.segs.length : -1;
+    check(
+      `discard ${name}: no unfinished open segment is left holding the box`,
+      segsLen === 0 && ctx.dictBusy() === false,
+      `segs=${segsLen} dictBusy=${ctx.dictBusy()}`,
+    );
+  }
+}
+
+// ── 4. POSITIVE CONTROL: a late partial for a stretch whose final is still ──
+// pending (open segment HELD by dictHold) IS still accepted after the 15 s
+// split. The review guard in liveWords must not re-break M-13: when stretch 1's
+// whole clip was sent (dictHold → seg.posted = true) and its final has not yet
+// arrived, the stretch is on its way, so a late partial must land its words.
+{
+  const box = { value: "", readOnly: false, scrollTop: 0, scrollHeight: 0 };
+  const sent = [];
+  let clock = 9000;
+  class CtrlDate { static now() { return clock; } }
+  const releaseParts = [];
+  const releaseFinals = [];
+  const gate = async (arr) => new Promise((r) => arr.push(r));
+  let nonPartial = 0;
+  const ctx = makeCommonCtx(box, sent);
+  ctx.Blob = class { constructor(p) { this.parts = p || []; } get size() { return 0; } };
+  Object.assign(ctx, {
+    Date: CtrlDate,
+    performance: { now: () => clock },
+    navigator: { mediaDevices: { getUserMedia: async () => new FakeStream() } },
+    window: Object.assign(ctx.window, { AudioContext: FakeAudioContext, webkitAudioContext: FakeAudioContext }),
+    rearmListening: () => {},
+    srAvailable: () => false,
+    asrQueryString: () => "",
+    fetch: async (url, _init) => {
+      if (String(url).indexOf("partial=1") >= 0) {
+        sent.push({ partial: true });
+        await gate(releaseParts); // slow, still in flight across the split
+        return { ok: true, json: async () => ({ ok: true, text: OPENING }) };
+      }
+      nonPartial++;
+      const first = nonPartial === 1;
+      sent.push({ partial: false, utt: nonPartial });
+      if (first) await gate(releaseFinals); // stretch 1's whole clip still pending
+      return { ok: true, json: async () => ({ ok: true, text: "" }) }; // heard as nothing
+    },
+  });
+  vm.createContext(ctx);
+  vm.runInContext(
+    [
+      "var REC_RATE = 16000, LIVE_EVERY_MS = 1200, LIVE_MIN_MS = 700;",
+      "var PROBE_ON=false; var PRE_ROLL_MS=3500, PRE_ROLL_EDGE=0.015, PRE_ROLL_FLOOR=0.0004, PRE_ROLL_HEAD_MAX_MS=1200, PRE_ROLL_HEAD_GAIN_MAX=400;",
+      fn("clearVoiceNote"), fn("brandName"), fn("jobNameFix"), fn("downsampleTo16k"),
+      fn("encodeWav"), fn("polishSamples"), fn("setLastTurn"), fn("freezeMoment"),
+      fn("probeStop"), fn("probeStart"), fn("probeRingStart"), fn("probeSnapshot"),
+      fn("probeTick"), fn("preRollStop"), fn("preRollStart"), fn("preRollTake"),
+      fn("preRollPending"), fn("ensureMic"), fn("aecSettings"), fn("bargeDisarm"),
+      fn("srAvailable"), fn("liveWords"), fn("startRecording"), fn("finishRecording"),
+      fn("sendForTranscription"), fn("asrQueryString"), fn("micErrorText"), dictBlock,
+      fn("dictBusy"),
+      "function startListening(){ startRecording(); }",
+    ].join("\n"),
+    ctx,
+  );
+
+  // Drive ONE full 15 s stretch so finishRecording hands it to transcriber
+  // (dictHold holds its segment open) while its live partial is still in flight.
+  const samples = new Float32Array(16000 * 16);
+  for (let i = 0; i < samples.length; i++) samples[i] = 0.3 * Math.sin((2 * Math.PI * 102 * i) / 16000);
+  await vm.runInContext("startListening();", ctx);
+  for (let i = 0; i < 100 && !ctx.recState; i++) await tick();
+  const rec = ctx.recState;
+  const ch = 2048;
+  for (let off = 0; off < samples.length && ctx.recState === rec; off += ch) {
+    const ev = { inputBuffer: { getChannelData: () => { const c = new Float32Array(ch); c.set(samples.subarray(off, off + ch)); return c; } } };
+    clock += 128;
+    rec.proc.onaudioprocess(ev);
+  }
+  for (let i = 0; i < 20 && ctx.recState; i++) await tick();
+  // The stretch's whole clip is with the transcriber (dictHold posted its open
+  // segment) and its live partial — the opening's only record — is still in
+  // flight. Resolve the partial now, after the split.
+  for (const rl of releaseParts.splice(0)) rl();
+  await tick();
+  check(
+    "positive control: late partial for a dictHold'd stretch IS accepted (M-13)",
+    ctx.dictBusy() === true && !!ctx.dict && ctx.dict.segs.length === 1 && box.value.includes("I run a small bakery"),
+    JSON.stringify(box.value) + " segs=" + (ctx.dict ? ctx.dict.segs.length : -1),
+  );
+  check(
+    "positive control: its empty whole-clip final keeps the opening and settles the box",
+    (() => { for (const rl of releaseFinals.splice(0)) rl(); return true; })(),
+    "",
+  );
+  await tick();
+  await tick();
+  check(
+    "positive control: after the final the box holds the opening and is editable",
+    box.readOnly === false && ctx.dictBusy() === false && box.value.includes("small bakery"),
+    JSON.stringify(box.value) + " readOnly=" + box.readOnly,
+  );
+}
+
 console.log(
   failed ? `FAIL — the first stretch is lost (${failed} check(s) failed, ${passed} passed)` :
     `PASS — the first stretch survives on the real dictation path (${passed} checks)`,

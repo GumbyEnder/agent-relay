@@ -5154,15 +5154,22 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           r.liveBusy = false;
           if (!data || !data.ok) return;
           var seg = dictSeg(r.uttId);
-          // This partial belongs to ITS OWN stretch (r.uttId), so a recorder
-          // that has already ended must not keep it from reaching the box:
-          // the 15 s split hands stretch 1's full clip to the transcriber
-          // while a partial for it may still be in flight, and if that stretch's
-          // final clip is transcribed as nothing the live words ARE its record
-          // (M-13 lost exactly this opening). dictLive refuses a segment already
-          // settled with words, so words that landed for a finished stretch are
-          // only ever a placeholder until their own final clip replaces them.
           if (seg && seg.done) return;
+          // This partial belongs to ITS OWN stretch (r.uttId), so a recorder
+          // that has already ended must not, by itself, keep it from the box:
+          // the 15 s split hands stretch 1's full clip to the transcriber while
+          // a partial for it may still be in flight, and if that stretch's final
+          // clip is transcribed as nothing the live words ARE its record (M-13
+          // lost exactly this opening). But the stretch must be on its way —
+          // still the current recording, or already held open by dictHold for
+          // its final transcription. A recording cut short by cancelRecording /
+          // quietWindow / the barge-in restartTurnCapture ends recState without
+          // ever sending the stretch, so a late partial for it (the discarded
+          // words of an abandoned utterance) must not be written into the box
+          // nor left holding it read-only as an unfinished segment.
+          var current = recState === r && !r.stale;
+          var held = seg && seg.posted && !dictOwner(r.uttId).closed[r.uttId];
+          if (!current && !held) return;
           var text = jobNameFix(brandName(data.text)).trim();
           if (text) dictLive(r.uttId, text);
         })
