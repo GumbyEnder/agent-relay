@@ -396,17 +396,24 @@
       // (the desktop bar is one unbroken strip) — the inline value cannot be
       // outranked by a stylesheet any other way.
       "@media (max-width:640px){",
-      ".bz-brandrow{height:auto;min-height:0;flex-wrap:wrap;row-gap:.4rem;padding:.35rem 0}",
-      ".bz-brandrow .bz-cluster{margin-left:0;width:100%;flex-wrap:wrap;row-gap:.4rem;gap:.5rem}",
-      // The link row keeps its place under the brand on a phone, but it is the
-      // SAME row as the brand (no second bar a page can style away).
-      ".bz-brandrow #bzNav{order:3;flex:1 1 100%;width:100%;flex-wrap:wrap!important;justify-content:flex-start;gap:.3rem .85rem;overflow-x:visible}",
-      "#bzChrome{flex-wrap:wrap;row-gap:.35rem}",
-      "#bzChrome .bz-co-wrap{flex:1 1 8rem;min-width:0}",
-      "#bzChrome select.bz-co-select{max-width:100%;width:100%}",
+      ".bz-brandrow{height:auto;min-height:0;flex-wrap:wrap;row-gap:.1rem;padding:0 0 .1rem}",
+      ".bz-brandrow .bz-brand img{width:32px;height:32px}",
+      // CR-13: the identity cluster was one non-wrapping line inside a 390px bar, so
+      // the company select was squeezed to 87px ("No co…") beside a fixed 5.5rem
+      // account link and an 84px Feedback pill. Two rows instead: the company owns a
+      // row of its own and the select takes the full width; account and Feedback
+      // share the row under it, each whole.
+      ".bz-brandrow .bz-cluster{margin-left:0;width:100%;gap:.4rem}",
+      "#bzChrome{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.4rem .5rem;width:100%;flex-wrap:nowrap}",
+      "#bzChrome .bz-co-wrap{grid-column:1 / -1;display:flex;align-items:center;gap:.45rem;min-width:0;width:100%}",
+      "#bzChrome .bz-co-label{flex:0 0 auto}",
+      "#bzChrome select.bz-co-select{flex:1 1 auto;min-width:0;max-width:100%;width:100%}",
+      "#bzChrome .bz-account{min-width:0!important;max-width:100%;justify-self:stretch;font-size:.9rem;padding:.2rem 0}",
+      "#bzChrome button.bz-ask{justify-self:end;font-size:.78rem;padding:.28rem .6rem}",
+      ".bz-brandrow #bzNav{order:3;flex:1 1 100%;width:100%;flex-wrap:wrap!important;justify-content:flex-start;gap:.3rem .7rem;overflow-x:visible}",
+      ".bz-brandrow #bzNav a{font-size:.8rem}",
       ".bz-navbar{display:none}",
       ".bz-navbar::-webkit-scrollbar{display:none}",
-      "#bzNav{flex-wrap:wrap!important;gap:.3rem .85rem}",
       "}",
       // Honey Drops, plan and company: inside the menu under your name, never in the bar.
       ".bz-account[href='/buzzy/profile']::after{content:' \\25BE';font-size:1em;opacity:.85}",
@@ -1351,7 +1358,7 @@
     header.style.boxSizing = "border-box";
     header.style.margin = "0";
     applyBleed();
-    header.style.padding = "12px 24px 8px";
+    header.style.padding = "6px 24px 4px";
     header.innerHTML = "";
 
     var brandRow = document.createElement("div");
