@@ -25,6 +25,7 @@ import { withoutPlaceholderExamples } from "../src/lib/buzzy/placeholderText";
 import { stripBracketBlanks } from "../src/lib/buzzy/replyGuards";
 import { replyNamesSearchWorkHit } from "../src/lib/buzzy/replyGuards";
 import { looksLikeInvoice, settleInvoiceDraft } from "../src/lib/buzzy/invoiceGuard";
+import { applyExtractedDiscoveryValue, withoutRevokedDiscoveryFormTags } from "../src/lib/buzzy/interviewCapture";
 
 let failed = 0;
 function ok(name: string, cond: boolean, detail?: string) {
@@ -280,6 +281,83 @@ console.log("H-23 part 3: sender block under From, evidence limits, heading/numb
     /invoiceFormAnswers = Object\.entries\(\{ \.\.\.jobDiscovery, \.\.\.discoveryValues \}\)\s*\.filter\(\(\[id\]\) => jobDiscoveryForm\.has\(id\)\)/.test(invoiceEvidenceBlock));
   ok("server profile evidence filtered to owner-set ('you set this') fields",
     /\.filter\(\(f\) => f\.origin === "you set this"\)/.test(invoiceEvidenceBlock));
+}
+
+// ── #20641: extractor replaces a form-tagged value — tag (live + persisted) drops ──
+console.log("H-23 part 4: form tag does not follow an extractor replacement");
+{
+  const FORM_COMPANY = "SKYX Platforms Corp.";
+  const EXTRACTED_TITLE = "THE NEW US SAFETY STANDARD FOR CEILINGS";
+  const OWNER_MESSAGE = "hey can you send an invoice to Northfield Homes for the job we finished last week";
+  // Both pre-existing merge guards pass vacuously on EXTRACTED_TITLE: no date or
+  // figure tokens to own, and the stored value has no date/figure tokens to drop.
+  const dateOrFigure = /\d|jan(?:uary)?|monday/i;
+  ok("precondition: token-overlap merge guards would pass this replacement",
+    !dateOrFigure.test(EXTRACTED_TITLE) && !dateOrFigure.test(FORM_COMPANY));
+
+  const discoveryValues: Record<string, string> = { parties: FORM_COMPANY };
+  const jobDiscoveryForm = new Set<string>(["parties"]);
+  let persistedKeys = new Set<string>(["parties"]);
+  const revoked = new Set<string>();
+
+  applyExtractedDiscoveryValue({
+    slotId: "parties",
+    value: EXTRACTED_TITLE,
+    discoveryValues,
+    formTags: jobDiscoveryForm,
+    revokedFormTags: revoked,
+  });
+  ok("extractor replaced the value AND cleared the live form tag",
+    discoveryValues.parties === EXTRACTED_TITLE && !jobDiscoveryForm.has("parties"));
+
+  // Same invoiceFormAnswers filter server.ts uses for sender evidence.
+  const invoiceFormAnswers = () =>
+    Object.entries(discoveryValues).filter(([id]) => jobDiscoveryForm.has(id)).map(([, v]) => v);
+  ok("invoiceFormAnswers is now EMPTY after the extractor replacement",
+    invoiceFormAnswers().length === 0, JSON.stringify(invoiceFormAnswers()));
+
+  const INV = [
+    "# INVOICE",
+    "**From:** SKYX Platforms Corp.",
+    EXTRACTED_TITLE,
+    "To: Northfield Homes",
+    "Invoice Number: 1042",
+    "Total: $940",
+  ].join("\n");
+  const settledAfterMerge = settleInvoiceDraft(INV, {
+    ownerWords: [OWNER_MESSAGE, ...invoiceFormAnswers()].join("\n"),
+    searchTitles: [EXTRACTED_TITLE],
+  });
+  ok("replaced value no longer launders the recalled title under From (turns into ask, title removed)",
+    settledAfterMerge.underSpecified && !settledAfterMerge.text.includes("SAFETY STANDARD"));
+
+  // Persisted tag: simulate persistJourneyData writing pruned discovery_form, then reload on a later turn.
+  const keptPersisted = withoutRevokedDiscoveryFormTags(persistedKeys, revoked);
+  persistedKeys = new Set(keptPersisted);
+  const reloadedFormTag = new Set<string>(keptPersisted);
+  ok("persisted data.discovery_form pruned the replaced slot (and reload never re-tags it)",
+    keptPersisted.length === 0 && !reloadedFormTag.has("parties"));
+  const reloadedDiscoveryValues: Record<string, string> = { parties: EXTRACTED_TITLE };
+  const reloadedFormAnswers = Object.entries(reloadedDiscoveryValues).filter(([id]) => reloadedFormTag.has(id)).map(([, v]) => v);
+  ok("later-turn invoiceFormAnswers after reload still excludes the model-written value",
+    reloadedFormAnswers.length === 0);
+
+  // Untouched slots keep their persisted form tags; same-turn capture tags are never persisted via this path.
+  const mixedKept = withoutRevokedDiscoveryFormTags(["parties", "end_goal"], new Set(["parties"]));
+  ok("unrelated form-tagged slots keep their tag when pruned", mixedKept.length === 1 && mixedKept[0] === "end_goal");
+
+  // Source pins on server.ts merge + persist wiring.
+  const mergeStart = serverText.indexOf("const mergeExtracted = async (");
+  const mergeEnd = serverText.indexOf("if (surface !== \"voice\")", mergeStart);
+  const mergeBody = serverText.slice(mergeStart, mergeEnd);
+  ok("mergeExtracted assigns discovery values only through applyExtractedDiscoveryValue",
+    mergeBody.includes("applyExtractedDiscoveryValue({") && !mergeBody.includes("discoveryValues[slotId] = val"), mergeBody.slice(0, 400));
+  const persistStart = serverText.indexOf("const persistJourneyData = async () => {");
+  const persistEnd = serverText.indexOf("const preTurnDiscovery", persistStart);
+  const persistBody = serverText.slice(persistStart, persistEnd);
+  ok("persistJourneyData prunes persisted discovery_form without persisting live jobDiscoveryForm set",
+    persistBody.includes("withoutRevokedDiscoveryFormTags(persistedDiscoveryFormKeys, jobDiscoveryFormRevoked)") &&
+      !persistBody.includes("discovery_form: [...jobDiscoveryForm]"));
 }
 
 if (failed) {

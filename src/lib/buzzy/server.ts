@@ -170,7 +170,7 @@ import { runToolRound, closeOutMessages } from "./toolLoop";
 import { startCodeProject } from "./codeMonkey.server";
 import { inboundCheck, inboundWriteCards, inboundTapLine, newestPaperId, asksForPaperCards } from "./inboundCheck";
 import { reconcileMeetingDraft, meetingSourceText, meetingPaperState, meetingPromptBlock, meetingEvidenceText, isCommandAnswer } from "./meetingCapture";
-import { captureInterviewAnswer } from "./interviewCapture";
+import { captureInterviewAnswer, applyExtractedDiscoveryValue, withoutRevokedDiscoveryFormTags } from "./interviewCapture";
 import { readPaperChanges } from "./paperChanges";
 import { readTimeCheck } from "./timeCheck";
 import { readPaperParties } from "./paperParties";
@@ -1421,6 +1421,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // existed) must show its date and figure tokens in the owner's own turns
   // before it may enter a repair's owner text.
   const jobDiscoveryForm = new Set<string>();
+  // Persisted-only form tag bookkeeping for #20641: never persist the live set
+  // (which also carries same-turn capture tags); prune ONLY slots whose form
+  // value the extractor replaced.
+  const persistedDiscoveryFormKeys = new Set<string>();
+  const jobDiscoveryFormRevoked = new Set<string>();
   // 17095 item 3 (skip): the slots the owner explicitly SKIPPED on earlier
   // turns. A skipped slot holds no value but is CONSUMED, so the asked-slot
   // picker moves on instead of naming it again and catching the next answer in
@@ -1476,9 +1481,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       // then get the token check, exactly as an inferred one does.
       const formTag = data.discovery_form;
       if (Array.isArray(formTag)) {
-        for (const v of formTag) if (typeof v === "string" && v.trim()) jobDiscoveryForm.add(v.trim());
+        for (const v of formTag) if (typeof v === "string" && v.trim()) { jobDiscoveryForm.add(v.trim()); persistedDiscoveryFormKeys.add(v.trim()); }
       } else if (formTag && typeof formTag === "object" && !Array.isArray(formTag)) {
-        for (const [k, v] of Object.entries(formTag as Record<string, unknown>)) if (v) jobDiscoveryForm.add(k);
+        for (const [k, v] of Object.entries(formTag as Record<string, unknown>)) if (v) { jobDiscoveryForm.add(k); persistedDiscoveryFormKeys.add(k); }
       }
       // 17095 item 3: read the skipped-slot ids the capture persisted. An array
       // of ids is the shape persistJourneyData writes; an older row has none.
@@ -1685,12 +1690,27 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       for (const q of journeyDiscovery) {
         if (jobDiscoverySkipped.has(q.id)) discovery_skipped.push(q.id);
       }
+      // #20641: when the extractor replaced a form-tagged value, also prune that
+      // slot's key from persisted data.discovery_form so later turns don't reload
+      // the stale tag onto the model-written value. Never persist the live
+      // jobDiscoveryForm set (BRIEF2 stored-date trap above).
       await sql`
         UPDATE buzzy_jobs
         SET data = COALESCE(data, '{}'::jsonb) || ${JSON.stringify({ discovery, statements, discovery_skipped })}::jsonb,
             updated_at = now()
         WHERE id = ${jobId} AND user_id = ${userId}
       `;
+      if (jobDiscoveryFormRevoked.size) {
+        const nextPersistedFormTags = withoutRevokedDiscoveryFormTags(persistedDiscoveryFormKeys, jobDiscoveryFormRevoked);
+        await sql`
+          UPDATE buzzy_jobs
+          SET data = jsonb_set(COALESCE(data, '{}'::jsonb), '{discovery_form}', ${JSON.stringify(nextPersistedFormTags)}::jsonb, true)
+          WHERE id = ${jobId} AND user_id = ${userId}
+        `;
+        persistedDiscoveryFormKeys.clear();
+        for (const k of nextPersistedFormTags) persistedDiscoveryFormKeys.add(k);
+        jobDiscoveryFormRevoked.clear();
+      }
     } catch (err) {
       // Persisting discovery is an improvement to the work item, never a gate.
       console.warn("[buzzy/journey] discovery persist failed:", err instanceof Error ? err.message : err);
@@ -1771,7 +1791,16 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
           discoveryTokensOwned(val, ownerWords) &&
           (!discoveryValues[slotId] || replacementKeepsStoredFacts(val, discoveryValues[slotId]))
         ) {
-          discoveryValues[slotId] = val;
+          // #20641: a form tag marks the original form-entered value, not this
+          // model-written replacement. Drop the tag (live + persisted) so the
+          // new value is judged by owner words, never trusted as form-entered.
+          applyExtractedDiscoveryValue({
+            slotId,
+            value: val,
+            discoveryValues,
+            formTags: jobDiscoveryForm,
+            revokedFormTags: jobDiscoveryFormRevoked,
+          });
         }
         continue;
       }
