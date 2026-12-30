@@ -40,27 +40,6 @@ export const ASR_MODEL = env("BZ_ASR_MODEL") || "google/gemini-3.1-flash-lite";
 /** A spoken turn is a few seconds. 8 MB is ~4 minutes of 16 kHz mono WAV. */
 export const ASR_MAX_BYTES = 8 * 1024 * 1024;
 
-/**
- * Output-token budget for a transcript. This is the ONLY knob in the whole
- * transcribe path that can silently *cut words the model heard* (M-13 2026-12-29:
- * a signed-in 27 s dictation came back missing "bakery" and "sourdough"). The
- * clip is sent whole and un-chunked (chat.nitro.ts /api/buzzy/transcribe → this
- * file), every post-rewrite (brandFix, applyVocab) only rewrites words the model
- * already produced, and there is no summarising clean-up pass — so a word can
- * only be lost if the model runs out of output budget and stops mid-transcript.
- *
- * Set well above any realistic turn so the cap is a safety net, not a shipment.
- * A dense one-minute dictation is ~8 words/s × 60 s ≈ 480 words ≈ ~800 tokens
- * (subword + punctuation), and the route admits up to 4 minutes of 16 kHz mono
- * (ASR_MAX_BYTES), so 4000 covers the whole allowance with room. A higher cap
- * never *forces* output: the model stops at the verbatim transcript; only a
- * misbehaving model could go on, and ASR_SYSTEM + the saidNothing filter +
- * the 4000-char slice below contain that.
- *
- * Override to tune in one place, read by scripts/test-sweep-m13-dictation-chunks.ts.
- */
-export const ASR_MAX_TOKENS = Number(process.env.BZ_ASR_MAX_TOKENS) || 4000;
-
 export const ASR_FORMATS = ["wav", "mp3", "webm", "ogg"] as const;
 export type AsrFormat = (typeof ASR_FORMATS)[number];
 
@@ -93,7 +72,7 @@ const ASR_USER_TEXT = "Transcribe the audio verbatim.";
  * 2026-12-28), and consume only an explicit .net or spoken "dot net".
  * Never retarget another host, email or longer word.
  */
-export const brandFix = (text: string) =>
+const brandFix = (text: string) =>
   text.replace(
     /(^|[^\p{L}\p{M}\p{N}_@./-])(?:bee?[ \t-]?(?:zilla?|zila|zilli?[ck]?)|bee?zella)([ \t]+dot[ \t]+net|[ \t]*\.net)?(?![\p{L}\p{M}\p{N}_@-]|[ \t]*\.[\p{L}\p{N}]|[ \t]+dot[ \t]+\p{L})/giu,
     (_, before: string, domain?: string) => before + (domain ? "beezilla.net" : "BeeZilla"),
@@ -225,7 +204,7 @@ export async function transcribeAudio(
     body: JSON.stringify({
       model: ASR_MODEL,
       temperature: 0,
-      max_tokens: ASR_MAX_TOKENS,
+      max_tokens: 400,
       messages: [
         { role: "system", content: ASR_SYSTEM },
         {

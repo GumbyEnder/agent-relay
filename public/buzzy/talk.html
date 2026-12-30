@@ -6538,6 +6538,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var t = String(text || "").trim();
       var seg = dictSeg(id, !!t);
       if (!seg || seg.done) return;
+      // A guess that comes back with nothing must never blank the words this
+      // stretch already shows: once words are on the box for a stretch, a later
+      // empty event (a partial the model heard as nothing) is an update of the
+      // same stretch, not a deletion of it. M-13 — same rule as dictFinal.
+      if (!t) { dictRender(dictOwner(id)); return; }
       if (t && dictOwner(id) === dict) bzFreezeView();
       seg.text = t;
       dictRender(dictOwner(id));
@@ -6553,7 +6558,21 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var owner = dictOwner(id);
       if (owner === dict && String(text || "").trim()) bzFreezeView();
       var seg = dictSeg(id, !!text);
-      if (seg) { seg.text = String(text || "").trim(); seg.done = true; }
+      if (seg) {
+        var t = String(text || "").trim();
+        var kept = String(seg.text || "").trim();
+        // An authoritative "no words" must not erase the words this stretch
+        // already shows (its live guess, or an earlier transcription). The
+        // recogniser/live lane that drops the FIRST stretch of a two-stretch
+        // dictation did exactly this: a stretch whose final clip the server
+        // heard as nothing was settled empty, wiping the opening words that
+        // were already on the box while the lasting stretch's words kept it.
+        // M-13 — keep the best words we have.
+        if (t) seg.text = t;
+        else if (kept) seg.text = kept;
+        else seg.text = "";
+        seg.done = true;
+      }
       dictSettle(owner);
     }
     function dictSettle(owner) {
