@@ -266,9 +266,7 @@
 .afo-root .group .chev, .afo-root .group .status, .afo-root .done .chev { display:inline-flex; align-items:center; }
 .afo-root #queue-side .qrow { grid-template-columns:10px minmax(0,1fr) 116px 30px; }
 .afo-root #queue-side .tag { display:none; }
-.afo-root #queue-side .ptitle.has-reason { flex-direction:column; align-items:flex-start; justify-content:center; gap:1px; }
-.afo-root #queue-side .has-reason .reason { line-height:16px; }
-.afo-root #queue-side .qrow.has-reason { flex-grow:1.25; }
+.afo-root #queue-side .ptitle.has-reason { flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 8px; }
 .afo-root .done { height:46px; margin-top:auto; border-top:1px solid var(--border-soft); }
 .afo-root .done-note { width:auto; margin-left:4px; }
 .afo-root .priority-legend { display:flex; align-items:center; gap:12px; margin-left:auto; color:var(--muted); font-size:12px; }
@@ -348,10 +346,8 @@ body.show-detail .detail { width:470px; }
 .afo-root .detail h3 { text-wrap:balance; }
 .afo-root.show-detail .att-author .author-name { display:inline; }
 .afo-root.show-detail .att-author > span:nth-child(3), .afo-root.show-detail .att-author > span:nth-child(4) { display:none; }
-.afo-root #queue-side .qrow { flex:1 1 40px; max-height:none; }
-.afo-root #queue-side .qrow.has-reason { flex-grow:1; }
-.afo-root #queue-side .ptitle.has-reason { flex-direction:row; align-items:center; gap:10px; }
-.afo-root #queue-side .ptitle.has-reason .reason { flex:none; }
+.afo-root #queue-side .qrow { flex: none; }
+.afo-root #queue-side .ptitle.has-reason { flex-direction: row; align-items: center; gap: 8px; }
 .afo-root /* Keep the two queue panels on a consistent row rhythm. */
 .queue-side-note {  }
 .afo-root.show-detail .run, .afo-root.show-detail .run-head { grid-template-columns:128px minmax(0,1.5fr) minmax(0,1fr) 70px 132px 42px; }
@@ -361,8 +357,6 @@ body.show-detail .detail { width:470px; }
 .afo-root.show-detail .agents-link { margin-left:auto !important; }
 .afo-root.show-detail #queue-side .qrow { grid-template-columns:8px minmax(0,1fr) 72px 26px; }
 .afo-root.show-detail #queue-side .owner-name { display:inline; }
-.afo-root #queue-side .ptitle.has-reason { flex-wrap:wrap; row-gap:0; }
-.afo-root.show-detail #queue-side .ptitle.has-reason { flex-direction:column; align-items:flex-start; flex-wrap:nowrap; }
 .afo-root .chev { flex:none; }
 .afo-root .chev svg { width:12px; height:12px; }
 .afo-root .status { flex:none; }
@@ -411,6 +405,55 @@ body.show-detail .detail { width:470px; }
 .afo-root .icon-btn.active { color: var(--text); background: var(--surface-3); }
 .afo-root .empty-state { padding: 22px 16px; color: var(--muted); font-size: 12px; text-align: center; }
 .afo-root .run-head span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* Top bar rendered once by AppShell on every tab + fold-safe Overview layout */
+.afo-root.afo-topbar-slot { height: 48px; min-height: 48px; flex: none; overflow: visible; }
+.afo-root.afo-topbar-slot .topbar { width: 100%; }
+.afo-root.afo-embedded { height: auto; flex: 1; min-height: 0; }
+.afo-root .topbar { overflow-x: auto; scrollbar-width: none; }
+.afo-root .account-avatar { width: 28px; height: 28px; min-width: 28px; border-radius: 50%; font-size: 12px; border: 0; cursor: pointer; padding: 0; flex: none; }
+.afo-root .account-avatar.active, .afo-root .account-avatar:hover { outline: 1px solid var(--border-strong); }
+.afo-root .account-pop { min-width: 240px; }
+.afo-root .account-head { padding: 8px 10px 7px; border-bottom: 1px solid var(--border-soft); margin-bottom: 4px; }
+.afo-root .account-name { font-weight: 500; color: var(--text); font-size: 12px; }
+.afo-root .account-email { color: var(--muted); font-size: 11px; margin-top: 1px; }
+
+.afo-root .running-panel { max-height: 196px; overflow-y: auto; flex: none; }
+.afo-root .running-panel .run-head { position: sticky; top: 0; z-index: 2; flex: none; }
+.afo-root .lower, .afo-root .queue, .afo-root .queue-split { min-height: 0; }
+.afo-root #queue-panel { overflow-y: auto; }
+.afo-root #queue-panel .group { position: sticky; top: 0; z-index: 1; }
+.afo-root #queue-panel .qrow { flex: none; height: 32px; min-height: 32px; }
+.afo-root #queue-side { height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.afo-root #queue-side .qside-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.afo-root #queue-side .group { height: 28px; flex: none; }
+.afo-root #queue-side .qrow,
+.afo-root #queue-side .qrow.has-reason { height: 30px; min-height: 30px; flex: none; }
+.afo-root #queue-side .ptitle.has-reason,
+.afo-root.show-detail #queue-side .ptitle.has-reason {
+  flex-direction: row; flex-wrap: nowrap; align-items: center; justify-content: flex-start; gap: 8px; min-width: 0; overflow: hidden;
+}
+.afo-root #queue-side .ptitle.has-reason .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.afo-root #queue-side .ptitle.has-reason .reason,
+.afo-root #queue-side .has-reason .reason { flex: 0 1 auto; min-width: 0; max-width: 55%; line-height: 16px; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.afo-root #queue-side .done { margin-top: auto; flex: none; height: 42px; }
+.afo-root .done-list { flex: none; max-height: 45%; overflow-y: auto; border-top: 1px solid var(--border-soft); }
+
+.afo-root .live-dot.warn { background: var(--amber); box-shadow: 0 0 0 3px var(--amber-soft); }
+.afo-root .live-dot.bad { background: var(--red); box-shadow: 0 0 0 3px var(--red-soft); }
+.afo-root .live-dot.muted { background: var(--faint); box-shadow: none; }
+.afo-root .heartbeat.hb-warn { color: var(--amber); }
+.afo-root .heartbeat.hb-bad { color: var(--red); }
+
+.afo-root .chip-btn.quiet { background: transparent; border-color: transparent; color: var(--faint); font-weight: 400; height: 22px; padding: 0 6px; }
+.afo-root .chip-btn.quiet:hover { background: var(--surface-2); color: var(--text-2); border-color: var(--border-soft); }
+.afo-root .section-head > .more-needs { margin-left: 6px; color: var(--accent); font-weight: 500; }
+.afo-root .needs-human-box { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--amber) 4%, var(--surface)); }
+.afo-root .nh-reply + .nh-reply { margin-top: 10px; }
+.afo-root .nh-question { color: var(--text); font-size: 12.5px; line-height: 18px; margin-bottom: 8px; }
+.afo-root .nh-quick { margin: 0 0 8px; flex-wrap: wrap; }
+.afo-root .nh-input-row { display: flex; align-items: center; gap: 6px; }
+
 @media (max-width: 1180px) {
   .afo-root .run, .afo-root .run-head { grid-template-columns: 120px minmax(0,1.4fr) minmax(0,1fr) 72px 110px 44px; }
   .afo-root .run .elapsed, .afo-root .run .tokens, .afo-root .run-head .hide-run-detail { display: none; }

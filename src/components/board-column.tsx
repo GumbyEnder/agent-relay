@@ -215,9 +215,7 @@ export function BoardColumn({
                 className="flex w-full px-3 py-1.5 text-left text-xs text-fg hover:bg-bg-subtle"
                 onClick={() => {
                   setMenuOpen(false);
-                  document
-                    .querySelector<HTMLInputElement>("input[placeholder^='Search']")
-                    ?.focus();
+                  window.dispatchEvent(new CustomEvent("ar:open-command-palette"));
                 }}
               >
                 Focus search
@@ -229,18 +227,6 @@ export function BoardColumn({
           )}
         </div>
       </header>
-
-      {columnId === "review" && onAcceptAllReview && missions.length > 0 && (
-        <div className="mb-2 px-1">
-          <button
-            type="button"
-            onClick={onAcceptAllReview}
-            className="w-full rounded-[var(--radius-sm)] border border-[color-mix(in_oklab,var(--color-status-ready)_40%,transparent)] bg-[color-mix(in_oklab,var(--color-status-ready)_12%,transparent)] px-2 py-1.5 text-[11px] font-semibold text-[var(--color-status-ready)] hover:bg-[color-mix(in_oklab,var(--color-status-ready)_20%,transparent)]"
-          >
-            Accept all {missions.length} in Review → Done
-          </button>
-        </div>
-      )}
 
       <div
         className={cn(

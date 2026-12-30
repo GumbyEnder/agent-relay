@@ -3,6 +3,7 @@ import { Check, ChevronDown, HelpCircle, Moon, Plus, Search, Sun } from "lucide-
 import { useBoard } from "@/lib/store";
 import { isActiveAgent, isNoiseAgent } from "@/lib/agent-overview-utils";
 import { ALL_BOARDS_ID, isAllBoardsScope } from "@/lib/board-scope";
+import { useCurrentUser } from "@/lib/auth/use-current-user";
 
 export type AfoNavView = "overview" | "board" | "agents" | "live";
 
@@ -18,7 +19,7 @@ export function OverviewTopBar({
   onNewMission,
   onOpenHelp,
 }: {
-  activeView: AfoNavView;
+  activeView: AfoNavView | null;
   onSelectView: (v: AfoNavView) => void;
   theme: "dark" | "light";
   onToggleTheme: () => void;
@@ -26,10 +27,12 @@ export function OverviewTopBar({
   onOpenHelp: () => void;
 }) {
   const { projects, selectedProjectId, setSelectedProjectId, agents, openUserProfile } = useBoard();
+  const user = useCurrentUser();
   const [boardOpen, setBoardOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const boardRef = useRef<HTMLDivElement>(null);
+  const accountRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 30_000);
@@ -39,6 +42,7 @@ export function OverviewTopBar({
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
       if (boardRef.current && !boardRef.current.contains(e.target as Node)) setBoardOpen(false);
+      if (accountRef.current && !accountRef.current.contains(e.target as Node)) setMenuOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -80,6 +84,12 @@ export function OverviewTopBar({
     setSelectedProjectId(id);
     setBoardOpen(false);
   };
+
+  const accountInitial = (
+    (user?.displayName || "").trim() ||
+    (user?.primaryEmail || "").trim() ||
+    "?"
+  ).slice(0, 1).toUpperCase();
 
   const navItems: { id: AfoNavView; label: string }[] = [
     { id: "overview", label: "Overview" },
@@ -178,61 +188,40 @@ export function OverviewTopBar({
           {activeAgents.length} active
         </span>
       </button>
-      <div className="menu-wrap">
+      <div className="menu-wrap" ref={accountRef}>
         <button
           type="button"
-          className={`icon-btn ${menuOpen ? "active" : ""}`}
-          title="More actions"
-          aria-label="More actions"
+          className={`avatar a-human account-avatar${menuOpen ? " active" : ""}`}
+          title={user?.displayName || user?.primaryEmail || "Account menu"}
+          aria-label="Open account menu"
+          aria-haspopup="menu"
           aria-expanded={menuOpen}
+          data-testid="afo-account-button"
           onClick={() => setMenuOpen((o) => !o)}
         >
-          <span style={{ fontSize: 16, lineHeight: 1, letterSpacing: 1 }}>⋯</span>
+          {accountInitial}
         </button>
         {menuOpen && (
-          <>
-            <button
-              type="button"
-              aria-label="Close menu"
-              onClick={() => setMenuOpen(false)}
-              style={{ position: "fixed", inset: 0, zIndex: 70, background: "transparent", border: 0 }}
-            />
-            <div className="menu-pop right" role="menu" style={{ zIndex: 80 }}>
-              <button type="button" className="menu-item" onClick={() => { setMenuOpen(false); onNewMission(); }}>
-                <Plus size={13} /> New mission
-              </button>
-              <button type="button" className="menu-item" onClick={() => { onToggleTheme(); }}>
-                {theme === "dark" ? <Sun size={13} /> : <Moon size={13} />} Switch to {theme === "dark" ? "Light" : "Dark"}
-              </button>
-              <button type="button" className="menu-item" onClick={() => { setMenuOpen(false); onOpenHelp(); }}>
-                <HelpCircle size={13} /> Help &amp; shortcuts
-              </button>
-              <button type="button" className="menu-item" onClick={() => { setMenuOpen(false); openUserProfile(); }}>
-                Account profile
-              </button>
+          <div className="menu-pop right account-pop" role="menu" aria-label="Account menu" data-testid="afo-account-menu">
+            <div className="account-head">
+              <div className="account-name ellipsis">{user?.displayName || user?.primaryEmail || "Account"}</div>
+              {user?.displayName && user?.primaryEmail ? <div className="account-email ellipsis">{user.primaryEmail}</div> : null}
             </div>
-          </>
+            <button type="button" className="menu-item" onClick={() => { setMenuOpen(false); openUserProfile(); }}>
+              Account profile
+            </button>
+            <button type="button" className="menu-item" onClick={() => { setMenuOpen(false); onToggleTheme(); }} data-testid="afo-account-theme">
+              {theme === "dark" ? <Sun size={13} /> : <Moon size={13} />} Switch to {theme === "dark" ? "Light" : "Dark"}
+            </button>
+            <button type="button" className="menu-item" onClick={() => { setMenuOpen(false); onNewMission(); }}>
+              <Plus size={13} /> New mission
+            </button>
+            <button type="button" className="menu-item" onClick={() => { setMenuOpen(false); onOpenHelp(); }}>
+              <HelpCircle size={13} /> Help &amp; shortcuts
+            </button>
+          </div>
         )}
       </div>
-      <button
-        type="button"
-        className="icon-btn"
-        title={theme === "dark" ? "Switch to Light" : "Switch to Dark"}
-        aria-label={theme === "dark" ? "Switch to Light" : "Switch to Dark"}
-        onClick={onToggleTheme}
-      >
-        {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
-      </button>
-      <button
-        type="button"
-        className="avatar a-human"
-        title="Account"
-        aria-label="Open account"
-        onClick={openUserProfile}
-        style={{ width: 28, height: 28, border: 0, borderRadius: "50%", fontSize: 12 }}
-      >
-        S
-      </button>
     </header>
   );
 }

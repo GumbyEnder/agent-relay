@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { MoreHorizontal, Radio } from "lucide-react";
 import { RelativeTime } from "@/components/relative-time";
+import { visibleTags } from "@/lib/agent-overview-utils";
 import type { Agent, Mission } from "@/lib/types";
 import { PRIORITY_LABELS } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -77,9 +78,9 @@ export function MissionCard({
           />
           {mission.priority.toUpperCase()}
         </span>
-        {mission.tags[0] ? (
+        {visibleTags(mission.tags)[0] ? (
           <span className="truncate rounded border border-border px-1.5 py-0.5 text-[10px] text-fg-subtle">
-            {mission.tags[0]}
+            {visibleTags(mission.tags)[0]}
           </span>
         ) : null}
         {stale ? <span className="text-[10px] text-[var(--color-status-human)]">stale</span> : null}

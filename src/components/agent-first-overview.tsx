@@ -11,7 +11,6 @@ import {
   Filter,
   GitBranch,
   GitPullRequest,
-  HelpCircle,
   Inbox as InboxIcon,
   Link2,
   MessageSquareWarning,
@@ -21,9 +20,12 @@ import {
 import { toast } from "sonner";
 import { useBoard } from "@/lib/store";
 import { agentApi } from "@/lib/api-client";
-import type { Agent, Mission, MissionColumn, Priority } from "@/lib/types";
+import type { Agent, HumanCall, Mission, MissionColumn, Priority } from "@/lib/types";
 import {
+  blockReasonFor,
+  buildOverviewTimeline,
   cleanFeedText,
+  cleanQuestionText,
   extractCiStatus,
   extractPullRequest,
   formatCompact,
@@ -35,10 +37,12 @@ import {
   shortAge,
   totalCost,
   totalTokens,
+  visibleTags,
 } from "@/lib/agent-overview-utils";
+import { heartbeatDotTone } from "@/lib/stale-heartbeat";
 import { ALL_BOARDS_ID, isAllBoardsScope } from "@/lib/board-scope";
 import { MarkdownText } from "./markdown-lite";
-import { OverviewTopBar, type AfoNavView } from "./overview-topbar";
+import type { AfoNavView } from "./overview-topbar";
 import "./agent-first-overview.css";
 
 const STATUS_LABEL: Record<MissionColumn, string> = {
@@ -61,13 +65,68 @@ function AgentAvatar({ agent, label, sm }: { agent?: Agent; label?: string; sm?:
   return <span className={`avatar${sm ? " sm" : ""}`}>{name.slice(0, 1).toUpperCase()}</span>;
 }
 
+function NeedsHumanReplyBox({
+  call,
+  agentName,
+  busy,
+  onQuickReply,
+  onSendReply,
+}: {
+  call: HumanCall;
+  agentName: string;
+  busy: boolean;
+  onQuickReply: (callId: string, label: string) => void;
+  onSendReply: (callId: string, text: string) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState("");
+  const send = async () => {
+    const text = draft.trim();
+    if (!text || busy) return;
+    await onSendReply(call.id, text);
+    setDraft("");
+  };
+  return (
+    <div className="nh-reply" data-testid={`nh-reply-${call.id}`}>
+      <div className="nh-question">{cleanQuestionText(call.question)}</div>
+      <div className="att-actions nh-quick">
+        {quickReplies(call.question).map((label) => (
+          <button
+            key={label}
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() => onQuickReply(call.id, label)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="nh-input-row">
+        <input
+          className="quick-input"
+          style={{ marginBottom: 0, flex: 1 }}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder={`Reply to ${agentName}…`}
+          aria-label={`Reply to ${agentName}`}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void send();
+          }}
+        />
+        <button type="button" className="btn primary" disabled={busy || !draft.trim()} onClick={() => void send()}>
+          <Send />Reply
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function AgentFirstOverview({
   theme,
-  onToggleTheme,
   onSelectView,
 }: {
   theme: "dark" | "light";
-  onToggleTheme: () => void;
+  onToggleTheme?: () => void;
   onSelectView: (v: AfoNavView) => void;
 }) {
   const {
@@ -92,6 +151,9 @@ export function AgentFirstOverview({
   const [qAgent, setQAgent] = useState<string | null>(null);
   const [qTag, setQTag] = useState("");
   const [readyLimit, setReadyLimit] = useState(10);
+  const [inboxLimit, setInboxLimit] = useState(4);
+  const [blockedLimit, setBlockedLimit] = useState(4);
+  const [needsExpanded, setNeedsExpanded] = useState(false);
   const [doneOpen, setDoneOpen] = useState(false);
   const [doneLimit, setDoneLimit] = useState(20);
   const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
@@ -173,6 +235,17 @@ export function AgentFirstOverview({
   const readyRows = groupRows("ready");
   const inboxRows = groupRows("inbox");
   const blockedRows = groupRows("blocked");
+
+  // Load block-transition history for visible Blocked rows so the reason comes
+  // from the block note rather than falling back to mission Context.
+  const blockedHistoryKey = blockedRows.slice(0, 12).map((m) => m.id).join(",");
+  useEffect(() => {
+    const ids = blockedHistoryKey ? blockedHistoryKey.split(",") : [];
+    for (const id of ids) {
+      if (!useBoard.getState().historyByMission[id]) void loadHistory(id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [blockedHistoryKey, loadHistory]);
   const doneRowsAll = useMemo(
     () => missions.filter((m) => m.column === "done").sort((a, b) => b.updatedAt - a.updatedAt),
     [missions],
@@ -213,8 +286,24 @@ export function AgentFirstOverview({
     replyToCall(callId, text);
     window.setTimeout(() => {
       setBusy(callId, false);
+      void refresh();
+      if (detailId) void loadHistory(detailId);
       toast.success("Reply sent to agent");
     }, 500);
+  };
+
+  const onSendCallReply = async (callId: string, text: string) => {
+    setBusy(callId, true);
+    try {
+      await agentApi.reply(callId, text);
+      await refresh();
+      if (detailId) await loadHistory(detailId);
+      toast.success("Reply sent to agent");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Reply failed");
+    } finally {
+      setBusy(callId, false);
+    }
   };
 
   const onApprove = (m: Mission) => {
@@ -262,7 +351,8 @@ export function AgentFirstOverview({
 
   const renderQueueRow = (m: Mission, showTag: boolean) => {
     const owner = agentByRef(m.claimedBy ?? m.assigneeId);
-    const reason = m.column === "blocked" ? cleanFeedText(m.progressNote || m.context || "Blocked") : null;
+    const reason = m.column === "blocked" ? blockReasonFor(m, historyByMission[m.id]) : null;
+    const firstTag = visibleTags(m.tags)[0];
     return (
       <div
         key={m.id}
@@ -279,11 +369,11 @@ export function AgentFirstOverview({
         data-mission-id={m.id}
       >
         <PriorityDot priority={m.priority} />
-        <div className={`ptitle${reason ? " has-reason" : ""}`}>
+        <div className={`ptitle${reason ? " has-reason" : ""}`} title={reason ? `${m.title} — ${reason}` : m.title}>
           <span className="name">{m.title}</span>
-          {reason ? <span className="reason">{reason.slice(0, 36)}</span> : null}
+          {reason ? <span className="reason">{reason}</span> : null}
         </div>
-        {showTag && m.tags[0] ? <span className="tag">{m.tags[0]}</span> : showTag ? <span /> : null}
+        {showTag && firstTag ? <span className="tag">{firstTag}</span> : showTag ? <span /> : null}
         <div className="owner" title={owner?.name ?? ""}>
           {owner ? (
             <>
@@ -348,8 +438,8 @@ export function AgentFirstOverview({
           </span>
         </div>
         <div className="att-title">{m?.title ?? "Agent question"}</div>
-        <div className="att-body ellipsis" title={call.question} style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", whiteSpace: "normal" }}>
-          {cleanFeedText(call.question)}
+        <div className="att-body ellipsis" title={cleanQuestionText(call.question)} style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", whiteSpace: "normal" }}>
+          {cleanQuestionText(call.question)}
         </div>
         <div className="att-actions" onClick={(e) => e.stopPropagation()}>
           {quickReplies(call.question).map((label) => (
@@ -455,34 +545,17 @@ export function AgentFirstOverview({
     const checkedCount = m.column === "done" ? acceptance.length : acceptance.filter((a) => a.checked).length;
     const tokens = totalTokens(m);
     const cost = totalCost(m);
-
-    type TlItem = { id: string; at: number; kind: "event" | "history"; agentName: string; body?: string; text: string; comment: boolean };
-    const tl: TlItem[] = [];
-    for (const ev of events) {
-      if (ev.missionId !== m.id) continue;
-      const evAgent = agentByRef(ev.agentId)?.name;
-      let body: string | undefined;
-      let text = cleanFeedText(ev.message);
-      if (ev.kind === "comment" && text.includes(" · ")) {
-        const [who, ...rest] = text.split(" · ");
-        body = rest.join(" · ");
-        text = `${who} commented`;
-        tl.push({ id: ev.id, at: ev.at, kind: "event", agentName: who || evAgent || "agent", body, text, comment: true });
-        continue;
-      }
-      tl.push({ id: ev.id, at: ev.at, kind: "event", agentName: evAgent || "system", text, comment: false });
-    }
-    for (const h of historyByMission[m.id] ?? []) {
-      tl.push({
-        id: `h-${h.id}`,
-        at: h.at,
-        kind: "history",
-        agentName: h.actorName || h.actorId || "operator",
-        text: h.note ? cleanFeedText(h.note) : `${h.fromColumn ? STATUS_LABEL[h.fromColumn] : "New"} → ${STATUS_LABEL[h.toColumn]}`,
-        comment: false,
-      });
-    }
-    tl.sort((a, b) => b.at - a.at);
+    const tags = visibleTags(m.tags);
+    const hbTone = heartbeatDotTone(m, now);
+    const artifactItems = (m.artifacts ?? []).filter((a) => !/^ci:/i.test(a.trim()));
+    const openCallsForMission = calls.filter((c) => c.missionId === m.id && !c.resolvedAt);
+    const tl = buildOverviewTimeline({
+      missionId: m.id,
+      missionTitle: m.title,
+      events,
+      history: historyByMission[m.id] ?? [],
+      resolveAgentName: (id) => agentByRef(id)?.name,
+    });
 
     return (
       <aside className="detail" aria-label="Mission details" data-testid="afo-detail">
@@ -512,13 +585,13 @@ export function AgentFirstOverview({
             <div className="k">Priority</div>
             <div className="v">
               <PriorityDot priority={m.priority} />{m.priority.toUpperCase()}
-              {m.tags[0] ? <span className="tag" style={{ marginLeft: 8 }}>{m.tags[0]}</span> : null}
+              {tags[0] ? <span className="tag" style={{ marginLeft: 8 }}>{tags[0]}</span> : null}
             </div>
             <div className="k">Agent</div>
             <div className="v">{agent ? <AgentAvatar agent={agent} sm /> : null}{agent?.name ?? (m.claimedBy || "Unclaimed")}</div>
             <div className="k">Heartbeat</div>
             <div className="v">
-              {m.lastHeartbeat ? <i className="live-dot" /> : null}
+              {m.lastHeartbeat ? <i className={`live-dot ${hbTone}`} /> : null}
               {longAge(m.lastHeartbeat, now)}
               {m.claimedAt ? <span style={{ color: "var(--muted)" }}>· running for {shortAge(m.claimedAt, now)}</span> : null}
             </div>
@@ -529,10 +602,10 @@ export function AgentFirstOverview({
             </div>
           </div>
 
-          <div style={{ display: "flex", gap: 6, marginTop: 12, flexWrap: "wrap" }}>
+          <div className="detail-controls" style={{ display: "flex", gap: 4, marginTop: 10, flexWrap: "wrap" }}>
             <select
               aria-label="Move mission to column"
-              className="chip-btn"
+              className="chip-btn quiet"
               value={m.column}
               onChange={(e) => moveMission(m.id, e.target.value as MissionColumn)}
             >
@@ -540,10 +613,26 @@ export function AgentFirstOverview({
                 <option key={c} value={c}>{STATUS_LABEL[c]}</option>
               ))}
             </select>
-            <button type="button" className="chip-btn" onClick={() => openPanel("mission", m.id)}>
+            <button type="button" className="chip-btn quiet" onClick={() => openPanel("mission", m.id)}>
               Edit / full controls
             </button>
           </div>
+
+          {(m.column === "needs_human" || openCallsForMission.length > 0) && openCallsForMission.length > 0 && (
+            <section className="d-section needs-human-box" data-testid="needs-human-reply-section">
+              <h4>Needs your reply</h4>
+              {openCallsForMission.map((c) => (
+                <NeedsHumanReplyBox
+                  key={c.id}
+                  call={c}
+                  agentName={agentByRef(c.agentId ?? m.claimedBy)?.name ?? "agent"}
+                  busy={Boolean(busyIds[c.id])}
+                  onQuickReply={onQuickReply}
+                  onSendReply={onSendCallReply}
+                />
+              ))}
+            </section>
+          )}
 
           <section className="d-section">
             <h4>Objective</h4>
@@ -588,11 +677,11 @@ export function AgentFirstOverview({
             </section>
           )}
 
-          {m.artifacts && m.artifacts.length > 0 && (
-            <section className="d-section">
+          {artifactItems.length > 0 && (
+            <section className="d-section" data-testid="afo-artifacts">
               <h4>Artifacts</h4>
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                {m.artifacts.slice(0, 6).map((a, i) => (
+                {artifactItems.slice(0, 6).map((a, i) => (
                   <div key={i} className="ellipsis" style={{ fontSize: 12 }}>
                     {/^https?:\/\//.test(a) ? (
                       <a href={a} target="_blank" rel="noopener noreferrer" style={{ color: "var(--accent)" }}>{a}</a>
@@ -611,12 +700,12 @@ export function AgentFirstOverview({
               {tl.slice(0, 24).map((item) => (
                 <li key={item.id}>
                   <span className="tl-icon">
-                    {item.comment ? <AgentAvatar label={item.agentName} sm /> : <span className="live-dot" />}
+                    {item.comment || item.body ? <AgentAvatar label={item.agentName} sm /> : <span className="live-dot muted" />}
                   </span>
                   <div className="tl-text">
                     <span className="tl-time">{shortAge(item.at, now)}</span>
-                    <b>{item.agentName}</b> {item.comment ? "commented" : item.text}
-                    {item.comment && item.body ? (
+                    <b>{item.agentName}</b> {item.text}
+                    {item.body ? (
                       <div className="comment"><MarkdownText text={item.body} /></div>
                     ) : null}
                   </div>
@@ -650,15 +739,7 @@ export function AgentFirstOverview({
   };
 
   return (
-    <div className={`afo-root${detailMission ? " show-detail" : ""}`} data-theme={theme} data-testid="agent-first-overview">
-      <OverviewTopBar
-        activeView="overview"
-        onSelectView={onSelectView}
-        theme={theme}
-        onToggleTheme={onToggleTheme}
-        onNewMission={() => openPanel("new-mission")}
-        onOpenHelp={() => openPanel("help")}
-      />
+    <div className={`afo-root afo-embedded${detailMission ? " show-detail" : ""}`} data-theme={theme} data-testid="agent-first-overview">
       <div className="workspace">
         <main>
           <div className="page-head">
@@ -677,6 +758,16 @@ export function AgentFirstOverview({
             <div className="section-head">
               <h2 id="afo-needs-title">Needs you</h2>
               <span className={`count${needsCount ? " attention" : ""}`}>{needsCount}</span>
+              {needsCount > 3 && (
+                <button
+                  type="button"
+                  className="text-btn more-needs"
+                  data-testid="needs-more-button"
+                  onClick={() => setNeedsExpanded((o) => !o)}
+                >
+                  {needsExpanded ? "Show fewer" : `+${needsCount - 3} more`}
+                </button>
+              )}
               <span className="section-note hide-detail">
                 {scopedOpenCalls.length} decision{scopedOpenCalls.length === 1 ? "" : "s"} · {reviewItems.length} review{reviewItems.length === 1 ? "" : "s"}
               </span>
@@ -684,9 +775,9 @@ export function AgentFirstOverview({
             {needsCount === 0 ? (
               <div className="panel empty-state">Nothing needs a decision right now. Agents are handling the queue.</div>
             ) : (
-              <div className="attention-grid">
-                {scopedOpenCalls.slice(0, 3).map((c) => renderAttentionCall(c.id))}
-                {reviewItems.slice(0, Math.max(0, 3 - Math.min(3, scopedOpenCalls.length))).map(renderAttentionReview)}
+              <div className={`attention-grid${needsExpanded ? " expanded" : ""}`}>
+                {(needsExpanded ? scopedOpenCalls : scopedOpenCalls.slice(0, 3)).map((c) => renderAttentionCall(c.id))}
+                {(needsExpanded ? reviewItems : reviewItems.slice(0, Math.max(0, 3 - Math.min(3, scopedOpenCalls.length)))).map(renderAttentionReview)}
               </div>
             )}
           </section>
@@ -714,6 +805,7 @@ export function AgentFirstOverview({
                   const ci = extractCiStatus(m);
                   const tokens = totalTokens(m);
                   const cost = totalCost(m);
+                  const hbTone = heartbeatDotTone(m, now);
                   return (
                     <article
                       key={m.id}
@@ -727,7 +819,7 @@ export function AgentFirstOverview({
                         <AgentAvatar agent={agent} label={m.claimedBy ?? "?"} />
                         <span className="run-agent ellipsis">{agent?.name ?? m.claimedBy ?? "unclaimed"}</span>
                       </div>
-                      <div className="heartbeat"><i className="live-dot" />{shortAge(m.lastHeartbeat, now)} ago</div>
+                      <div className={`heartbeat hb-${hbTone}`}><i className={`live-dot ${hbTone}`} />{m.lastHeartbeat ? `${shortAge(m.lastHeartbeat, now)} ago` : "no heartbeat"}</div>
                       <div className="run-main"><div className="run-title">{m.title}</div></div>
                       <div className="run-progress"><ActivityIcon /><span className="ellipsis">{cleanFeedText(m.progressNote || m.objective).slice(0, 120)}</span></div>
                       <div className="run-meta">
@@ -813,10 +905,28 @@ export function AgentFirstOverview({
                   )}
                 </div>
                 <div className="panel queue-panel" id="queue-side">
-                  {renderGroup("Inbox", inboxRows.length, "inbox", inboxRows.slice(0, 6), true)}
-                  {renderGroup("Blocked", blockedRows.length, "blocked", blockedRows.slice(0, 4), true)}
+                  <div className="qside-scroll">
+                    {renderGroup(
+                      "Inbox",
+                      inboxRows.length,
+                      "inbox",
+                      inboxRows.slice(0, inboxLimit),
+                      true,
+                      inboxRows.length > inboxLimit ? `+${inboxRows.length - inboxLimit} more` : undefined,
+                      () => setInboxLimit(inboxRows.length),
+                    )}
+                    {renderGroup(
+                      "Blocked",
+                      blockedRows.length,
+                      "blocked",
+                      blockedRows.slice(0, blockedLimit),
+                      true,
+                      blockedRows.length > blockedLimit ? `+${blockedRows.length - blockedLimit} more` : undefined,
+                      () => setBlockedLimit(blockedRows.length),
+                    )}
+                  </div>
                   {doneOpen && (
-                    <div style={{ maxHeight: 240, overflowY: "auto" }}>
+                    <div className="done-list">
                       {doneRowsAll.slice(0, doneLimit).map((m) => renderQueueRow(m, false))}
                       {doneRowsAll.length > doneLimit && (
                         <div style={{ padding: 8, textAlign: "center" }}>
