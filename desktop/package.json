@@ -29,7 +29,8 @@
       "preload.cjs",
       "connect.mjs",
       "paths.mjs",
-      "logger.mjs"
+      "logger.mjs",
+      "update-guard.mjs"
     ],
     "extraResources": [
       {
