@@ -139,9 +139,11 @@ pin(
   /downloaded:\s*state\.downloaded\s*\?\?\s*null/.test(settingsSource),
 );
 const mainSource = readFileSync(new URL("../desktop/main.mjs", import.meta.url), "utf8");
+const guardSource = readFileSync(new URL("../desktop/update-guard.mjs", import.meta.url), "utf8");
 pin(
   "main.mjs stamps checkedAt on update-not-available (producer and consumer agree)",
-  /available:\s*null,\s*checkedAt:\s*Date\.now\(\)/.test(mainSource),
+  /update-not-available",\s*Date\.now\(\)/.test(mainSource) &&
+    /"update-not-available"\s*:\s*return \{ \.\.\.state, available: null, error: null, checkedAt:/.test(guardSource),
 );
 
 // The module must not reach for anything at load time — that is what keeps it

@@ -305,7 +305,7 @@
           "/api/buzzy/review"
         ]
       },
-      "note": "/buzzy/library serves index.html on both surfaces."
+      "note": "/buzzy/library serves public/buzzy/library.html on web; the desktop line has no library.html and serves public/buzzy/index.html there (the app shell opens the docs screen when the URL ends in /library)."
     },
     {
       "id": "assets.shelf",
