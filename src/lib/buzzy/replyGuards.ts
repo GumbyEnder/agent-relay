@@ -2308,12 +2308,17 @@ export function stateComputedSheetTotal(reply: string, figure: string | null): s
  * PRECISION over recall, on purpose. This must NEVER rewrite normal arithmetic
  * or two genuinely different quantities, and an over-steered reply is worse than
  * a missed one. So it only fires when all of these hold:
- *   - the ask has at least two DISTINCT figures, each tied to a counting or
- *     measuring verb ("counted", "measured", "estimated", "tallied",
- *     "recorded") and each attributed to a distinct NAMED source (a
- *     capitalised proper name like Lena/Omar, or the ellipsis form "... and
- *     Omar 64" that follows a full count);
+ *   - the ask has at least two DISTINCT figures, each tied to a counting,
+ *     measuring or WRITING verb ("counted", "measured", "estimated", "tallied",
+ *     "recorded", "wrote") and each attributed to a distinct NAMED source — a
+ *     capitalised proper name like Lena/Omar, a lower-case one like lena/omar
+ *     (the live failing prompt wrote them that way), or the ellipsis form
+ *     "... and Omar 64" that follows a full count;
  *   - the figures differ (equal counts are just agreeing sources, no conflict);
+ *   - the two counts are of the SAME thing: a different place, a different day,
+ *     or a different counted item ("Lena counted 72 mugs at Store A on Monday
+ *     and Omar counted 64 mugs at Store B on Tuesday") is two separate counts,
+ *     not a conflict, and never fires;
  *   - the ask does NOT already settle it: no "I checked", no "the real count
  *     is 66", no positive confirmation. "neither count is checked" and "not
  *     verified" are absence, not a settlement, and do NOT stand the guard down
@@ -2322,17 +2327,20 @@ export function stateComputedSheetTotal(reply: string, figure: string | null): s
  * already surfaced the conflict or committed to one count (says "disagree",
  * "which count is right", "assuming Lena's", "going with Omar's", "depends
  * which") AND the reply actually contains a number (so we know it answered;
- * a reply that does not engage is never rewritten). Everything else is left
- * exactly as the model wrote it.
+ * a reply that does not engage is never rewritten). A CONDITIONAL reply —
+ * "If Lena is right, you need 28 more. If Omar is right, you need 36 more." —
+ * is still treating the counts as interchangeable branches and IS re-flagged;
+ * only a reply that genuinely commits or asks which is right stays untouched.
+ * Everything else is left exactly as the model wrote it.
  *
  * Trade-off, stated plainly: the detector reads the SHAPE of a conflict, not its
  * truth. A sentence like "Lena counted 72, Omar counted 64" is treated as
  * unresolved even when the speaker clearly favours one of them, as long as they
  * did not say the count is checked — a real conflict with no verified figure is
  * exactly when a single confident answer is wrong, so that bias is intentional.
- * Conversely it misses a conflict the person phrased without a counting verb
- * ("Lena says 72, Omar says 64") — that is a missed surface, and the harmless
- * direction.
+ * Conversely it misses a conflict the person phrased without a counting/writing
+ * verb ("Lena says 72, Omar says 64") — that is a missed surface, and the
+ * harmless direction.
  */
 
 /** The figures and the named sources that stated them, once a conflict is found. */
@@ -2341,22 +2349,47 @@ export interface ConflictingCounts {
   figures: number[];
   /** A display name per figure: "Lena", "Omar", "source A", … */
   sources: string[];
+  /** The verb that tied each figure to its source ("counted", "wrote", …), so the
+   *  appended question can read the source's own wording instead of a hardcoded
+   *  "counted". Falls back to "counted" when a caller builds a question without one. */
+  verbs?: string[];
 }
 
-/** A full "Source counted/measured … N" attribution, e.g. "Lena counted 72". */
-const COUNT_ATTRIBUTION =
-  /(\b[A-Z][A-Za-z'’-]{1,}\b)\s+(?:also\s+)?(?:counted up\b|counted at\b|counted\b|counts\b|measured\b|estimates?\b|reckoned\b|tallied\b|recorded\b|logged\b)\s+(?:at\s+)?(\d{1,3}(?:,\d{3})*)\b/g;
+/** The counting/measuring/writing verbs that tie a figure to a source's count. */
+const COUNT_VERBS_SRC =
+  "(?:counted up|counted at|counted|counts|measured|estimates?|reckoned|tallied|recorded|logged|wrote|writes)";
+/** The verb a single matched attribution used — lifted out of the whole match. */
+const COUNT_VERB_ONE = new RegExp(COUNT_VERBS_SRC, "i");
+
+/**
+ * A full "<Source> counted/… <figure>" attribution, e.g. "Lena counted 72" or
+ * "wrote 72". The name may be capitalised (Lena) or lower-case (lena — the live
+ * H-45 prompt wrote it that way); pronouns are rejected before a claim is kept,
+ * so a different subject ("she counted 5 plates") never reads as a second count.
+ * `wrote` is a first-class counting verb here ("lena wrote 72 mugs").
+ */
+const COUNT_ATTRIBUTION = new RegExp(
+  `\\b([A-Z][A-Za-z'’-]+|[a-z]{2,})\\s+(?:also\\s+)?${COUNT_VERBS_SRC}\\s+(?:at\\s+)?(\\d{1,3}(?:,\\d{3})*)\\b`,
+  "g",
+);
+
+/** Pronouns that are never a distinct named source, even as a lower-case word. */
+const PRONOUN_SOURCES = new Set([
+  "i", "you", "he", "she", "it", "we", "they", "them", "him", "her", "us", "me",
+  "my", "your", "his", "their", "our", "hers", "its", "ours", "yours", "theirs",
+  "myself", "himself", "herself", "itself", "themselves",
+]);
+
 /**
  * The ellipsis form that follows a full count: "Lena counted 72 and Omar 64" —
- * the second figure drops the verb ("counted") but keeps its named source. The
- * counted subject is the same because the pair sits on one clause. 80 characters
- * is the longest a connector "and/he/she/… counted at exactly" can convincingly be.
+ * the second figure drops the verb but keeps its named source. The counted
+ * subject is the same because the pair sits on one clause.
  */
 const COUNT_ELLIPSIS =
-  /(?:and|,|while|but|then|also|, and)\s+([A-Z][A-Za-z'’-]{1,})\s+(?:(?:also\s+)?(?:counted|counted at|measured|estimated|reckoned|tallied|recorded)\s+)?(\d{1,3}(?:,\d{3})*)\b/i;
+  /(?:and|,|while|but|then|also|, and)\s+([A-Z][A-Za-z'’-]{1,})\s+(?:(?:also\s+)?(?:counted|counted at|measured|estimated|reckoned|tallied|recorded|wrote|writes)\s+)?(\d{1,3}(?:,\d{3})*)\b/i;
 
 /** A counting word anywhere, so a lone number never reads as a count. */
-const COUNTING_CONTEXT = /\b(?:counted|counts?|counted up|measured|estimated|reckoned|tallied|recorded|tally)\b/i;
+const COUNTING_CONTEXT = /\b(?:counted|counts?|counted up|measured|estimated|reckoned|tallied|recorded|tally|wrote|writes)\b/i;
 
 /**
  * The ask already settled the count — a positive affirmation, not the H-45
@@ -2374,16 +2407,50 @@ const SETTLED_AFFIRM = [
 const SURFACED =
   /\b(?:disagree|disagrees|conflict|conflicts?|differ|differs|differ(?:s)? from|don'?t match|doesn'?t match|do not match|can'?t tell|cannot tell|couldn'?t say|not enough to choose|unresolved|unverified|unchecked|neither(?: is)? (?:verified|checked|confirmed|right)|left to check)\b|\b(?:which|what)(?: one)?(?: is)? (?:count|figure|number|one)?(?: is)? (?:right|correct)\b|\b(?:is|was|seems|sounds) (?:right|correct(?: count)?)\b|\bassuming\b|\bgoing with\b|\b(?:i(?:'|’)?ll|i will|i) (?:use|take|trust|go with)\b|\b(?:using|trusting|taking) [A-Z][A-Za-z]+\b|\b(?:based on|from|per) [A-Z][A-Za-z]+(?:'|’)?s (?:count|figure|number|total|reading)\b|\bdepends? (?:on|which)\b|\beither (?:count|figure|way)\b|\bwhichever\b/i;
 
+/**
+ * A conditional "If Lena is right, you need 28 more. If Omar is right, you need
+ * 36 more." The reply is STILL treating the two counts as interchangeable
+ * branches — it has not committed to either, so it must be re-flagged. These
+ * branch clauses are blanked before the standing SURFACED test, so the bare
+ * "is right" — which is a genuine commit when NOT conditional ("Lena is right") —
+ * cannot stand the guard down just because it justified a branch.
+ */
+const CONDITIONAL_BRANCH = /\bif\s+[A-Z][A-Za-z'’-]+\s+(?:is|was|seems|sounds)\s+(?:right|correct)\b/gi;
+
 /** A reply that engages with the figures at all has a digit; unrelated glance-overs are untouched. */
 const HAS_A_NUMBER = /\d/;
 
-/** Order figures and their sources by first appearance. */
-function orderPairs(pairs: Array<{ source: string; figure: number }>): { figures: number[]; sources: string[] } {
-  const seen = new Map<number, string>();
-  for (const p of pairs) if (!seen.has(p.figure)) seen.set(p.figure, p.source);
-  const entries = [...seen.entries()];
-  if (entries.length < 2) return { figures: [], sources: [] };
-  return { figures: entries.map(([f]) => f), sources: entries.map(([, s]) => s) };
+/** One person-attributed count lifted out of the ask. */
+interface CountClaim {
+  source: string;
+  figure: number;
+  verb: string;
+  /** The thing counted right after the figure ("mugs"), lower-cased, or "". */
+  item: string;
+  /** A distinct place, "store a"; two different places are separate counts. */
+  place: string;
+  /** A weekday ("monday"); two different days are separate counts. */
+  day: string;
+}
+
+/** The ~60 characters after a figure: the counted thing, its place and its day. */
+function countContext(
+  text: string,
+  from: number,
+): { item: string; place: string; day: string } {
+  const tail = text.slice(from, from + 60);
+  // The first noun right after the figure is the thing counted ("72 mugs"); a
+  // connector or a preposition ("72 of them", "72 at the store") is not.
+  const itemRaw = tail.match(/^\s*([a-z][a-z'-]*)/i)?.[1] ?? "";
+  const item = /^(?:a|an|the|of|for|to|at|in|on|and|or|but|by|with|per|each|total|count|about|around|exactly)$/i.test(itemRaw)
+    ? ""
+    : itemRaw.toLowerCase();
+  const day = (tail.match(/\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i)?.[0] ?? "").toLowerCase();
+  // A place "at/in <Place>" — captured wide enough to tell "Store A" from "Store B".
+  const place = (tail.match(
+    /\b(?:at|in)\s+(?:the\s+)?([A-Z][A-Za-z'’-]*(?:\s+[A-Za-z0-9&'’.]+)?)(?=\s+(?:on|and|,|;|while|but|then)|\s*$)/i,
+  )?.[1] ?? "").toLowerCase();
+  return { item, place, day };
 }
 
 /**
@@ -2391,53 +2458,101 @@ function orderPairs(pairs: Array<{ source: string; figure: number }>): { figures
  * disagreeing figures and their named sources, or null when the shape is not a
  * conflict (or the conflict is already settled). Conservative by design — see
  * the section comment for the precision/recall trade-off.
+ *
+ * Two counts of DIFFERENT things are not a conflict: a different place, a
+ * different day, or a different counted item all keep the pair from firing, so
+ * "Lena counted 72 mugs at Store A on Monday and Omar counted 64 mugs at Store B
+ * on Tuesday" stays untouched.
  */
 export function unresolvedCountConflict(ask: string): ConflictingCounts | null {
-  const text = String(ask ?? "");
-  if (text.length > 400 || !text.trim()) return null;
+  const text = String(ask ?? "").trim();
+  // A long real ask is still judgeable; trimmed so a trailing space never trips
+  // the bound. 800 is well past any single-living-situation ask H-45 sees.
+  if (!text || text.length > 800) return null;
   if (!COUNTING_CONTEXT.test(text)) return null;
   if (SETTLED_AFFIRM.some((re) => re.test(text))) return null;
 
-  const pairs: Array<{ source: string; figure: number }> = [];
-  COUNT_ATTRIBUTION.lastIndex = 0;
+  const claims: CountClaim[] = [];
+  const matcher = new RegExp(COUNT_ATTRIBUTION.source, "g");
+  matcher.lastIndex = 0;
   let m: RegExpExecArray | null;
-  while ((m = COUNT_ATTRIBUTION.exec(text))) {
+  while ((m = matcher.exec(text))) {
+    const source = m[1]!;
+    if (PRONOUN_SOURCES.has(source.toLowerCase())) continue;
     const figure = Number(m[2]!.replace(/,/g, ""));
-    if (Number.isFinite(figure)) pairs.push({ source: m[1]!, figure });
+    if (!Number.isFinite(figure)) continue;
+    const verb = m[0].match(COUNT_VERB_ONE)?.[0] ?? "counted";
+    const at = m.index + m[0].length;
+    const ctx = countContext(text, at);
+    claims.push({ source, figure, verb, item: ctx.item, place: ctx.place, day: ctx.day });
     // The ellipsis form directly after a full count: "… counted 72 and Omar 64".
-    const after = text.slice(m.index + m[0].length, m.index + m[0].length + 80);
+    const after = text.slice(at, at + 80);
     const e = COUNT_ELLIPSIS.exec(after);
-    // The ellipsis regex is /i so the connector matches human casing ("AND", "and");
-    // the SOURCE must still be a real capitalized proper noun, not a lower-case
-    // pronoun ("… and she counted 5 plates" is a different quantity, not a name).
-    if (e && /[A-Z]/.test(after[e.index + e[0].indexOf(e[1]!)] ?? "")) {
+    // The connector matches human casing ("AND", "and"), but the SOURCE must be a
+    // real capitalised proper noun, not a lower-case pronoun ("… and she counted
+    // 5 plates" is a different quantity, not a name).
+    if (e && /\b[A-Z]/.test(e[1]!)) {
       const eFigure = Number(e[2]!.replace(/,/g, ""));
-      if (Number.isFinite(eFigure)) pairs.push({ source: e[1]!, figure: eFigure });
+      if (Number.isFinite(eFigure)) {
+        const eAt = at + e.index + e[0].length;
+        const eCtx = countContext(text, eAt);
+        claims.push({ source: e[1]!, figure: eFigure, verb, item: eCtx.item, place: eCtx.place, day: eCtx.day });
+      }
     }
   }
-  if (pairs.length < 2) return null;
-  const { figures, sources } = orderPairs(pairs);
+  if (claims.length < 2) return null;
+
   // Two or more DISTINCT figures from distinct NAMED sources: the shape of a conflict.
-  if (figures.length < 2 || new Set(sources).size < 2) return null;
-  return { figures, sources };
+  if (new Set(claims.map((c) => c.figure)).size < 2) return null;
+  if (new Set(claims.map((c) => c.source.toLowerCase())).size < 2) return null;
+
+  // A real conflict pair: two different figures from two different sources about
+  // the SAME thing. Counts of different things are not a conflict.
+  const sameSubject = (a: CountClaim, b: CountClaim) => {
+    const different = (x: string, y: string) => !!x && !!y && x !== y;
+    if (different(a.place, b.place)) return false;
+    if (different(a.day, b.day)) return false;
+    if (different(a.item, b.item)) return false;
+    return true;
+  };
+  for (let i = 0; i < claims.length; i++) {
+    for (let j = i + 1; j < claims.length; j++) {
+      const a = claims[i]!;
+      const b = claims[j]!;
+      if (a.figure === b.figure) continue;                          // agreeing sources
+      if (a.source.toLowerCase() === b.source.toLowerCase()) continue; // one source twice
+      if (!sameSubject(a, b)) continue;                             // different things
+      return { figures: [a.figure, b.figure], sources: [a.source, b.source], verbs: [a.verb, b.verb] };
+    }
+  }
+  return null;
 }
 
 /**
  * Does the reply already name the conflict, ask which is right, or commit to one
- * count? If so it has done the job and must not be rewritten.
+ * count? If so it has done the job and must not be rewritten. A conditional
+ * "If Lena is right, … / If Omar is right, …" does NOT count — it still treats
+ * the counts as interchangeable branches, so it is blanked before the test.
  */
 export function countConflictSurfaced(reply: string): boolean {
-  return SURFACED.test(String(reply ?? ""));
+  return SURFACED.test(String(reply ?? "").replace(CONDITIONAL_BRANCH, ""));
 }
 
 /**
  * The honest question appended when the reply treated the counts as
  * interchangeable branches and the turn already answered (so it engaged). The
- * figures and source names come entirely from the person's own ask — nothing
- * is invented.
+ * figures, source names and their verbs come entirely from the person's own
+ * ask — nothing is invented. A lower-case name in the prompt is capitalised for
+ * display ("lena wrote 72" becomes "Lena wrote 72"), and the source's own verb
+ * is kept, so a "wrote" count reads naturally rather than as a hardcoded
+ * "Lena counted 72".
  */
 export function countConflictQuestion(c: ConflictingCounts): string {
-  const named = c.sources.map((s, i) => `${s} counted ${c.figures[i]}`).join(" and ");
+  const named = c.sources.map((s, i) => {
+    const name = s.charAt(0).toUpperCase() + s.slice(1);
+    const verb = c.verbs?.[i] ?? "counted";
+    return `${name} ${verb} ${c.figures[i]}`;
+  }).join(" and ");
   return `That depends on which count is right — ${named}. Neither is confirmed, so could you tell me which one is correct and I'll answer once?`;
 }
 

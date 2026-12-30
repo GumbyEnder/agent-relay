@@ -57,6 +57,101 @@ const check = (name: string, ok: boolean, detail?: string) => {
   check("the reply's own answer is kept", surfaced.startsWith(failureReply), surfaced);
 }
 
+// ── The live failing prompt (buzzygrok hold): lower-case names, verb "wrote" ──
+{
+  const ask =
+    "how many replacement mugs do i need to order to reach 100 mugs exactly? my two counts today disagree and i havent checked either one: lena wrote 72 mugs, omar wrote 64 mugs. ";
+  const c = unresolvedCountConflict(ask);
+  check(
+    "the exact H-45 failing prompt is detected",
+    !!c && c.figures.includes(72) && c.figures.includes(64),
+    JSON.stringify(c),
+  );
+  check(
+    "lower-case sources and the verb 'wrote' are read",
+    !!c && c.sources.join(" ") === "lena omar" && c.verbs?.join(" ") === "wrote wrote",
+    JSON.stringify(c),
+  );
+
+  const reply = "You need 28 or 36 more mugs.";
+  check("the failing reply has not surfaced the conflict", !countConflictSurfaced(reply));
+  const surfaced = flagUnresolvedCounts(reply, ask);
+  check("the failing reply keeps its own words", surfaced.startsWith(reply), surfaced);
+  check(
+    "the question names 72 & 64 and Lena & Omar with the verb 'wrote'",
+    /Lena wrote 72 and Omar wrote 64/.test(surfaced) && /72/.test(surfaced) && /64/.test(surfaced),
+    surfaced,
+  );
+  check(
+    "the question asks which count is right",
+    /which (?:one )?count is (?:right|correct)/.test(surfaced) || /which one is correct/.test(surfaced),
+    surfaced,
+  );
+
+  // Genuinely committing / acknowledging-conflict replies stay untouched.
+  check(
+    "a commit stays untouched on the exact prompt",
+    flagUnresolvedCounts("I'll go with Lena's 72, so you need 28 more.", ask) === "I'll go with Lena's 72, so you need 28 more.",
+  );
+  check(
+    "a disagreement that asks which is correct stays untouched on the exact prompt",
+    flagUnresolvedCounts("Lena's 72 and Omar's 64 disagree — which count is correct?", ask) ===
+      "Lena's 72 and Omar's 64 disagree — which count is correct?",
+  );
+}
+
+// ── A conditional "If X is right" reply is STILL a conflict to surface ────
+{
+  const ask =
+    "how many replacement mugs do i need to order to reach 100 mugs exactly? my two counts today disagree and i havent checked either one: lena wrote 72 mugs, omar wrote 64 mugs. ";
+  const conditionalReply = "If Lena is right, you need 28 more. If Omar is right, you need 36 more.";
+  // The branching reply treats the two counts as interchangeable -> re-flag.
+  check("a conditional 'If X is right' reply has not committed", !countConflictSurfaced(conditionalReply));
+  const surfaced = flagUnresolvedCounts(conditionalReply, ask);
+  check("a conditional 'If X is right' reply gets the question appended", surfaced !== conditionalReply, surfaced);
+  check("the conditional reply keeps its own words", surfaced.startsWith(conditionalReply), surfaced);
+  check(
+    "the conditional reply's appended question still names both counts",
+    /Lena wrote 72 and Omar wrote 64/.test(surfaced),
+    surfaced,
+  );
+}
+
+// ── Different things are not a conflict (buzzygrok hold) ──────────────────
+{
+  // Two counts of different days / stores, or different items: no conflict.
+  check(
+    "Monday-at-one-store vs Tuesday-at-another is not a conflict",
+    unresolvedCountConflict("Monday's count at the downtown store was 72 and Tuesday's count at the uptown store was 64") === null,
+  );
+  check(
+    "Lena at Store A on Monday vs Omar at Store B on Tuesday is not a conflict",
+    unresolvedCountConflict("Lena counted 72 mugs at Store A on Monday and Omar counted 64 mugs at Store B on Tuesday") === null,
+  );
+  check(
+    "different items (mugs vs plates) by two sources is not a conflict",
+    unresolvedCountConflict("Lena counted 72 mugs and Omar counted 64 plates") === null,
+  );
+  check(
+    "a later count of something else is not flagged",
+    unresolvedCountConflict("Lena counted 72 mugs; but she also counted 5 plates") === null,
+  );
+  // The reply is left byte-identical for a non-conflict ask.
+  const storeAsk = "Lena counted 72 mugs at Store A on Monday and Omar counted 64 mugs at Store B on Tuesday";
+  check(
+    "flagUnresolvedCounts leaves a different-things reply byte-identical",
+    flagUnresolvedCounts("You need 28 or 36 more.", storeAsk) === "You need 28 or 36 more.",
+  );
+}
+
+// ── Bare "wrote" with a repeated item noun is still a conflict ────────────
+{
+  check(
+    "bare 'lena wrote 72 mugs, omar wrote 64 mugs' is flagged (mugs repeated)",
+    unresolvedCountConflict("lena wrote 72 mugs, omar wrote 64 mugs") !== null,
+  );
+}
+
 // ── Verified / single-count / resolved asks do NOT false-positive ────────
 {
   // The optional-first-count verb: only one figure, no conflict.
