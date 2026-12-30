@@ -140,7 +140,14 @@ export function guardImageDelivery(
       ? withoutImageClaims(reply, claimsImageInThisReply) : reply;
   }
   if (!claimsImage(reply)) return reply;
-  const kept = evidence.renderedDocText && !evidence.artRefusal ? withoutImageClaims(reply) : "";
+  // Strip the picture claims, keep the turn's real words. A text plan mentions
+  // banners, logos and posters as work to be done, not as pictures attached to
+  // this reply; replacing the WHOLE reply with the disclaimer would throw the
+  // plan (and the single next action the person asked for) away. Same shape the
+  // delivery guard (deliveryClaims.ts, #542) uses: rewrite the claim, keep the rest.
+  // A reply that is nothing but a false picture claim strips to empty, and only
+  // then falls back to the honest line.
+  const kept = !evidence.artRefusal ? withoutImageClaims(reply) : "";
   return kept || (evidence.artRefusal
     ? `I tried to draw that and it failed: ${evidence.artRefusal.error}.`
     : "I did not produce an image on that turn — nothing was rendered and nothing was saved. Ask me to draw it and I will.");
