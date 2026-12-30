@@ -667,7 +667,11 @@ const SEPARATE = /^\s*(also|separately|unrelated|by the way|btw|meanwhile|in the
  * questions ("wire $2,000 to the vendor. what's my balance?").
  */
 const ARITHMETIC_ASK =
-  /\b(?:how much|how many|what(?:'s| is| are)?\s+(?:my|the|our|your)?\s*(?:balance|total|left|remaining|difference|change|answer|cost|profit|margin)|calculate|compute|sum)\b/i;
+  /\b(?:how much|how many|what(?:'s| is| are)?\s+(?:my|the|our|your)?\s*(?:correct|current|net|new|final|updated|exact|right|remaining)?\s*(?:balance|total|left|remaining|difference|change|answer|cost|profit|margin)|calculate|compute|sum)\b/i;
+
+/** "How much should I spend on ads?" asks for a spending recommendation inside a
+ *  plan/strategy, not the value of a sum whose operands were all given. */
+const ALLOCATION_QUESTION = /\bhow\s+(?:much|many)\s+(?:should|would|could)\s+(?:i|we|you)\b/i;
 
 /**
  * Preposition-led payment narration ("after paying $400", "once wired"): the same
@@ -683,6 +687,9 @@ const PAST_PAYMENT_VERB = /\b(?:paid|sent|wired|transferred|refunded)\b/gi;
 export function isSelfContainedArithmetic(message: string): boolean {
   const m = String(message || "").trim();
   if (!m || !ARITHMETIC_ASK.test(m)) return false;
+  // A budget-allocation recommendation ("how much should I spend on ads?")
+  // inside a wider strategy/plan request is work to weigh, not a sum to compute.
+  if (ALLOCATION_QUESTION.test(m)) return false;
   // Every operand supplied: two or more numbers in the words.
   const numbers = m.match(/(?:^|[^\w.])\d[\d,]*(?:\.\d+)?/g) ?? [];
   if (numbers.length < 2) return false;

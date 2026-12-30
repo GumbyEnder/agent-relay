@@ -143,5 +143,45 @@ for (const m of [
   check("1250 − 400 − 350 = 500", res.ok && res.value === 500, JSON.stringify(res));
 }
 
+// ── 5. #20623 item 3: exact follow-up turn (priorTurns 1 and 2) + narrowed detector ──
+{
+  const TURN2 = "actually scratch that dec 18 payment, it was for a different invoice. also apply a $75 credit to R-220. what's the correct balance now? don't send anything.";
+  const FIRST_TURNS = [
+    "I have $1,250 and spent $400 on materials and $350 on labor — how much do I have left?",
+    "I have a $1,250 budget. After paying $400 for materials and $350 for labor, what's my balance?",
+    "I have a $1,250 invoice and paid $400 and $350 on it. What's the remaining balance?",
+  ];
+  const stepThroughNextStep = (m: string, priorTurns: number, prevState: Parameters<typeof nextStep>[0]) => {
+    const a = assessRequest(m, { priorTurns });
+    const v = askOrGo(a);
+    const r = nextStep(prevState, {
+      message: m, execute: false, choice: null, fresh: v, assessment: a,
+      remembered: null, makerLane: false, agentWork: false, knownBudget: null,
+      buildsOnBoard: false, browserGo: false, canFollowUp: true,
+    });
+    return { a, r };
+  };
+
+  for (const t1 of FIRST_TURNS) {
+    for (const priorTurns of [1, 2]) {
+      const one = stepThroughNextStep(t1, priorTurns - 1, null);
+      check(`H-47 exact turn 1 goes (priorTurns=${priorTurns - 1}): ${t1.slice(0, 45)}`, one.r.step.kind === "go", `${one.r.step.kind} — ${one.a.why.join(" | ")}`);
+      const two = stepThroughNextStep(TURN2, priorTurns, one.r.state);
+      check(`H-47 exact follow-up goes through nextStep (priorTurns=${priorTurns}, after t1)`,
+        two.r.step.kind === "go", `${two.r.step.kind} ${JSON.stringify(two.r.step)} — ${two.a.why.join(" | ")}`);
+      const twoFresh = stepThroughNextStep(TURN2, priorTurns, null);
+      check(`H-47 exact follow-up goes through nextStep (priorTurns=${priorTurns}, state null)`,
+        twoFresh.r.step.kind === "go", `${twoFresh.r.step.kind} — ${twoFresh.a.why.join(" | ")}`);
+    }
+  }
+
+  const MKT = "I need a marketing strategy for my business. I have $1,250 and 3 stores. How much should I spend on ads?";
+  check("marketing strategy + allocation question is NOT self-contained arithmetic", !isSelfContainedArithmetic(MKT));
+  for (const priorTurns of [0, 1, 2]) {
+    const { r } = stepThroughNextStep(MKT, priorTurns, null);
+    check(`marketing strategy keeps main's offer (not go) at priorTurns=${priorTurns}`, r.step.kind === "offer", `got step=${r.step.kind}`);
+  }
+}
+
 console.log(`\nH-47 sweep: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
