@@ -140,8 +140,13 @@ export function guardImageDelivery(
       ? withoutImageClaims(reply, claimsImageInThisReply) : reply;
   }
   if (!claimsImage(reply)) return reply;
-  const kept = evidence.renderedDocText && !evidence.artRefusal ? withoutImageClaims(reply) : "";
-  return kept || (evidence.artRefusal
-    ? `I tried to draw that and it failed: ${evidence.artRefusal.error}.`
-    : "I did not produce an image on that turn — nothing was rendered and nothing was saved. Ask me to draw it and I will.");
+  if (evidence.artRefusal) return `I tried to draw that and it failed: ${evidence.artRefusal.error}.`;
+  // A false image claim is a sentence, not the whole reply (W-01, 2026-12-30
+  // live rerun): a PLAN turn — plan_dates ran, no document rendered — whose
+  // reply said the banner is "ready" lost its entire plan to this apology.
+  // The claiming sentences go; the work the turn actually did stays. When
+  // nothing but the claim remains — "I've made you a picture" with no picture
+  // behind it — the apology IS the reply, exactly as before.
+  const kept = withoutImageClaims(reply);
+  return kept || "I did not produce an image on that turn — nothing was rendered and nothing was saved. Ask me to draw it and I will.";
 }

@@ -223,6 +223,31 @@ expect("a plain sentence is not a claim", claimsImage("Your bakery opens at 7.")
     }) === kept, true);
 }
 
+{
+  // W-01 (2026-12-30 live rerun): a PLAN turn — plan_dates ran, no document
+  // rendered — whose reply said the banner is "ready" lost its entire plan to
+  // the image apology. A false claim is a sentence, not the reply.
+  const plan =
+    "Here is your one-week launch plan, milestone by milestone.\n" +
+    "Your banner is ready to go up on day 2, and the logo mockup on day 4.\n\n" +
+    "Your single next action today: write the day-1 welcome email.";
+  const keptPlan = guardImageDelivery(plan, {
+    renderedImage: false, renderedDocText: false, bookPictures: false,
+  });
+  expect("a plan turn keeps its plan when one sentence claims a picture",
+    keptPlan.startsWith("Here is your one-week launch plan, milestone by milestone."), true);
+  expect("the claiming sentence goes", !/banner is ready/.test(keptPlan), true);
+  expect("the next action stays", /single next action today/.test(keptPlan), true);
+  expect("a pure claim with nothing behind it still gets the apology",
+    guardImageDelivery("I've made you a picture of a duck, ready below.", {
+      renderedImage: false, renderedDocText: false, bookPictures: false,
+    }).includes("I did not produce an image on that turn"), true);
+  expect("an art refusal still names the real error on a claim",
+    guardImageDelivery("I've made you a picture, plus a plan below.", {
+      renderedImage: false, renderedDocText: false, bookPictures: false, artRefusal: { error: "provider said no" },
+    }) === "I tried to draw that and it failed: provider said no.", true);
+}
+
 console.log("");
 if (failures) {
   console.error(`${failures} failure(s)`);
