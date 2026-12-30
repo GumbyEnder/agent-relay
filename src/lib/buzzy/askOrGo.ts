@@ -648,6 +648,62 @@ const IMPERATIVE = new RegExp(
 const SEPARATE = /^\s*(also|separately|unrelated|by the way|btw|meanwhile|in the meantime|while (you|we) wait|different (question|thing)|another thing|new (request|task))\b/i;
 
 /**
+ * ── H-47 family (E2E #20597, with H-19/H-24/H-36): the question is a sum, and
+ * every operand is already in the words ──
+ *
+ * "I have a $1,250 budget. After paying $400 for materials and $350 for labor,
+ * what's my balance?" was answered with the offer: the word "budget" sized it as
+ * real work, the clause after it read as several parts, and the gerund "after
+ * paying" rode with an amount, so the equation priced a door —
+ * 0.102 × 4 × 10 × 10 = 40.8 > 3. What was asked was arithmetic on numbers the
+ * person already gave: the answer is $500, not a few questions.
+ *
+ * A self-contained arithmetic question asks for a computed result ("how much…",
+ * "what's my balance?", "what's left?", "calculate…") with two or more numbers
+ * in the words — every operand supplied. It is a question to answer: sized as
+ * one, and never read as a door. What stays out, so the gating for work that
+ * moves money is not weakened: a message that performs a door (a leading channel
+ * verb, "pay $400…"), or one carrying a base-form money instruction outside its
+ * questions ("wire $2,000 to the vendor. what's my balance?").
+ */
+const ARITHMETIC_ASK =
+  /\b(?:how much|how many|what(?:'s| is| are)?\s+(?:my|the|our|your)?\s*(?:balance|total|left|remaining|difference|change|answer|cost|profit|margin)|calculate|compute|sum)\b/i;
+
+/**
+ * Preposition-led payment narration ("after paying $400", "once wired"): the same
+ * completed act the past-tense blanking covers, in the gerund form H-37 missed.
+ * Blanked at the same length so the sums around it survive.
+ */
+const GERUND_PAYMENT_NARRATION = /\b(?:after|before|once|since|upon|having|while|when)\s+(?:paying|sending|wiring|transferring|refunding)\b/gi;
+/** Any past-tense payment verb, subject or not ("…and paid $400"): past tense can
+ *  only be narration of an act done — a base-form request ("pay $400", "wire it")
+ *  is the door, and it never matches these forms. */
+const PAST_PAYMENT_VERB = /\b(?:paid|sent|wired|transferred|refunded)\b/gi;
+
+export function isSelfContainedArithmetic(message: string): boolean {
+  const m = String(message || "").trim();
+  if (!m || !ARITHMETIC_ASK.test(m)) return false;
+  // Every operand supplied: two or more numbers in the words.
+  const numbers = m.match(/(?:^|[^\w.])\d[\d,]*(?:\.\d+)?/g) ?? [];
+  if (numbers.length < 2) return false;
+  // An order to make something is work, not a sum, whatever numbers it names
+  // ("write a report on the 3 stores and 5 warehouses — what's the total sales?").
+  if (IMPERATIVE.test(m)) return false;
+  // A leading channel verb performs a door whatever follows ("pay $400…").
+  if (DOOR_VERB.test(m)) return false;
+  // And no money instruction anywhere but in narration of an act already done:
+  // past tense ("i paid $400", "and paid $400") and the preposition-led gerund
+  // ("after paying $400") are blanked; a base-form or intended payment ("pay
+  // $400 to the vendor", "I need to pay $400") keeps the message out, so the
+  // gating for work that moves money is not weakened.
+  const narrated = withoutNarratedPayment(
+    m.replace(GERUND_PAYMENT_NARRATION, (s) => " ".repeat(s.length)).replace(PAST_PAYMENT_VERB, (s) => " ".repeat(s.length)),
+  );
+  if (IRREVERSIBLE.test(narrated)) return false;
+  return true;
+}
+
+/**
  * Does this message start a new piece of work, rather than answer a pending
  * question about `pending`? An order that names something to make ("write a tweet
  * announcing it") is new; one about the thing being asked about ("make the website
@@ -667,6 +723,9 @@ export function startsNewRequest(message: string, pending = ""): boolean {
 export function assessRequest(message: string, ctx: AssessContext = {}): Assessment {
   const m = String(message || "").trim();
   const why: string[] = [];
+  // H-47: a self-contained arithmetic question — every operand in the words — is a
+  // question to answer, whatever nouns or clauses surround the numbers.
+  const arithmetic = isSelfContainedArithmetic(m);
 
   // ── Size ──
   let size: Size;
@@ -679,6 +738,9 @@ export function assessRequest(message: string, ctx: AssessContext = {}): Assessm
   } else if (QUESTION.test(m)) {
     size = "small";
     why.push("a question to answer");
+  } else if (arithmetic) {
+    size = "small";
+    why.push("a question to answer: arithmetic on numbers already given");
   } else {
     const object = objectSize(m);
     if (object) {
@@ -689,7 +751,7 @@ export function assessRequest(message: string, ctx: AssessContext = {}): Assessm
       why.push(size === "medium" ? "a long request" : "a short request");
     }
   }
-  if (size !== "large" && !ctx.makerLane && !ctx.hasDraft && !QUESTION.test(m) && MULTI_PART.test(m)) {
+  if (size !== "large" && !ctx.makerLane && !ctx.hasDraft && !QUESTION.test(m) && !arithmetic && MULTI_PART.test(m)) {
     size = bump(size);
     why.push("several parts");
   }
@@ -731,7 +793,10 @@ export function assessRequest(message: string, ctx: AssessContext = {}): Assessm
   const narrationFree = withoutNarratedPayment(moneyText);
   const embeddedQuestion =
     hasInformationQuestion(m) && !IRREVERSIBLE.test(withoutQuestionSentences(narrationFree));
-  const question = startQuestion || embeddedQuestion;
+  // H-47: a self-contained arithmetic question is a question to answer — the
+  // numbers are the person's own and the answer is a sum, so it is never read as
+  // a door (isSelfContainedArithmetic already excludes messages performing one).
+  const question = startQuestion || embeddedQuestion || arithmetic;
   const doorVerb = startQuestion ? null : (m.match(DOOR_VERB)?.[1] ?? null);
   const irreversible = doorVerb !== null || (!question && IRREVERSIBLE.test(narrationFree));
   if (irreversible) why.push("cannot be taken back: " + (doorVerb ?? narrationFree.match(IRREVERSIBLE)?.[0]));
