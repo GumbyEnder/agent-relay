@@ -31,8 +31,13 @@ export function CommandPalette() {
       }
       if (e.key === "Escape") setOpen(false);
     };
+    const onOpenEvent = () => setOpen(true);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("ar:open-command-palette", onOpenEvent);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("ar:open-command-palette", onOpenEvent);
+    };
   }, []);
 
   if (!open) return null;
@@ -141,7 +146,9 @@ export function CommandPalette() {
             heading="Missions"
             className="mt-2 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-fg-subtle"
           >
-            {missions.slice(0, 12).map((m) => (
+            {/* Search every mission on the board — the palette is the only global
+                search, so capping to the first 12 hides work. Command.List scrolls. */}
+            {missions.map((m) => (
               <Item
                 key={m.id}
                 onSelect={() => {

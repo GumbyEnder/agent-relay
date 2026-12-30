@@ -136,7 +136,7 @@ function median(nums: number[]): number | null {
  */
 export function AnalyticsPanel() {
   const { missions, events, agents, projects, calls, selectedProjectId } = useBoard();
-  const [windowH, setWindowH] = useState<WindowH>(24);
+  const [windowH, setWindowH] = useState<WindowH>(168);
   // Ticking `now` keeps the window honest on long-open tabs AND gives useMemo a
   // stable dep per interval (a raw Date.now() dep would defeat the memo).
   const [now, setNow] = useState(() => Date.now());
