@@ -156,14 +156,16 @@ console.log("H-23 part 2: invoiceGuard closes both halves");
     JSON.stringify(bold.strippedSenders));
 }
 
-// Source-level: the server wires under-specified invoice asks into saveTurnNoDelivery
-// (which gates response.draft, response.draftText, job persistence, materializeDraft
-// AND response.document) and does not leave a stripped invoice in renderedDocText.
+// Source-level: under-specified invoice asks are routed into refusedSaveTurn via
+// refusedSaveRequest (with renderedDocText/renderedDocument cleared), leaving
+// saveTurnNoDelivery's pinned definition and all its gates intact.
 const serverText = readFileSync("src/lib/buzzy/server.ts", "utf8");
-ok("server.ts folds invoiceUnderSpecifiedAsk into saveTurnNoDelivery",
-  /const saveTurnNoDelivery = refusedSaveTurn \|\| memorySaveTurn \|\| invoiceUnderSpecifiedAsk;/.test(serverText));
-ok("under-specified branch sets invoiceUnderSpecifiedAsk, clears renderedDocText and sets the ask",
-  /invoiceUnderSpecifiedAsk = true;\s*renderedDocText = null;\s*cleanReply = settled\.ask;/.test(serverText));
+ok("server.ts keeps saveTurnNoDelivery definition byte-pinned",
+  /const saveTurnNoDelivery = refusedSaveTurn \|\| memorySaveTurn;/.test(serverText));
+ok("invoiceUnderSpecifiedAsk flags refusedSaveRequest + clears rendered artifacts before refusedSaveTurn",
+  /if \(invoiceUnderSpecifiedAsk\) \{\s*refusedSaveRequest = true;\s*renderedDocText = null;\s*renderedDocument = null;\s*\}[\s\S]{0,80}const refusedSaveTurn =/.test(serverText));
+ok("under-specified branch sets invoiceUnderSpecifiedAsk and cleanReply = settled.ask",
+  /invoiceUnderSpecifiedAsk = true;\s*cleanReply = settled\.ask;/.test(serverText));
 
 if (failed) {
   console.error(`\n${failed} check(s) failed`);

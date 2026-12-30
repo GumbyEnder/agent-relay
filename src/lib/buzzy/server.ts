@@ -6784,7 +6784,6 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
         );
         noteGuard(trace, "invoice_under_specified");
         invoiceUnderSpecifiedAsk = true;
-        renderedDocText = null;
         cleanReply = settled.ask;
       } else if (settled.text !== invoiceSurface) {
         if (renderedDocText !== null) renderedDocText = settled.text;
@@ -7538,6 +7537,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // approval re-open — and response.jobId must never name an id this turn
   // did not write, so it stays unset on a fresh chat (the echo near the end
   // only fires for a caller-provided jobId, which already exists).
+  // H-23: an under-specified invoice the guard turned into an ask is a refused
+  // delivery too. Flag it just above refusedSaveTurn (which saveTurnNoDelivery
+  // combines) so the pinned saveTurnNoDelivery definition and every existing
+  // draft/job/materialize/document-card gate refuse it unchanged.
+  if (invoiceUnderSpecifiedAsk) {
+    refusedSaveRequest = true;
+    renderedDocText = null;
+    renderedDocument = null;
+  }
   const refusedSaveTurn =
     refusedSaveRequest &&
     renderedDocText === null &&
@@ -7571,7 +7579,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     !renderedInfographic &&
     !renderedAudio &&
     !renderedImage;
-  const saveTurnNoDelivery = refusedSaveTurn || memorySaveTurn || invoiceUnderSpecifiedAsk;
+  const saveTurnNoDelivery = refusedSaveTurn || memorySaveTurn;
   // Draft only on a turn that actually delivers: see deliversThisTurn above
   // (a confirming turn on a full brief, an explicit ask, a render, a revision).
   // An audio-only turn delivers media, so it skips the draft/approval path
