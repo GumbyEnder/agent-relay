@@ -94,7 +94,10 @@ export function saveManagedSearch(dataDir, { token, gateway, expiresAt }, cipher
   let existing = {};
   try {
     existing = JSON.parse(readFileSync(file, "utf8")) ?? {};
-  } catch {}
+  } catch {
+    /* no file yet, or one we cannot parse — start from an empty map rather than
+       dropping the write: refusing here would lose the key the user just gave us */
+  }
   writeFileSync(file, JSON.stringify({ ...existing, ...payload }, null, 2) + "\n", { mode: 0o600 });
   try {
     chmodSync(file, 0o600);

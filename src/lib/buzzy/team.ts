@@ -1,3 +1,5 @@
+import { HTTPError } from "h3";
+
 /**
  * BZ-F041 — multi-user identity: invitations, membership, per-member access.
  *
@@ -5,7 +7,7 @@
  *  - Members are REAL signed-in accounts (better-auth magic link). No parallel
  *    auth, no shared credentials, no sidecar.
  *  - The owner's records stay keyed by the owner's user_id. A member's request
- *    resolves to the owner's account THROUGH membership — never by rewriting
+ *    explicitly selects the owner's account THROUGH membership — never by rewriting
  *    data ownership.
  *  - Roles are enforced in code: `canPerform()` is the single authority for
  *    which role may take an owner-only action. Prose cannot grant permission.
@@ -91,9 +93,10 @@ interface SqlLike {
 /**
  * Resolve who the signed-in user is acting as.
  *
- * The user's own account always wins (an owner never loses their own data by
- * accepting an invitation). Otherwise an ACTIVE membership scopes the request
- * to that owner's account.
+ * No selection (or "self") means the user's own account. Team access requires
+ * an explicit owner id AND an active membership; joining another team must not
+ * change the meaning of an existing request. An unavailable explicit selection
+ * is refused, never redirected to a different account for a write.
  */
 export async function resolveActingAccount(
   sql: SqlLike,
@@ -101,24 +104,15 @@ export async function resolveActingAccount(
   userEmail: string | null,
   requestedOwnerId?: string | null,
 ): Promise<ActingAccount> {
-  if (requestedOwnerId && requestedOwnerId === userId) {
+  if (!requestedOwnerId || requestedOwnerId === "self" || requestedOwnerId === userId) {
     return { accountId: userId, role: "owner", membershipId: null, email: userEmail };
   }
-  // Two explicit statements instead of a nested sql fragment: the custom
-  // wrapper does not splice template fragments, and a silently-empty WHERE
-  // would be a security bug here.
-  const rows = (requestedOwnerId
-    ? await sql`
-        SELECT id, owner_user_id, role FROM buzzy_team_members
-        WHERE member_user_id = ${userId} AND status = 'active'
-          AND owner_user_id = ${requestedOwnerId}
-        ORDER BY accepted_at DESC LIMIT 1
-      `
-    : await sql`
-        SELECT id, owner_user_id, role FROM buzzy_team_members
-        WHERE member_user_id = ${userId} AND status = 'active'
-        ORDER BY accepted_at DESC LIMIT 1
-      `) as Array<{ id: string; owner_user_id: string; role: MemberRole }>;
+  const rows = (await sql`
+    SELECT id, owner_user_id, role FROM buzzy_team_members
+    WHERE member_user_id = ${userId} AND status = 'active'
+      AND owner_user_id = ${requestedOwnerId}
+    ORDER BY accepted_at DESC LIMIT 1
+  `) as Array<{ id: string; owner_user_id: string; role: MemberRole }>;
   if (rows.length) {
     return {
       accountId: rows[0].owner_user_id,
@@ -127,7 +121,12 @@ export async function resolveActingAccount(
       email: userEmail,
     };
   }
-  return { accountId: userId, role: "owner", membershipId: null, email: userEmail };
+  const error = "You don't have access to that team account. Choose My account or another team.";
+  throw new HTTPError({
+    status: 403,
+    message: error,
+    body: { error, code: "account_denied" },
+  });
 }
 
 /**

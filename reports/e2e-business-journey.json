@@ -1,0 +1,145 @@
+{
+  "gate": "BZ-P04 (#210) — non-technical business journey",
+  "generated": "2026-12-14T21:53:33.111Z",
+  "verdict": "PASS",
+  "build": {
+    "entry": ".output/server/index.mjs",
+    "builtAt": "2026-12-14T21:41:37.846Z"
+  },
+  "origin": "http://127.0.0.1:39633",
+  "database": {
+    "source": "PGlite (embedded, in-memory; DATABASE_URL unset)",
+    "dataDir": "bz-e2e-journey-SKsdWt (throwaway, removed after the run)"
+  },
+  "model": {
+    "source": "scripts/stand-in-model.mjs",
+    "baseUrl": "http://127.0.0.1:42173/v1",
+    "model": "stand-in",
+    "note": "no BZ_CHAT_KEY in the environment, so a scripted stand-in answered: the journey's plumbing is under test, not the words"
+  },
+  "account": {
+    "email": "e2e-journey-***@test.local",
+    "signedInBy": "magic link, dev mail log"
+  },
+  "person": {
+    "goal": "I need to send a proposal to a client for a garden fence job, and I want it to look professional."
+  },
+  "steps": [
+    {
+      "id": "a-goal-in-their-own-words",
+      "name": "The person describes the business goal in their own words in Talk",
+      "status": "PASS",
+      "assertion": "their goal is in the transcript and BeeZilla replied to it",
+      "ms": 2087,
+      "evidence": {
+        "url": "http://127.0.0.1:39633/buzzy/talk",
+        "typed": "I need to send a proposal to a client for a garden fence job, and I want it to look professional.",
+        "reply": "I can ask a few questions before I start, or just go for it — which do you prefer?",
+        "turns": 2
+      }
+    },
+    {
+      "id": "b-interview-question",
+      "name": "BeeZilla interviews the person",
+      "status": "PASS",
+      "assertion": "the transcript grew by an assistant turn that asks a question, twice",
+      "ms": 2149,
+      "evidence": {
+        "questions": [
+          "What problem are you trying to solve?",
+          "What would make you (or your team) incredibly satisfied with how this turns out?"
+        ],
+        "answer": "It's for the Hendersons at 14 Mill Lane. They're deciding between a 12-metre and an 18-metre fence."
+      }
+    },
+    {
+      "id": "c-draft-for-approval",
+      "name": "A draft is produced and shown for approval",
+      "status": "PASS",
+      "assertion": "a draft appears, not yet approved, with Approve available",
+      "ms": 1311,
+      "evidence": {
+        "answersGiven": 2,
+        "jobId": "job_mxnt7kpn",
+        "meta": "Version 1 · not approved",
+        "draftChars": 231,
+        "draftExcerpt": "In your words: “I need to send a proposal to a client for a garden fence job, and I want it to look professional.”\n\nStand-in reply: It has to be finished in the first week of March 2027. They said the budget is around 2,400 pounds.",
+        "leadInNote": null
+      }
+    },
+    {
+      "id": "d-approved",
+      "name": "The person approves the draft",
+      "status": "PASS",
+      "assertion": "Approve is recorded: page says approved, API says approved:true",
+      "ms": 77,
+      "evidence": {
+        "jobId": "job_mxnt7kpn",
+        "pageMeta": "Version 1 · approved",
+        "apiStatus": 200,
+        "jobStatus": "Approved",
+        "approved": true
+      }
+    },
+    {
+      "id": "e-output-with-link",
+      "name": "A concrete output appears with a link or id that resolves",
+      "status": "PASS",
+      "assertion": "the approved work has an id, its link answers 200, and the person can find it again",
+      "ms": 245,
+      "evidence": {
+        "jobId": "job_mxnt7kpn",
+        "link": "http://127.0.0.1:39633/buzzy/talk?job=job_mxnt7kpn",
+        "linkStatus": 200,
+        "jobStatus": "Approved",
+        "title": "It has to be finished in the first week of March 2027. They said the budget is a",
+        "execution": {
+          "agentName": "bz-job-mxnt7kpn",
+          "createdAt": "2026-12-14T21:53:32.220Z",
+          "missionId": "msn_tfotqf077l8c",
+          "projectId": "board_xrtry9pk7l88",
+          "acceptedVersion": 1
+        },
+        "libraryCards": [
+          {
+            "title": "It has to be finished in the first week of March 2027. They said the budget is around 2,400 pounds.",
+            "sub": "Document · Finished · Dec 14, 2026",
+            "controls": [
+              "Keep working on it",
+              "Open"
+            ]
+          }
+        ],
+        "documents": [
+          {
+            "id": "doc_job_mxnt7kpn",
+            "title": "It has to be finished in the first week of March 2027. They said the budget is around 2,400 pounds.",
+            "status": "accepted",
+            "job_id": "job_mxnt7kpn"
+          }
+        ],
+        "boardCards": [
+          "It has to be finished in the first week of March 2027. They .md"
+        ],
+        "artifacts": []
+      }
+    }
+  ],
+  "totals": {
+    "steps": 5,
+    "passed": 5,
+    "failed": 0,
+    "ms": 5869
+  },
+  "harnessError": null,
+  "serverLogTail": "➜ Listening on: http://127.0.0.1:39633/\n2026-12-14T21:53:26.529Z WARN [Better Auth]: Rate limiting could not determine a client IP and is falling back to a single shared per-path bucket. Ensure your runtime forwards a trusted client IP header, then set `advanced.ipAddress.ipAddressHeaders` or `advanced.ipAddress.trustedProxies` so the address can be resolved.\n[mail:dev] To: ***@test.local\nSubject: Your Dev Boards sign-in link\nLink: http://127.0.0.1:39633/api/auth/magic-link/verify?token=***&callbackURL=%2F\nHi there,\nClick this link to sign in to Dev Boards:\nhttp://127.0.0.1:39633/api/auth/magic-link/verify?token=***&callbackURL=%2F\nThis link expires in 15 minutes and can be used once.\nIf you did not request it, you can ignore this message.\n— Dev Boards\n---\n[buzzy/one-mode] offer — ask: 0.25 × 4 (medium) × 3 (product) × 10 (can't undo) = 30 > 3\n[buzzy/one-mode] ask — go: 0.1 × 0.5 (small) × 1 (play) = 0.05 ≤ 3\n[buzzy/one-mode] ask — go: 0.03 × 0.5 (small) × 1 (play) = 0.02 ≤ 3\n[buzzy/one-mode] go (ticket) — go: 0.066 × 4 (medium) × 1 (play) = 0.26 ≤ 3\n\rStopping server gracefully (5s)... Press Ctrl+C again to force close.\rServer closed successfully.\n",
+  "pageErrors": [],
+  "notProven": [
+    "The words: with the stand-in model the interview questions come from the product's own question bank and the draft is the stand-in's echo. This run proves the journey's plumbing, not the draft's quality. Set BZ_CHAT_BASE_URL/BZ_CHAT_KEY to run the same five assertions against the real model.",
+    "Independent acceptance: the run is not reviewed by a person who did not build the feature (BZ-P04's independence requirement).",
+    "The QA-01…QA-20 scenario suite in #210 is untouched; this file is the five-step journey gate only.",
+    "Only one journey (a customer proposal). The other starter journeys were not driven.",
+    "Interrupted calls, budget concurrency, cross-account negatives and mobile/keyboard reach were not exercised here."
+  ],
+  "wallMs": 8325
+}

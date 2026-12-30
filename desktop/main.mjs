@@ -18,6 +18,7 @@ import { RuntimeSupervisor } from "./supervisor.mjs";
 import { ROOT } from "./paths.mjs";
 import { installLogging, logLine, logPaths } from "./logger.mjs";
 import { browserSignIn, cloudBaseUrl, connectAccount, DEFAULT_CLOUD_URL } from "./connect.mjs";
+import { updateGuard, applyUpdateEvent, manualCheckOutcome } from "./update-guard.mjs";
 
 // FIRST, before anything that can throw. 0.2.0 died at module-link time and left
 // no trace anywhere; every launch now writes a session block to
@@ -144,12 +145,22 @@ function registerSettingsIpc() {
     // so the UI can say "updates are off on this build" instead of showing nothing).
     ipcMain.handle("beezilla:update:status", wrap(() => ({ version: app.getVersion(), ...updateState })));
     ipcMain.handle("beezilla:update:check", wrap(async () => {
-      await checkDesktopUpdates();
+      await checkForUpdatesTracked(updaterRef);
       return { version: app.getVersion(), ...updateState };
     }));
     ipcMain.handle("beezilla:update:download", wrap(async () => {
       if (!updaterRef) return { ok: false, error: "updates are not available on this build" };
-      await updaterRef.downloadUpdate();
+      try {
+        await updaterRef.downloadUpdate();
+      } catch (err) {
+        // The owner pressed a button; an unreported rejection here reads as
+        // "clicked, nothing happened" forever (#969). The download-phase error
+        // listener normally clears the stuck percentage (#785).
+        const msg = err?.message ?? String(err);
+        updateState = { ...applyUpdateEvent(updateState, "error", msg), downloading: null };
+        logLine(`[update] download failed: ${msg}`);
+        return { ok: false, error: msg, version: app.getVersion(), ...updateState };
+      }
       return { version: app.getVersion(), ...updateState };
     }));
     ipcMain.handle("beezilla:update:install", wrap(async () => {
@@ -197,6 +208,23 @@ let updateState = { available: null, downloaded: null, downloading: null, error:
 let updaterRef = null;
 let updateCheckPromise = null;
 
+/**
+ * #969's manual-check contract on top of #962's doorway: the boolean `ok`
+ * manualCheckOutcome() needs for THIS attempt. Clears the previous attempt's
+ * error FIRST (a manual retry reports this attempt, not the one before it),
+ * delegates to the epoch-guarded checkDesktopUpdates() — whose own result
+ * stays the sole writer of available/checkedAt — and reports whether that
+ * check failed. It lives outside the region test-desktop-update-feedback.mjs
+ * slices and sandboxes, because applyUpdateEvent is a module import and that
+ * sandbox injects only installUpdater/logLine/timers/app.
+ */
+async function checkForUpdatesTracked(updater) {
+  updateState = applyUpdateEvent(updateState, "check-started");
+  if (updater && !updaterRef) updaterRef = updater;
+  await checkDesktopUpdates();
+  return !updateState.error;
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -225,6 +253,76 @@ function installMenu() {
             // BZ_CONNECT_DISABLED=1 turns it off (air-gapped or white-label builds).
             enabled: process.env.BZ_CONNECT_DISABLED !== "1",
             click: () => void refreshManagedAccount({ interactive: true }),
+          },
+          {
+            label: "Check for Updates…",
+            // Manual entry to the same flow the boot check runs (issue #289):
+            // check, and when an update is available ask before downloading —
+            // never a surprise restart. Unpackaged/dev runs answer honestly
+            // ("Updates are not available on this build") rather than pretending.
+            click: async () => {
+              if (!updaterRef) updaterRef = await installUpdater();
+              if (!updaterRef) {
+                void dialog.showMessageBox(mainWindow ?? undefined, {
+                  type: "info",
+                  title: "BeeZilla updates",
+                  message: "Updates are not available on this build.",
+                  detail: "Auto-update runs only in an installed copy (and never with BZ_DISABLE_UPDATES=1 or an un-flagged BZ_RUNTIME=local dev run). See the log for the reason.",
+                });
+                return;
+              }
+              // #969's contract on #962's doorway: checkForUpdatesTracked()
+              // clears the previous error, runs the epoch-guarded check, and
+              // returns whether THIS attempt failed — a failed manual check
+              // says so even when an earlier check had found an update.
+              const checkOk = await checkForUpdatesTracked(updaterRef);
+              const outcome = manualCheckOutcome(checkOk, updateState);
+              if (outcome === "available") {
+                void dialog
+                  .showMessageBox(mainWindow ?? undefined, {
+                    type: "question",
+                    title: "BeeZilla update",
+                    message: `BeeZilla ${updateState.available} is available (you have ${app.getVersion()}).`,
+                    detail: "Download it now? The update applies when you restart — nothing installs or restarts on its own.",
+                    buttons: ["Download", "Later"],
+                    defaultId: 0,
+                    cancelId: 1,
+                  })
+                  .then(({ response }) => {
+                    if (response !== 0) return;
+                    // downloadUpdate() rejects on feed/pipe failures — an
+                    // ignored rejection here was the classic "clicked Download,
+                    // nothing happened, forever" report (#969). A dead download
+                    // still clears the stuck percentage (#785).
+                    updaterRef?.downloadUpdate().catch((err) => {
+                      const msg = err?.message ?? String(err);
+                      updateState = { ...applyUpdateEvent(updateState, "error", msg), downloading: null };
+                      logLine(`[update] download failed: ${msg}`);
+                      void dialog.showMessageBox(mainWindow ?? undefined, {
+                        type: "warning",
+                        title: "BeeZilla update",
+                        message: "The update download failed.",
+                        detail: `${msg}\nNothing was installed or changed. The log has the details — retry from this menu once the cause is fixed.`,
+                      });
+                    });
+                  });
+              } else if (outcome === "error") {
+                // A manual check that FAILED always says so, even if an earlier
+                // check had found an update.
+                void dialog.showMessageBox(mainWindow ?? undefined, {
+                  type: "warning",
+                  title: "BeeZilla updates",
+                  message: "Could not check for updates.",
+                  detail: `${updateState.error ?? "The update check failed."}\nThe log has the details.`,
+                });
+              } else {
+                void dialog.showMessageBox(mainWindow ?? undefined, {
+                  type: "info",
+                  title: "BeeZilla updates",
+                  message: `BeeZilla ${app.getVersion()} is up to date.`,
+                });
+              }
+            },
           },
           { type: "separator" },
           {
@@ -568,7 +666,16 @@ async function createWindow() {
   const rt = await supervisor.start();
   console.log(`[desktop] runtime ready on ${rt.host}:${rt.port}`);
   // One check per launch, after the window is usable, never blocking start-up.
-  setTimeout(() => { void checkDesktopUpdates(); }, 4000);
+  // installUpdater() runs first so the guard decision (and its reason) reaches
+  // the log at boot; checkDesktopUpdates() then owns the epoch-guarded check —
+  // and still answers "Updates are unavailable in this build." when the guard
+  // refused, so the status IPC is never silent (#289).
+  setTimeout(() => {
+    void installUpdater().then((updater) => {
+      if (updater) updaterRef = updater;
+      void checkDesktopUpdates();
+    });
+  }, 4000);
   const base = `http://${rt.host}:${rt.port}`;
   runtimeBase = base;
 
@@ -831,12 +938,12 @@ async function installUpdater() {
   // Every exit from here says why. Silent returns are how the updater would ship
   // broken for a third time — an early `return null` with no line is indistinguishable
   // from "no updates available" in the log, which is exactly what nobody can debug.
-  if (!app.isPackaged) {
-    logLine(`[update] skipped: app.isPackaged is false (running as a script, not an install)`);
-    return null;
-  }
-  if (process.env.BZ_DISABLE_UPDATES === "1") {
-    logLine("[update] disabled by BZ_DISABLE_UPDATES");
+  // The decision itself is a pure function (update-guard.mjs) so the rules —
+  // packaged-only, BZ_DISABLE_UPDATES kill switch, BZ_RUNTIME=local off unless
+  // BZ_ENABLE_UPDATES=1 — are tested without Electron (issue #289).
+  const guard = updateGuard({ isPackaged: app.isPackaged });
+  if (!guard.enabled) {
+    logLine(`[update] skipped: ${guard.reason}`);
     return null;
   }
   logLine(

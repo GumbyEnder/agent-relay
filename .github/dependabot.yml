@@ -22,6 +22,14 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "nitropack"
         update-types: ["version-update:semver-major"]
+      # better-auth 1.7 removed `genericOAuthClient` and `auth.api.signInWithOAuth2`.
+      # The popup sign-in in src/lib/auth/{client,popup.server}.ts must move to
+      # `oauthPopupClient` + the core `signIn.social` endpoint first; until then a
+      # bot PR that bundles it in fails typecheck and blocks the other 48 updates.
+      - dependency-name: "better-auth"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@better-auth/*"
+        update-types: ["version-update:semver-major"]
 
   # Dependabot also scans this nested manifest — keep it explicit and grouped so
   # the adapter cannot open its own pile of PRs on top of the root queue.
@@ -40,6 +48,23 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
+      # vite major was NOT ignored here, so a "vitest is an ancestor" companion
+      # bump carried vite 5 -> 8 into the adapter as a routine patch PR. The
+      # adapter builds its own test config; a vite major belongs in deliberate work.
+      - dependency-name: "vite"
+        update-types: ["version-update:semver-major"]
+
+  # docs/beezilla-archive is a RECORD, not code — its own README says "Nothing in
+  # this folder is used by the app", and .dockerignore keeps it out of the image.
+  # Dependabot was nonetheless opening version PRs against the vendored September
+  # site manifest: nine of them, each churning a lockfile inside a 100k-line tree
+  # that no build reads. Nine permanent PRs is not a backlog, it is noise.
+  # Limit 0 turns version updates off for that directory only.
+  - package-ecosystem: npm
+    directory: "/docs/beezilla-archive/website-2026-09"
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 0
 
   - package-ecosystem: github-actions
     directory: "/"

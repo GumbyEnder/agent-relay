@@ -13,7 +13,7 @@
 import { defineEventHandler, getMethod, readBody, setResponseStatus } from "h3";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getSql } from "@/lib/db";
-import { getBundle } from "@/lib/recipe-seal/registry";
+import { getBundle } from "@/lib/private/registry";
 import type { RecipeManifest } from "@/lib/recipe-seal/bundle";
 import { grant, ledger, ownedHashes, purchase, salesSummary, walletSummary } from "./wallet";
 
@@ -115,12 +115,18 @@ export default defineEventHandler(async (event) => {
     if (!outcome.ok) {
       setResponseStatus(event, outcome.reason === "insufficient_funds" ? 402 : 409);
       const message =
-        outcome.reason === "free_recipe" ? "Claimed — this one is free"
-        : outcome.reason === "already_owned" ? "You already own this"
-        : "Not enough Honey Drops";
+        outcome.reason === "already_owned" ? "You already own this" : "Not enough Honey Drops";
       return { ok: false, error: message, code: outcome.reason, balance: outcome.balance };
     }
-    return { ok: true, hash, paid: outcome.price, balance: outcome.balanceAfter, currency: "honey_drops" };
+    return {
+      ok: true,
+      hash,
+      paid: outcome.price,
+      balance: outcome.balanceAfter,
+      currency: "honey_drops",
+      // A free recipe is claimed, not bought: same success, said differently.
+      ...(outcome.free ? { free: true } : {}),
+    };
   }
 
   // ── POST /api/wallet/grant (admin) ──────────────────────────────────────────

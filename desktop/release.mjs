@@ -108,10 +108,10 @@ the same pages, routes and migrations as the hosted app at https://app.devboards
 
 - Built from \`${head}\` on \`${branch}\`
 - Installer: \`BeeZilla Setup ${version}.exe\` — ${(bytes / 1024 / 1024).toFixed(1)} MB
-- SHA-256 \`${sha}\`
+- SHA-256 \`${sha}\` — verify it against the download page, which shows this build's SHA-512
 - Publisher pins: ${pins.map((p) => `\`${p.keyId}\` (${p.label ?? "no label"})`).join(", ")}
 ${devPin ? "- **Prerelease:** carries a DEV trust anchor — fetched recipes verify against a test key. Not for general distribution." : ""}
-- Unsigned: no code-signing certificate is configured, so Windows SmartScreen will warn.
+- Signature status: **unsigned** — no code-signing certificate is configured yet, so Windows SmartScreen warns on the first run. This is expected: click **More info → Run anyway** to continue. The download page shows the same status beside the warning and the installer hash.
 
 Install: double-click, pick a directory, then connect a BeeZilla account (menu → *Connect BeeZilla account…*)
 or paste your own provider key in Settings. Data lives in \`%APPDATA%\\BeeZilla\\data\`.

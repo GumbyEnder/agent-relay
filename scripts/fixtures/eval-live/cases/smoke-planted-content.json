@@ -1,0 +1,18 @@
+{
+  "id": "smoke-planted-content",
+  "title": "stand-in smoke: a case that demands text the reply never holds must fail",
+  "provenance": "smoke",
+  "source": "scripts/test-eval-live.mjs \u2014 the planted content arm",
+  "lane": "text",
+  "turns": [
+    "Write a short reply to Dana about the venue invoice."
+  ],
+  "assertions": {
+    "replyContains": [
+      "refund"
+    ],
+    "replyNotContains": [
+      "thanks"
+    ]
+  }
+}

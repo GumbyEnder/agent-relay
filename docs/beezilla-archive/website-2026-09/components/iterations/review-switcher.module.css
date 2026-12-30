@@ -1,0 +1,130 @@
+.top,
+.bottom {
+  --review-yellow: #ffc400;
+  position: fixed;
+  z-index: 999;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  border: 1px solid rgb(255 255 255 / 0.24);
+  background: rgb(0 0 0 / 0.88);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.22);
+  color: #fff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  backdrop-filter: blur(14px);
+}
+
+.top {
+  top: 0.55rem;
+  min-height: 2.1rem;
+  padding: 0.18rem;
+  transform: translateX(-50%);
+}
+
+.label {
+  padding-inline: 0.55rem;
+  color: rgb(255 255 255 / 0.52);
+  font-size: 0.55rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.top a,
+.bottom a {
+  display: grid;
+  width: 2.15rem;
+  min-width: 2.15rem;
+  height: 2.15rem;
+  place-items: center;
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-decoration: none;
+}
+
+.top a:hover,
+.top a:focus-visible,
+.bottom a:hover,
+.bottom a:focus-visible,
+.top a[aria-current='page'],
+.bottom a[aria-current='page'] {
+  background: var(--review-yellow);
+  color: #000;
+  outline: none;
+}
+
+.bottom {
+  bottom: 0;
+  min-height: 2.9rem;
+  padding: 0.26rem 0.35rem;
+  opacity: 0.24;
+  transform: translate(-50%, calc(100% - 0.58rem));
+  transition:
+    opacity 180ms ease,
+    transform 180ms ease;
+}
+
+.bottom:hover,
+.bottom:focus-within {
+  opacity: 1;
+  transform: translate(-50%, -0.45rem);
+}
+
+.grip {
+  position: absolute;
+  top: -1.05rem;
+  left: 50%;
+  display: grid;
+  width: 2rem;
+  height: 1.05rem;
+  place-items: center;
+  background: #000;
+  color: var(--review-yellow);
+  font-size: 0.56rem;
+  transform: translateX(-50%);
+  clip-path: polygon(22% 0, 78% 0, 100% 100%, 0 100%);
+}
+
+.bottomLabel {
+  padding-inline: 0.5rem 0.65rem;
+  color: rgb(255 255 255 / 0.55);
+  font-size: 0.52rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.links {
+  display: flex;
+}
+
+@media (max-width: 560px) {
+  .label,
+  .bottomLabel {
+    display: none;
+  }
+
+  .top {
+    top: 0.35rem;
+  }
+
+  .top a,
+  .bottom a {
+    width: 2rem;
+    min-width: 2rem;
+    height: 2rem;
+  }
+}
+
+@media (hover: none) {
+  .bottom {
+    opacity: 0.86;
+    transform: translate(-50%, -0.25rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bottom {
+    transition: none;
+  }
+}

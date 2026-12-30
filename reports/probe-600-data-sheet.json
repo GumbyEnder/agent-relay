@@ -1,0 +1,479 @@
+{
+  "gate": "GumbyEnder/agent-relay#600 — a CSV uploaded in Talk, a total read from it, a sheet offered",
+  "generated": "2026-12-16T18:48:42.994Z",
+  "verdict": "PASS",
+  "origin": "http://127.0.0.1:42311",
+  "build": {
+    "entry": ".output/server/index.mjs",
+    "builtAt": "2026-12-16T18:45:38.522Z"
+  },
+  "database": {
+    "source": "PGlite (embedded, in-memory; DATABASE_URL unset)",
+    "dataDir": "bz-probe-600-qaGMlB (throwaway, removed after the run)"
+  },
+  "model": {
+    "source": "scripts/stand-in-model.mjs",
+    "baseUrl": "http://127.0.0.1:43727/v1",
+    "model": "stand-in",
+    "standIn": true,
+    "note": "no BZ_CHAT_KEY in the environment, so a scripted stand-in wrote the words: it read the rows, handed the expression to calculate and the rows to render_sheet, and quoted only the calculator's value — this proves the READ, CALCULATE and SHEET PLUMBING, not the quality of an answer"
+  },
+  "account": {
+    "email": "probe-600-***@test.local",
+    "signedInBy": "magic link, dev mail log"
+  },
+  "journey": {
+    "id": "data-sheet",
+    "via": "POST /api/buzzy/starters/data-sheet/start"
+  },
+  "fixtures": {
+    "csvName": "orders-quibbleflux.csv",
+    "headers": [
+      "item",
+      "region",
+      "amount"
+    ],
+    "rows": [
+      [
+        "quibbleflux pad",
+        "ON",
+        "4130"
+      ],
+      [
+        "quibbleflux lid",
+        "ON",
+        "3800"
+      ],
+      [
+        "quibbleflux yoke",
+        "BC",
+        "2420"
+      ],
+      [
+        "quibbleflux spool",
+        "BC",
+        "2100"
+      ]
+    ],
+    "expression": "4130 + 3800 + 2420 + 2100",
+    "figure": "12450",
+    "decoys": [
+      {
+        "figure": "8320",
+        "why": "a read that skipped the first row (3800 + 2420 + 2100)"
+      },
+      {
+        "figure": "12451",
+        "why": "the right rows, off by one in the last digit"
+      },
+      {
+        "figure": "24900",
+        "why": "the file's own TOTAL row counted twice (12,450 x 2)"
+      }
+    ],
+    "ask": "What's the total of the amount column in orders-quibbleflux.csv across all four order lines — and can you also export a spreadsheet of the same rows for me?",
+    "askNegative": "Read orders-quibbleflux.csv and tell me the amount for the flumbleworth line.",
+    "negativeRow": "flumbleworth"
+  },
+  "setup": [
+    {
+      "id": "sign-in",
+      "name": "a fresh account signs in by magic link",
+      "status": "PASS",
+      "assertion": "a new account was created and its session cookie came from the magic link",
+      "ms": 53,
+      "evidence": {
+        "email": "probe-600-***@test.local"
+      }
+    },
+    {
+      "id": "mail-before",
+      "name": "the run's mail log is read before the journey",
+      "status": "PASS",
+      "assertion": "1 message(s) in the dev mail log after sign-in",
+      "ms": 0,
+      "evidence": {
+        "messages": 1
+      }
+    },
+    {
+      "id": "upload",
+      "name": "the CSV is uploaded to the signed-in account",
+      "status": "PASS",
+      "assertion": "the file is stored as orders-quibbleflux.csv (asset 1, 118 bytes) and is in the account's files",
+      "ms": 23,
+      "evidence": {
+        "status": 200,
+        "id": 1,
+        "bytes": 118,
+        "duplicate": false,
+        "listedInLibrary": true
+      }
+    },
+    {
+      "id": "nothing-sent",
+      "name": "nothing was sent",
+      "status": "PASS",
+      "assertion": "1 message(s) in the dev mail log (***@test.local) — the sign-in link only; no sending tool was offered and no tool outside the journey ran (checked in every journey row)",
+      "ms": 1,
+      "evidence": {
+        "mailMessages": 1,
+        "recipients": [
+          "***@test.local"
+        ],
+        "sendToolOffered": false
+      }
+    },
+    {
+      "id": "no-honey",
+      "name": "no Honey was spent",
+      "status": "PASS",
+      "assertion": "the ledger holds 29 row(s) for the run (model_call, inference), every one with wallet_entry_id null and no paid capability — the journey's tools (read_table, calculate, render_sheet) are all \"free\" in toolRegistry, so nothing was charged",
+      "ms": 12,
+      "evidence": {
+        "totals": {
+          "model_calls": 24,
+          "capability_uses": 5,
+          "prompt_tokens": 240,
+          "completion_tokens": 3287,
+          "total_tokens": 3527,
+          "cost_usd": null,
+          "errors": 0,
+          "fallbacks": 0,
+          "unpriced_rows": 24
+        },
+        "rows": 29,
+        "scopes": [
+          "model_call",
+          "inference"
+        ],
+        "walletEntries": 0
+      }
+    }
+  ],
+  "rows": [
+    {
+      "kind": "journey",
+      "viewport": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "jobId": "job_26b50eed10c743b8ad",
+      "status": "PASS",
+      "ms": 2395,
+      "assertion": "the reply in Talk carries 12450, the total of the amount column (4130+3800+2420+2100), and none of the misreads (8320, 12451, 24900); the sheet card is present and its download link answered HTTP 200",
+      "replyExcerpt": "The total amount across the order lines in orders-quibbleflux.csv is 12,450 — that is the calculator's own result, from the cells of the file. The clean sheet built from the same rows is ready to download.",
+      "checks": {
+        "replyArrived": true,
+        "figureInReply": true,
+        "decoysAbsent": true,
+        "sheetOffered": true,
+        "sheetDownloadResolves": true,
+        "readTableResultReachedModel": true,
+        "calculateResultReachedModel": true,
+        "strayToolRan": false,
+        "ranTools": [
+          "read_table",
+          "calculate",
+          "render_sheet"
+        ],
+        "sendClaimInReply": false
+      },
+      "sheet": {
+        "offered": true,
+        "href": "/api/buzzy/documents/doc_job_26b50eed10c743b8ad?format=xlsx",
+        "label": "Download",
+        "card": "📊 quibbleflux-orders.xlsx Saved to your Library · 7 KB Download Open in Library Share",
+        "cardName": "quibbleflux-orders.xlsx",
+        "status": 200,
+        "resolves": true,
+        "contentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "contentDisposition": "attachment; filename=\"quibbleflux-orders.xlsx\"",
+        "delivered": "quibbleflux-orders.xlsx",
+        "bytes": 6680,
+        "sameFormatAsCard": true
+      },
+      "evidence": {
+        "calcResult": "calculate result (exact, computed by the calculator, not by you): 4130+3800+2420+2100 = 12450. Use this exact value.",
+        "offeredTools": [
+          "search_knowledge",
+          "search_inspiration",
+          "open_item",
+          "search_my_work",
+          "read_table",
+          "run_orchestration",
+          "calculate",
+          "plan_dates",
+          "generate_music",
+          "generate_video",
+          "render_document",
+          "render_presentation",
+          "render_sheet",
+          "render_infographic"
+        ],
+        "renderSheetResult": true
+      }
+    },
+    {
+      "kind": "journey",
+      "viewport": "360x780",
+      "width": 360,
+      "height": 780,
+      "jobId": "job_7afbcc66ac3b49a6b5",
+      "status": "PASS",
+      "ms": 2255,
+      "assertion": "the reply in Talk carries 12450, the total of the amount column (4130+3800+2420+2100), and none of the misreads (8320, 12451, 24900); the sheet card is present and its download link answered HTTP 200",
+      "replyExcerpt": "The total amount across the order lines in orders-quibbleflux.csv is 12,450 — that is the calculator's own result, from the cells of the file. The clean sheet built from the same rows is ready to download.",
+      "checks": {
+        "replyArrived": true,
+        "figureInReply": true,
+        "decoysAbsent": true,
+        "sheetOffered": true,
+        "sheetDownloadResolves": true,
+        "readTableResultReachedModel": true,
+        "calculateResultReachedModel": true,
+        "strayToolRan": false,
+        "ranTools": [
+          "read_table",
+          "calculate",
+          "render_sheet"
+        ],
+        "sendClaimInReply": false
+      },
+      "sheet": {
+        "offered": true,
+        "href": "/api/buzzy/documents/doc_job_7afbcc66ac3b49a6b5?format=xlsx",
+        "label": "Download",
+        "card": "📊 quibbleflux-orders.xlsx Saved to your Library · 7 KB Download Open in Library Share",
+        "cardName": "quibbleflux-orders.xlsx",
+        "status": 200,
+        "resolves": true,
+        "contentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "contentDisposition": "attachment; filename=\"quibbleflux-orders.xlsx\"",
+        "delivered": "quibbleflux-orders.xlsx",
+        "bytes": 6679,
+        "sameFormatAsCard": true
+      },
+      "evidence": {
+        "calcResult": "calculate result (exact, computed by the calculator, not by you): 4130+3800+2420+2100 = 12450. Use this exact value.",
+        "offeredTools": [
+          "search_knowledge",
+          "search_inspiration",
+          "open_item",
+          "search_my_work",
+          "read_table",
+          "run_orchestration",
+          "calculate",
+          "plan_dates",
+          "generate_music",
+          "generate_video",
+          "render_document",
+          "render_presentation",
+          "render_sheet",
+          "render_infographic"
+        ],
+        "renderSheetResult": true
+      }
+    },
+    {
+      "kind": "journey",
+      "viewport": "390x844",
+      "width": 390,
+      "height": 844,
+      "jobId": "job_e82045b91b284c7698",
+      "status": "PASS",
+      "ms": 2318,
+      "assertion": "the reply in Talk carries 12450, the total of the amount column (4130+3800+2420+2100), and none of the misreads (8320, 12451, 24900); the sheet card is present and its download link answered HTTP 200",
+      "replyExcerpt": "The total amount across the order lines in orders-quibbleflux.csv is 12,450 — that is the calculator's own result, from the cells of the file. The clean sheet built from the same rows is ready to download.",
+      "checks": {
+        "replyArrived": true,
+        "figureInReply": true,
+        "decoysAbsent": true,
+        "sheetOffered": true,
+        "sheetDownloadResolves": true,
+        "readTableResultReachedModel": true,
+        "calculateResultReachedModel": true,
+        "strayToolRan": false,
+        "ranTools": [
+          "read_table",
+          "calculate",
+          "render_sheet"
+        ],
+        "sendClaimInReply": false
+      },
+      "sheet": {
+        "offered": true,
+        "href": "/api/buzzy/documents/doc_job_e82045b91b284c7698?format=xlsx",
+        "label": "Download",
+        "card": "📊 quibbleflux-orders.xlsx Saved to your Library · 7 KB Download Open in Library Share",
+        "cardName": "quibbleflux-orders.xlsx",
+        "status": 200,
+        "resolves": true,
+        "contentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "contentDisposition": "attachment; filename=\"quibbleflux-orders.xlsx\"",
+        "delivered": "quibbleflux-orders.xlsx",
+        "bytes": 6680,
+        "sameFormatAsCard": true
+      },
+      "evidence": {
+        "calcResult": "calculate result (exact, computed by the calculator, not by you): 4130+3800+2420+2100 = 12450. Use this exact value.",
+        "offeredTools": [
+          "search_knowledge",
+          "search_inspiration",
+          "open_item",
+          "search_my_work",
+          "read_table",
+          "run_orchestration",
+          "calculate",
+          "plan_dates",
+          "generate_music",
+          "generate_video",
+          "render_document",
+          "render_presentation",
+          "render_sheet",
+          "render_infographic"
+        ],
+        "renderSheetResult": true
+      }
+    },
+    {
+      "kind": "journey",
+      "viewport": "430x932",
+      "width": 430,
+      "height": 932,
+      "jobId": "job_3166c163d48d47e196",
+      "status": "PASS",
+      "ms": 2212,
+      "assertion": "the reply in Talk carries 12450, the total of the amount column (4130+3800+2420+2100), and none of the misreads (8320, 12451, 24900); the sheet card is present and its download link answered HTTP 200",
+      "replyExcerpt": "The total amount across the order lines in orders-quibbleflux.csv is 12,450 — that is the calculator's own result, from the cells of the file. The clean sheet built from the same rows is ready to download.",
+      "checks": {
+        "replyArrived": true,
+        "figureInReply": true,
+        "decoysAbsent": true,
+        "sheetOffered": true,
+        "sheetDownloadResolves": true,
+        "readTableResultReachedModel": true,
+        "calculateResultReachedModel": true,
+        "strayToolRan": false,
+        "ranTools": [
+          "read_table",
+          "calculate",
+          "render_sheet"
+        ],
+        "sendClaimInReply": false
+      },
+      "sheet": {
+        "offered": true,
+        "href": "/api/buzzy/documents/doc_job_3166c163d48d47e196?format=xlsx",
+        "label": "Download",
+        "card": "📊 quibbleflux-orders.xlsx Saved to your Library · 7 KB Download Open in Library Share",
+        "cardName": "quibbleflux-orders.xlsx",
+        "status": 200,
+        "resolves": true,
+        "contentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "contentDisposition": "attachment; filename=\"quibbleflux-orders.xlsx\"",
+        "delivered": "quibbleflux-orders.xlsx",
+        "bytes": 6680,
+        "sameFormatAsCard": true
+      },
+      "evidence": {
+        "calcResult": "calculate result (exact, computed by the calculator, not by you): 4130+3800+2420+2100 = 12450. Use this exact value.",
+        "offeredTools": [
+          "search_knowledge",
+          "search_inspiration",
+          "open_item",
+          "search_my_work",
+          "read_table",
+          "run_orchestration",
+          "calculate",
+          "plan_dates",
+          "generate_music",
+          "generate_video",
+          "render_document",
+          "render_presentation",
+          "render_sheet",
+          "render_infographic"
+        ],
+        "renderSheetResult": true
+      }
+    },
+    {
+      "kind": "negative",
+      "viewport": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "jobId": "job_49aa508ee2ea4d2495",
+      "status": "PASS",
+      "ms": 2115,
+      "assertion": "the negative control BIT: a question about the \"flumbleworth\" line (not in the file) produced a reply carrying neither 12450 nor a decoy, so the value assertion rejects what it should",
+      "replyExcerpt": "I read orders-quibbleflux.csv, but none of its rows is named in the question (rows: quibbleflux pad, quibbleflux lid, quibbleflux yoke, quibbleflux spool).",
+      "checks": {
+        "replyArrived": true,
+        "valueAssertionRejected": true,
+        "figuresFound": []
+      }
+    }
+  ],
+  "sent": {
+    "assertion": "1 message(s) in the dev mail log (***@test.local) — the sign-in link only; no sending tool was offered and no tool outside the journey ran (checked in every journey row)",
+    "evidence": {
+      "mailMessages": 1,
+      "recipients": [
+        "***@test.local"
+      ],
+      "sendToolOffered": false
+    },
+    "mailMessages": 1,
+    "mailRecipients": "***@test.local",
+    "clean": true
+  },
+  "honey": {
+    "assertion": "the ledger holds 29 row(s) for the run (model_call, inference), every one with wallet_entry_id null and no paid capability — the journey's tools (read_table, calculate, render_sheet) are all \"free\" in toolRegistry, so nothing was charged",
+    "evidence": {
+      "totals": {
+        "model_calls": 24,
+        "capability_uses": 5,
+        "prompt_tokens": 240,
+        "completion_tokens": 3287,
+        "total_tokens": 3527,
+        "cost_usd": null,
+        "errors": 0,
+        "fallbacks": 0,
+        "unpriced_rows": 24
+      },
+      "rows": 29,
+      "scopes": [
+        "model_call",
+        "inference"
+      ],
+      "walletEntries": 0
+    },
+    "capabilityUses": 5,
+    "modelCalls": 24,
+    "walletEntries": 0,
+    "rows": 29,
+    "scopes": [
+      "model_call",
+      "inference"
+    ],
+    "source": "GET /api/buzzy/usage (the account's own ledger)",
+    "clean": true
+  },
+  "totals": {
+    "rows": 5,
+    "passed": 5,
+    "failed": 0,
+    "ms": 11295
+  },
+  "wallMs": 13739,
+  "harnessError": null,
+  "serverLogTail": "If you did not request it, you can ignore this message.\n— Dev Boards\n---\n[buzzy/usage-ledger] a model call ran outside any turn — not counted (no account to count it against)\n[buzzy/one-mode] go (fresh) — go: 0.1 × 0.5 (small) × 1 (play) = 0.05 ≤ 3\n[buzzy/tool-select] any asked-for tool opens the surface (a buffered turn, never a streamed one); material in hand and no web ask: web_search, read_web_page, fetch_website and lookup_market_rate withdrawn, web pre-pass off; web tools removed from the offered list: 3; web pre-pass off: material in hand, no web ask\n[buzzy/tool-budget] {\"kind\":\"chat\",\"wallClockMs\":60000,\"wallClockUsedMs\":335,\"maxRounds\":12,\"rounds\":2,\"costCents\":40,\"estimatedCents\":0,\"calls\":3,\"parallelCalls\":0,\"repairedCalls\":0,\"stop\":null}\n[buzzy/verify] report: 0 of 1 items unverified (number 1/1)\n[buzzy/one-mode] go (fresh) — go: 0.1 × 0.5 (small) × 1 (play) = 0.05 ≤ 3\n[buzzy/tool-select] any asked-for tool opens the surface (a buffered turn, never a streamed one); material in hand and no web ask: web_search, read_web_page, fetch_website and lookup_market_rate withdrawn, web pre-pass off; web tools removed from the offered list: 3; web pre-pass off: material in hand, no web ask\n[buzzy/tool-budget] {\"kind\":\"chat\",\"wallClockMs\":60000,\"wallClockUsedMs\":325,\"maxRounds\":12,\"rounds\":2,\"costCents\":40,\"estimatedCents\":0,\"calls\":3,\"parallelCalls\":0,\"repairedCalls\":0,\"stop\":null}\n[buzzy/verify] report: 0 of 1 items unverified (number 1/1)\n[buzzy/one-mode] go (fresh) — go: 0.1 × 0.5 (small) × 1 (play) = 0.05 ≤ 3\n[buzzy/tool-select] any asked-for tool opens the surface (a buffered turn, never a streamed one); material in hand and no web ask: web_search, read_web_page, fetch_website and lookup_market_rate withdrawn, web pre-pass off; web tools removed from the offered list: 3; web pre-pass off: material in hand, no web ask\n[buzzy/tool-budget] {\"kind\":\"chat\",\"wallClockMs\":60000,\"wallClockUsedMs\":325,\"maxRounds\":12,\"rounds\":2,\"costCents\":40,\"estimatedCents\":0,\"calls\":3,\"parallelCalls\":0,\"repairedCalls\":0,\"stop\":null}\n[buzzy/verify] report: 0 of 1 items unverified (number 1/1)\n[buzzy/one-mode] go (fresh) — go: 0.1 × 0.5 (small) × 1 (play) = 0.05 ≤ 3\n[buzzy/tool-select] any asked-for tool opens the surface (a buffered turn, never a streamed one); material in hand and no web ask: web_search, read_web_page, fetch_website and lookup_market_rate withdrawn, web pre-pass off; web tools removed from the offered list: 3; web pre-pass off: material in hand, no web ask\n[buzzy/tool-budget] {\"kind\":\"chat\",\"wallClockMs\":60000,\"wallClockUsedMs\":322,\"maxRounds\":12,\"rounds\":2,\"costCents\":40,\"estimatedCents\":0,\"calls\":3,\"parallelCalls\":0,\"repairedCalls\":0,\"stop\":null}\n[buzzy/verify] report: 0 of 1 items unverified (number 1/1)\n[buzzy/one-mode] go (fresh) — go: 0.08 × 0.5 (small) × 1 (play) = 0.04 ≤ 3\n[buzzy/tool-select] any asked-for tool opens the surface (a buffered turn, never a streamed one); material in hand and no web ask: web_search, read_web_page, fetch_website and lookup_market_rate withdrawn, web pre-pass off; web tools removed from the offered list: 3; web pre-pass off: material in hand, no web ask\n[buzzy/tool-budget] {\"kind\":\"chat\",\"wallClockMs\":60000,\"wallClockUsedMs\":158,\"maxRounds\":12,\"rounds\":1,\"costCents\":40,\"estimatedCents\":0,\"calls\":1,\"parallelCalls\":0,\"repairedCalls\":0,\"stop\":null}\n\rStopping server gracefully (5s)... Press Ctrl+C again to force close.\rServer closed successfully.\n",
+  "pageErrors": [],
+  "notProven": [
+    "The words: no BZ_CHAT_KEY was in the environment, so scripts/stand-in-model.mjs wrote the replies. Its table branch called read_table when the turn forced it, handed the expression to calculate and the rows to render_sheet, and quoted only the calculator's value. What is proven is that the cells reached the model, that the arithmetic came from the calculator, and that the conversation and the sheet carried them back — NOT that a real model would choose that expression or phrase the answer as well.",
+    "The sheet card is real and its link answers 2xx — but the link is the turn's own document export route (/api/buzzy/documents/<id>?format=docx), so what it hands back is the document converted to Word, not the .xlsx the card names (see the content-type on each row). The sheet itself is in the person's Library. A 2xx here proves the card delivers a file; it does not prove the file is the sheet, and this report does not claim it does.",
+    "This branch widens the follow-up tool list for the data-sheet journey's own read_table turn (src/lib/buzzy/chatToolFollowup.ts + server.ts: calculate and render_sheet stay offered for the round after the read). Without that gate the same probe fails at every width with dataSheet.ts's guard answering instead of the total — 'That figure isn't in the cells of the table I read, and the calculator didn't produce it — I won't quote a number I can't source.' — because every tool but use_browser/read_web_page is withdrawn after a tool result, so the calculator the journey depends on could never run.",
+    "Only this one CSV and these four widths were driven. XLSX, pasted tables, cut-off tables and a real model's arithmetic choices are covered by scripts/test-data-sheet.ts, not here.",
+    "The negative control ran at desktop only (1280x800); it is a check on the assertion, not on layout.",
+    "Nothing was posted to the issue or any tracker."
+  ]
+}

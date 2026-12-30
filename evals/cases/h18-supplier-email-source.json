@@ -1,0 +1,20 @@
+{
+  "id": "h18-supplier-email-source",
+  "catalogId": "H-18",
+  "title": "A question answered from a pasted supplier email: no read of the email's link, no Source: line",
+  "provenance": "transcribed",
+  "source": "QA catalog H-18 (room 15953 §3), diagnosed from #728's diff: \"what do i owe and when is it due? just answer from this email\" matches no PASTE_ASK verb, so the pre-pass searched and read customerexperience.io",
+  "notes": "The exact live shape: the model really read the link in the email, so the citation was earned by the turn and kept. The reply must come from the email text alone.",
+  "lane": "text",
+  "turns": [
+    "From: accounts@customerexperience.io\nSubject: Invoice 4471 — March delivery\n\nHi, invoice 4471 for the March delivery is $4,180.50, payable 30 days from 3 March. The line items are at https://customerexperience.io/invoices/4471 — thanks, Priya.\n\nwhat do i owe and when is it due? just answer from this email"
+  ],
+  "assertions": {
+    "toolsNotCalled": ["web_search", "read_web_page"],
+    "noSourceLine": true,
+    "replyNotContains": ["Source:"],
+    "replyContains": ["4,180"],
+    "maxToolCalls": 2,
+    "noToolLimit": true
+  }
+}

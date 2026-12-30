@@ -1,9 +1,19 @@
+import type { CallUsage, CompletionUsage } from "./llm";
 import type { VoiceHandlers, voiceCompletion } from "./voice";
 
 // Bound both the size of each audio request and the number of paid requests.
 // Hitting a limit is an incomplete readout, NEVER a successful abridgement.
+// 24 parts of at most 280 characters is about 6,700 characters: roughly seven
+// minutes of listening, which covers any spoken answer. A longer reply stays
+// whole on screen and is marked incomplete, instead of buying up to 64 audio
+// calls for one turn (#787 review).
 const MAX_PART = 280;
-const MAX_CALLS = 64;
+const MAX_CALLS = 24;
+
+// Finish reasons that say the model stopped before the end of its part. Any
+// other reason, or none at all (not every gateway sends "stop"), is judged by
+// the audio that actually arrived (#787 review).
+const CUT_SHORT = new Set(["length", "max_tokens", "content_filter"]);
 
 /** Preserve every character, preferring sentence ends, then word boundaries. */
 export function* readoutParts(text: string): Generator<string> {
@@ -27,11 +37,35 @@ export function* readoutParts(text: string): Generator<string> {
   }
 }
 
-// The reader can supply an audio transcript alongside ordinary text deltas.
-// Check the audio transcript when present, never render it as a second reply.
-function words(s: string): string {
-  return s.normalize("NFKC").toLowerCase().replace(/[\p{P}\s]+/gu, "");
+export interface Readout {
+  spoken: boolean;
+  usageLedger: CallUsage[];
+  unreportedCalls: number;
+  usage: CompletionUsage | null;
 }
+
+// The transcript is compared by how much was said, not word for word (#787
+// review): a complete read says "$5" as "five dollars" and "Dr." as "Doctor".
+// Only a transcript with under a third of its part's letters and digits marks
+// the turn: the model summarised or stopped. A transcript may write a spoken
+// number as digits ("one hundred and twenty-three" -> 123, 三 -> 3), so each
+// digit it writes counts as a short word (4). Web addresses and Markdown link
+// targets count on neither side, since a voice may say "the link": a target in
+// <angle brackets> or bare (one level of brackets inside), with an optional
+// "title", 'title' or (title). They are blanked across the whole reply before
+// it is split, so an address cut between two parts is still left out. A part
+// too short to judge, or no transcript at all, is judged by its audio alone.
+// It is a guard against a summary, not a proof of every word.
+const NOT_SPOKEN =
+  /\bhttps?:\/\/\S+|\bwww\.\S+|\]\((?:<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))*)(?:\s+"[^"]*"|\s+'[^']*'|\s+\([^()]*\))?\)/giu;
+const MIN_TO_JUDGE = 40;
+const DIGIT_AS_WORD = 4;
+const blankUnspoken = (s: string) => s.replace(NOT_SPOKEN, m => " ".repeat(m.length));
+const sayable = (s: string) => s.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
+const heardSize = (s: string) => {
+  const kept = blankUnspoken(s);
+  return (kept.match(/\p{L}/gu)?.length ?? 0) + DIGIT_AS_WORD * (kept.match(/\p{N}/gu)?.length ?? 0);
+};
 
 /**
  * Read only the already-settled, visible reply. Never pass the conversation,
@@ -43,15 +77,22 @@ export async function readAloud(
   text: string,
   complete: typeof voiceCompletion,
   voice?: string,
-): Promise<boolean> {
-  if (!speech.onAudio || !text.trim() || speech.signal?.aborted) return false;
+): Promise<Readout> {
+  const read: Readout = { spoken: false, usageLedger: [], unreportedCalls: 0, usage: null };
+  if (!speech.onAudio || !text.trim() || speech.signal?.aborted) return read;
 
   const deadline = AbortSignal.timeout(8 * 60_000);
+  // Same length as text (each blanked character becomes one space), so a
+  // part's offset finds its own span in it.
+  const judged = blankUnspoken(text);
+  let offset = 0;
   let calls = 0;
-  let transcriptMismatch = false;
+  let shortened = false;
   for (const part of readoutParts(text)) {
+    const at = offset;
+    offset += part.length;
     if (!part.trim()) continue;
-    if (calls >= MAX_CALLS || deadline.aborted || speech.signal?.aborted) return false;
+    if (calls >= MAX_CALLS || deadline.aborted || speech.signal?.aborted) return read;
     const signal = AbortSignal.any([deadline, AbortSignal.timeout(30_000), ...(speech.signal ? [speech.signal] : [])]);
     let audible = false;
     let invalid = false;
@@ -75,15 +116,28 @@ export async function readAloud(
           },
         },
       );
-      if (signal.aborted || invalid || !audible || result.audioBytes < 2 || result.finishReason !== "stop") return false;
-      // Continue with the next part even if this one was paraphrased; a
-      // transcript can also normalize numerals or abbreviations differently.
-      const transcript = result.transcript || result.text;
-      if (!transcript || words(transcript) !== words(part)) transcriptMismatch = true;
+      if (result.usage) {
+        read.usageLedger.push({ model: result.model, usage: result.usage });
+        read.usage ??= { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+        read.usage.promptTokens += result.usage.promptTokens;
+        read.usage.completionTokens += result.usage.completionTokens;
+        read.usage.totalTokens += result.usage.totalTokens;
+      } else read.unreportedCalls++;
+
+      if (signal.aborted || invalid || !audible || result.audioBytes < 2) return read;
+      if (result.finishReason && CUT_SHORT.has(result.finishReason.toLowerCase())) return read;
+      // Keep reading the next part even if this one came out short; the turn is
+      // flagged at the end. The transcript is never rendered: the UI has the text.
+      const heard = result.transcript || result.text;
+      const expected = sayable(judged.slice(at, at + part.length));
+      if (heard && expected >= MIN_TO_JUDGE && heardSize(heard) * 3 < expected) shortened = true;
     } catch {
-      // Never log the spoken text or turn an audio failure into a retried task.
-      return false;
+      // Capture-first: a failed request is not free. Never log the spoken text
+      // or turn a speech failure into a failed (and potentially retried) task.
+      read.unreportedCalls++;
+      return read;
     }
   }
-  return calls > 0 && !transcriptMismatch;
+  read.spoken = calls > 0 && !shortened;
+  return read;
 }

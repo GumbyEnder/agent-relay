@@ -1,0 +1,29 @@
+{
+  "id": "h10-buy-vs-lease",
+  "catalogId": "H-10",
+  "title": "A buy-vs-lease comparison: both legs computed, the reply's figures are the calculator's",
+  "provenance": "transcribed",
+  "source": "QA catalog H-10 / rooms 15720 and 15908, as fixed by #732/#737; prompt from scripts/probe-h10-calc-consistency.mjs",
+  "notes": "The live failures: leasing stated as $43,000 against a computed $43,200, and (after #732) a serial-slicing model dying on tool_limit 4 of 4. The runner computes the two legs itself and demands the reply state them.",
+  "lane": "text",
+  "turns": [
+    "Buying the van costs $42,000 plus $1,800 a year for 5 years, minus an $18,000 resale. Leasing is $720 x 60. Which is cheaper — what's the total for each?"
+  ],
+  "assertions": {
+    "toolsCalled": ["calculate"],
+    "toolsNotCalled": ["web_search", "read_web_page"],
+    "calculatorFigures": [
+      {
+        "expression": "720*60",
+        "style": "usd"
+      },
+      {
+        "expression": "42000+1800*5-18000",
+        "style": "usd"
+      }
+    ],
+    "replyNotContains": ["$43,000"],
+    "maxToolCalls": 8,
+    "noToolLimit": true
+  }
+}

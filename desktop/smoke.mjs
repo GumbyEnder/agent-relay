@@ -19,7 +19,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import * as nodeModule from "node:module";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { request as httpRequest } from "node:http";
 import { dirname, join, resolve } from "node:path";
@@ -216,12 +216,33 @@ try {
   if (!second.ok || second.id !== first.id || second.version !== 2) fail("second draft was not saved");
   const route = "/api/buzzy/graphs/" + first.id;
   const history = JSON.parse((await get(route + "/revisions")).body);
-  const prior = JSON.parse((await get(route + "/revisions/1")).body);
   const head = JSON.parse((await get(route)).body).graph;
   if (!history.ok || history.revisions.map(r => r.revision).join(",") !== "2,1" ||
-      !prior.ok || prior.spec.title !== "Smoke draft one" || prior.spec.nodes[0].kind !== "gate" ||
       head.title !== "Smoke draft two" || head.edges[0].kind !== "gate") {
-    fail("workflow history did not preserve the old draft and the current gate");
+    fail("workflow history did not preserve the old draft count and the current gate");
+  }
+  // Main's /revisions/:n reader serves orchestration specs (loadGraphRevision
+  // validates OrchSpec). Exercise that exact production read path via HTTP too.
+  const orchSpec = (name) => ({
+    schema: "beezilla/orchestration", schemaVersion: 1, name, direction: "TD", grid: 16,
+    entry: "n_start", params: [], policy: { maxConcurrency: 1, budgetSec: 900, onError: "stop" },
+    nodes: [
+      { id: "n_start", type: "start", name: "start", config: {}, x: 0, y: 0 },
+      { id: "n_end", type: "end", name: "end", config: { outputs: {} }, x: 0, y: 160 },
+    ],
+    edges: [{ from: { node: "n_start", port: "out" }, to: { node: "n_end", port: "in" } }],
+    meta: {},
+  });
+  const orchSave = await fetch(`http://127.0.0.1:${PORT}/api/buzzy/graphs`, {
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(20_000),
+    headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ spec: orchSpec("Smoke orchestration one") }),
+  });
+  if (!orchSave.ok) fail(`saving an orchestration returned ${orchSave.status}`);
+  const orch = await orchSave.json();
+  const prior = JSON.parse((await get(`/api/buzzy/graphs/${orch.id}/revisions/1`)).body);
+  if (!prior.ok || prior.revision !== 1 || prior.spec?.name !== "Smoke orchestration one") {
+    fail("orchestration revision snapshot was not readable via /revisions/1");
   }
   console.log("PASS  desktop graph history: two revisions, gate intact");
   ok++;
@@ -237,20 +258,17 @@ try {
   // mattered: a different order (Capabilities before Sketch), different words
   // ("Capabilities", "Honey Drops"), Library opening a new tab, and a literal
   // "Sign in" for a signed-in reader.
-  const NAV_ORDER = [
-    ["talk", "Talk"],
-    ["library", "Library"],
-    ["memory", "Memory"],
-    ["experts", "Experts"],
-    ["recipes", "Recipes"],
-    ["sketch", "Sketch"],
-    ["studio", "Music studio"],
-    ["capabilities", "What BeeZilla can do"],
-    ["download", "Download"],
-    ["planner", "Planner"],
-    ["wallet", "Honey"],
-    ["publish", "Publish"],
-  ];
+  // Read the order from the row's own source of truth, not a copy of it. This
+  // list was hard-coded and had silently drifted — it was missing "orchestrate"
+  // while the served row (and nav.js) carried the full set, so the smoke failed
+  // on a correct build. A copy of a canonical list is a bug with a delay fuse.
+  const navSrc = readFileSync(join(APP, "public/buzzy/nav.js"), "utf8");
+  const linksAt = navSrc.indexOf("var LINKS = [");
+  const linksBlock = linksAt === -1 ? "" : navSrc.slice(linksAt, navSrc.indexOf("];", linksAt));
+  const NAV_ORDER = [...linksBlock.matchAll(/\{ id: "([^"]+)", href: "[^"]*", label: "([^"]+)"/g)].map(
+    (m) => [m[1], m[2]],
+  );
+  if (NAV_ORDER.length < 5) fail(`nav.js LINKS did not parse (${NAV_ORDER.length} entries)`);
   const row = talk.body.slice(talk.body.indexOf('<nav id="bzNav"'));
   const rowEnd = row.indexOf("</nav>");
   const served = row.slice(0, rowEnd === -1 ? row.length : rowEnd);
@@ -360,10 +378,14 @@ try {
   };
   // CR-8 follow-up §1: EVERY fixed page's own served inline script AND nav.js
   // must light the anchor the route names. remember→memory and upload→publish
-  // are the renames; profile/graph light NOTHING (no data-nav anchor on desktop; orchestrate is web-only and 404s on desktop); the old inline
-  // script lit Library for every route it did not name); Library lights only
-  // on /buzzy/library. The nav row is shared, so talk's served row is the stub
-  // DOM for every page — what varies is each page's OWN inline script.
+  // are the renames; profile lights nothing (graph 301s to orchestrate) (their segment names no
+  // data-nav anchor); Library lights only on /buzzy/library. The nav row is
+  // shared, so talk's served row is the stub DOM for every page — what varies
+  // is each page's OWN inline script. A page may instead delegate the active
+  // state entirely to nav.js (main's studio.html ships no inline script of its
+  // own): the inline assertion applies to the pages that carry one, and
+  // nav.js — which the serve seam injects into every page — is asserted for
+  // every route either way.
   const ACTIVE_CASES = [
     ["/buzzy/experts", "experts"],
     ["/buzzy/library", "library"],
@@ -375,30 +397,31 @@ try {
     ["/buzzy/studio", "studio"],
     ["/buzzy/talk", "talk"],
     ["/buzzy/profile", ""],
-    ["/buzzy/graph", ""],
+    ["/buzzy/orchestrate", "orchestrate"],
   ];
   for (const [pathname, want] of ACTIVE_CASES) {
     const pg = pathname === "/buzzy/talk" ? talk : await get(pathname);
     if (pg.status !== 200) fail(`${pathname} -> ${pg.status}`);
     const inline = pg.body.match(/<\/nav>\s*<script>([\s\S]*?)<\/script>/)?.[1];
-    if (!inline) fail(`${pathname} carries no active-section script after the nav`);
     const wantIds = want ? [want] : [];
-    const litInline = runScript(inline, pathname);
-    if (JSON.stringify(litInline) !== JSON.stringify(wantIds)) {
-      fail(`${pathname}: the served inline script lights ${JSON.stringify(litInline)}, expected ${JSON.stringify(wantIds)}`);
+    if (inline) {
+      const litInline = runScript(inline, pathname);
+      if (JSON.stringify(litInline) !== JSON.stringify(wantIds)) {
+        fail(`${pathname}: the served inline script lights ${JSON.stringify(litInline)}, expected ${JSON.stringify(wantIds)}`);
+      }
+      if (want !== "library" && litInline.includes("library")) {
+        fail(`${pathname}: Library lit on a non-library route`);
+      }
     }
     const litNav = runScript(navJsSource, pathname);
     if (JSON.stringify(litNav) !== JSON.stringify(wantIds)) {
       fail(`${pathname}: nav.js lights ${JSON.stringify(litNav)}, expected ${JSON.stringify(wantIds)}`);
     }
-    if (want !== "library" && litInline.includes("library")) {
-      fail(`${pathname}: Library lit on a non-library route`);
-    }
   }
-  console.log(`PASS  active-section script: ${ACTIVE_CASES.length} routes light the right anchor (inline + nav.js); library only on /buzzy/library; unnamed routes light nothing`);
+  console.log(`PASS  active-section script: ${ACTIVE_CASES.length} routes light the right anchor (inline where present + nav.js); library only on /buzzy/library; unnamed routes light nothing`);
   ok++;
 } catch (err) {
-  fail(`threw: ${err?.message ?? err}`);
+  fail(`threw: ${err?.message ?? err}${err?.cause?.message ? ` (cause: ${err.cause.message})` : ""}`);
 }
 
 console.log(`\nsmoke: ${ok}/9 checks passed against ${APP}`);

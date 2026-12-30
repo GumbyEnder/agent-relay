@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title description">
+  <title id="title">The Journey</title>
+  <desc id="description">An abstract black-to-white transition joined by a yellow hexagonal signal path.</desc>
+  <rect width="1200" height="630" fill="#FFFFFF"/>
+  <path d="M0 0H610V630H0Z" fill="#000000"/>
+  <path d="M570 0H650L610 96L662 190L602 315L668 438L610 534L650 630H570L526 534L578 438L518 315L574 190L530 96Z" fill="#FFC400"/>
+  <g fill="none" stroke="#FFFFFF" stroke-opacity=".18" stroke-width="2">
+    <path d="M-35 118L55 66L145 118L235 66L325 118L415 66L505 118"/>
+    <path d="M-35 206L55 154L145 206L235 154L325 206L415 154L505 206"/>
+    <path d="M-35 490L55 438L145 490L235 438L325 490L415 438L505 490"/>
+    <path d="M-35 578L55 526L145 578L235 526L325 578L415 526L505 578"/>
+  </g>
+  <g fill="none" stroke="#000000" stroke-opacity=".16" stroke-width="2">
+    <path d="M742 128H886L928 86H1128"/>
+    <path d="M742 502H842L902 442H1128"/>
+  </g>
+  <g fill="#FFC400" stroke="#000000" stroke-width="3">
+    <path d="M706 315L746 246H826L866 315L826 384H746Z"/>
+    <path d="M923 315L953 263H1013L1043 315L1013 367H953Z"/>
+    <circle cx="886" cy="128" r="7"/>
+    <circle cx="842" cy="502" r="7"/>
+  </g>
+</svg>

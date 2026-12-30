@@ -227,6 +227,42 @@ pin(
     /upload[\s\S]*CHANNEL_TAG,\s*manifest,\s*"--clobber"/.test(releaseSource),
 );
 
+// ── #969's honesty rules, reconciled with #962's state ownership ──────────
+// The merged main.mjs keeps #962's model — each check's own result is the sole
+// writer of available/checkedAt (pinned above), and the check-phase events only
+// log — and layers #969 on top: the pure guard consult, the manual menu that
+// says when a check FAILED, and download failures that are reported instead of
+// swallowed. Main's older pin for "update-not-available stamps checkedAt in
+// main.mjs" no longer describes the structure (the event only logs there; the
+// check's own result stamps it), so the producer half is pinned above and the
+// guard module's transition is pinned here.
+const guardSource = readFileSync(new URL("../desktop/update-guard.mjs", import.meta.url), "utf8");
+pin(
+  "main.mjs consults the update guard before installing the updater (#969: packaged-only, BZ_DISABLE_UPDATES, BZ_RUNTIME=local off unless BZ_ENABLE_UPDATES=1)",
+  /import \{[^}]*updateGuard[^}]*\} from "\.\/update-guard\.mjs"/.test(mainSource) &&
+    /updateGuard\(\{ isPackaged: app\.isPackaged \}\)/.test(mainSource),
+);
+pin(
+  "the manual 'Check for Updates…' entry exists and asks before downloading (#289/#969)",
+  /label: "Check for Updates…"/.test(mainSource) && /buttons: \["Download", "Later"\]/.test(mainSource),
+);
+pin(
+  "a failed manual check says so even after an earlier check found an update (#969)",
+  /message: "Could not check for updates\."/.test(mainSource) && /manualCheckOutcome\(/.test(mainSource),
+);
+pin(
+  "a failed download is reported, never swallowed (#969/#785)",
+  /message: "The update download failed\."/.test(mainSource) && /downloadUpdate\(\)\.catch/.test(mainSource),
+);
+pin(
+  "#962's late-event guard survives the merge: the 25 s bound and the late-epoch label are both in main.mjs",
+  /no answer within 25 s/.test(mainSource) && /25_000/.test(mainSource) && /updateCheckLateEpoch/.test(mainSource),
+);
+pin(
+  "update-guard.mjs is the pure state machine behind the guard (#969 review): a clean answer clears the stale error and stamps checkedAt",
+  /"update-not-available"\s*:\s*return \{ \.\.\.state, available: null, error: null, checkedAt:/.test(guardSource),
+);
+
 // The module must not reach for anything at load time — that is what keeps it
 // usable from a plain page and a plain test alike.
 const exported = Object.keys(loaded);

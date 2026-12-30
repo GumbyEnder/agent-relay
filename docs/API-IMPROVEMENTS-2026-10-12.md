@@ -85,7 +85,7 @@ Full six-lens review (multi-tenancy, trust, agent experience, reliability, brand
 - 9605 F7 self-serve agent key wizard (p1)
 - 9607 F9 ar_events retention (p1)
 - 9604 F5 operator digest (p2)
-- 9606 F8 per-board lock sharding (p2)
+- 9606 F8 per-board lock sharding (p2) — **measured and rejected in #226**: the locked verbs (`heartbeatMission`, `escalateMission`) write global rows, so per-board keying bought nothing measurable and could trade a lost update for it. Do not re-open without new measurements.
 - 9608 F13 OpenAPI leak test (p3)
 
 **No finding:** webhook signature verification (timing-safe, fail-closed), operator caps — F12 clean.

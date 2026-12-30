@@ -8,7 +8,7 @@
  *  2. Accepting with the WRONG signed-in account is refused (403 wrong_account).
  *  3. Accepting with the invited account binds it and activates membership.
  *  4. A second use of the same invitation is refused (single-use).
- *  5. The member's scope resolves to the OWNER's account and sees the owner's
+ *  5. Explicitly choosing the team resolves to the OWNER's account and sees the owner's
  *     work — with their own sign-in, no shared credentials.
  *  6. Role enforcement in code: a plain member cannot accept a document,
  *     cannot invite, cannot revoke; an admin can accept but cannot delete.
@@ -22,7 +22,7 @@ import { createServer } from "node:http";
 
 const BASE = process.argv[2] || "http://127.0.0.1:8090";
 const MAIL_LOG = process.argv[3] || ".data/outbound-mail.jsonl";
-const STUB_PORT = 4111;
+const STUB_PORT = Number(process.env.BZ_TEAM_STUB_PORT || 4111);
 
 // Minimal deterministic LLM so chat turns materialize a real document. Without
 // it the suite silently produces no draft and every decision check 404s.
@@ -109,7 +109,17 @@ async function api(cookie, method, path, body) {
   });
   let json = null;
   try { json = JSON.parse(await res.text()); } catch { /* non-json */ }
-  return { status: res.status, json };
+  return { status: res.status, json, setCookies: res.headers.getSetCookie().map(c => c.split(";")[0]) };
+}
+
+// Follow the real account-selection endpoint and its Set-Cookie, just as a
+// browser does. Never rewrite a tested URL or inject an owner parameter.
+async function selectAccount(cookie, owner) {
+  const selected = await api(cookie, "POST", "/api/buzzy/team/account", { owner });
+  if (selected.status !== 200) throw new Error(JSON.stringify(selected));
+  const jar = new Map(cookie.split("; ").map(c => { const i = c.indexOf("="); return [c.slice(0, i), c.slice(i + 1)]; }));
+  for (const c of selected.setCookies) { const i = c.indexOf("="); jar.set(c.slice(0, i), c.slice(i + 1)); }
+  return [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
 }
 
 const run = `tm${Date.now().toString(36)}`;
@@ -121,9 +131,10 @@ const strangerEmail = `bz-team-stranger-${run}@test.local`;
 console.log(`base=${BASE} run=${run}`);
 
 const owner = await signIn(ownerEmail);
-const member = await signIn(memberEmail);
-const admin = await signIn(adminEmail);
+let member = await signIn(memberEmail);
+let admin = await signIn(adminEmail);
 const stranger = await signIn(strangerEmail);
+const ownerAccountId = (await api(owner, "GET", "/api/buzzy/team/scope")).json.acting.accountId;
 
 // Owner does some work that a teammate must be able to see.
 let r = await api(owner, "POST", "/api/buzzy/recipes/quote-comparison/start", {});
@@ -173,6 +184,7 @@ r = await api(owner, "POST", "/api/buzzy/team/accept", { token: "nope-not-a-toke
 check("BZ-F041 unknown invitation token → 404", r.status === 404, `status ${r.status}`);
 
 // 5. scoped access — member sees the OWNER's work with their own sign-in
+member = await selectAccount(member, ownerAccountId);
 r = await api(member, "GET", "/api/buzzy/team/scope");
 const mScope = r.json ?? {};
 check(
@@ -215,6 +227,7 @@ const adminToken = (r.json?.inviteUrl ?? "").split("token=")[1] ?? "";
 check("BZ-F041 owner can invite an admin", r.status === 201 && !!adminToken, JSON.stringify(r.json).slice(0, 150));
 r = await api(admin, "POST", "/api/buzzy/team/accept", { token: adminToken });
 check("BZ-F041 admin accepts", r.status === 200, `status ${r.status}`);
+admin = await selectAccount(admin, ownerAccountId);
 r = await api(admin, "GET", "/api/buzzy/team/scope");
 const aScope = r.json ?? {};
 check(
@@ -227,6 +240,9 @@ check(
 // 8. revoke removes access
 r = await api(owner, "DELETE", `/api/buzzy/team/${memberId}`, {});
 check("BZ-F041 owner revokes a teammate", r.status === 200 && r.json?.ok === true, JSON.stringify(r.json).slice(0, 150));
+r = await api(member, "GET", "/api/buzzy/team/scope");
+check("BZ-F041 revoked saved team scope is refused", r.status === 403, `status ${r.status}`);
+member = await selectAccount(member, "self");
 r = await api(member, "GET", "/api/buzzy/team/scope");
 check(
   "BZ-F041 revoked member falls back to their OWN empty account",
@@ -256,6 +272,7 @@ r = await api(owner, "POST", "/api/buzzy/team/invite", { email: memberEmail, rol
 const t2 = (r.json?.inviteUrl ?? "").split("token=")[1] ?? "";
 const mem2 = r.json?.member?.id;
 r = await api(member, "POST", "/api/buzzy/team/accept", { token: t2 });
+member = await selectAccount(member, ownerAccountId);
 check("BZ-F034 re-invited member rejoins", r.status === 200, `status ${r.status}`);
 
 // Owner creates a space (company), a job in it, and a document to decide.
@@ -266,11 +283,16 @@ await api(owner, "POST", "/api/buzzy/chat", { jobId: ownerJob, message: "The cha
 r = await api(owner, "POST", "/api/buzzy/chat", { jobId: ownerJob, message: "That's everything — draft it", attemptId: `att_${run}_f034b` });
 check("setup: owner chat turn produced a draft", r.json?.draft === true || r.status === 200, `status ${r.status} ${JSON.stringify(r.json).slice(0, 120)}`);
 r = await api(owner, "GET", `/api/buzzy/documents`);
-const ownerDocId = (r.json?.documents ?? [])[0]?.id;
+const ownerDoc = (r.json?.documents ?? [])[0];
+const ownerDocId = ownerDoc?.id;
+const reviewedVersion = ownerDoc?.current_version;
 check("setup: owner has a document to decide on", typeof ownerDocId === "string", JSON.stringify(r.json).slice(0, 200));
 
+r = await api(member, "GET", "/api/buzzy/documents");
+check("BZ016 ordinary document-list request inherits the selected team", r.status === 200 && (r.json?.documents ?? []).some(d => d.id === ownerDocId), `status ${r.status}`);
+
 // Without a delegation the member cannot accept it.
-r = await api(member, "POST", `/api/buzzy/documents/${ownerDocId}/decision`, { action: "accept" });
+r = await api(member, "POST", `/api/buzzy/documents/${ownerDocId}/decision`, { action: "accept", version: reviewedVersion });
 check(
   "BZ-F034 member WITHOUT delegation cannot accept the owner's document (403)",
   r.status === 403 && r.json?.code === "role_denied",
@@ -308,7 +330,7 @@ check(
 
 // With the delegation, accepting works (document is unscoped, delegation is
 // space-scoped: that mismatch must refuse — proving the space check is real).
-r = await api(member, "POST", `/api/buzzy/documents/${ownerDocId}/decision`, { action: "accept" });
+r = await api(member, "POST", `/api/buzzy/documents/${ownerDocId}/decision`, { action: "accept", version: reviewedVersion });
 check(
   "BZ-F034 space-scoped delegation does not apply to work outside that space",
   r.status === 403 && /different business space/i.test(r.json?.error ?? ""),
@@ -321,7 +343,7 @@ check("BZ-F034 owner can revoke a delegation", r.status === 200 && r.json?.ok ==
 r = await api(owner, "POST", `/api/buzzy/team/${mem2}/delegations`, { action: "accept_document" });
 const wideDelegation = r.json?.delegation?.id;
 check("BZ-F034 owner grants account-wide delegation", r.status === 201, JSON.stringify(r.json).slice(0, 150));
-r = await api(member, "POST", `/api/buzzy/documents/${ownerDocId}/decision`, { action: "accept" });
+r = await api(member, "POST", `/api/buzzy/documents/${ownerDocId}/decision`, { action: "accept", version: reviewedVersion });
 check(
   "BZ-F034 delegated member CAN accept within their delegation",
   r.status === 200 && r.json?.decision?.action === "accept",

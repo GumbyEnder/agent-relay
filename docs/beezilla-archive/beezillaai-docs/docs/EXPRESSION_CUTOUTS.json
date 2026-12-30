@@ -1,0 +1,427 @@
+{
+  "source": "public/brand/beezilla-faces.png",
+  "sourceSha256": "860a1d5d1ad2282ed1b076dd8b7c1d09228c9fb6c4b2ee3963cc8a54f3837fa3",
+  "method": "Apple Vision alpha on the user's original expression crops; original detached ink retained; enclosed white expression details restored; white edge matte removed only at partial-alpha pixels. No generated or redrawn character pixels.",
+  "items": [
+    {
+      "id": "01",
+      "label": "love",
+      "path": "public/brand/revision6/expressions/01-love.png",
+      "crop": {
+        "left": 35,
+        "top": 50,
+        "width": 229,
+        "height": 225
+      },
+      "bytes": 61912,
+      "sha256": "69e2e6e88bcce26e58705765307ccbbb8270b8c546868af2acf27f850507d42a",
+      "transparentPixels": 31564,
+      "opaquePixels": 18874,
+      "opaqueRgbPreserved": true,
+      "edgeTreatment": "Detached dark ink retained; enclosed white details restored; partial-alpha white matte removed.",
+      "state": "accepted",
+      "createdAt": "2026-09-04T04:23:13.758Z",
+      "visualReview": "Inspected on black and white, including antennae, detached symbols and white visor details."
+    },
+    {
+      "id": "02",
+      "label": "joy",
+      "path": "public/brand/revision6/expressions/02-joy.png",
+      "crop": {
+        "left": 264,
+        "top": 50,
+        "width": 228,
+        "height": 225
+      },
+      "bytes": 66669,
+      "sha256": "0ae6f4c5a92f309bee9318543e14b0fe6bccfc329c432baa2ddc622fafd504e5",
+      "transparentPixels": 30858,
+      "opaquePixels": 19350,
+      "opaqueRgbPreserved": true,
+      "edgeTreatment": "Detached dark ink retained; enclosed white details restored; partial-alpha white matte removed.",
+      "state": "accepted",
+      "createdAt": "2026-09-04T04:23:13.838Z",
+      "visualReview": "Inspected on black and white, including antennae, detached symbols and white visor details."
+    },
+    {
+      "id": "03",
+      "label": "crossed-eyes",
+      "path": "public/brand/revision6/expressions/03-crossed-eyes.png",
+      "crop": {
+        "left": 492,
+        "top": 50,
+        "width": 229,
+        "height": 225
+      },
+      "bytes": 60354,
+      "sha256": "95e248ef77448acf3c69f1e694c5fe8ab286a48583e71231f6fbeac59c652821",
+      "transparentPixels": 31072,
+      "opaquePixels": 19404,
+      "opaqueRgbPreserved": true,
+      "edgeTreatment": "Detached dark ink retained; enclosed white details restored; partial-alpha white matte removed.",
+      "state": "accepted",
+      "createdAt": "2026-09-04T04:23:13.906Z",
+      "visualReview": "Inspected on black and white, including antennae, detached symbols and white visor details."
+    },
+    {
+      "id": "04",
+      "label": "surprised",
+      "path": "public/brand/revision6/expressions/04-surprised.png",
+      "crop": {
+        "left": 721,
+        "top": 50,
+        "width": 228,
+        "height": 225
+      },
+      "bytes": 68346,
+      "sha256": "91b92aa05911316a1dfd367599bb441168ae3ab6cce8359f04373748f3a41187",
+      "transparentPixels": 30919,
+      "opaquePixels": 19220,
+      "opaqueRgbPreserved": true,
+      "edgeTreatment": "Detached dark ink retained; enclosed white details restored; partial-alpha white matte removed.",
+      "state": "accepted",
+      "createdAt": "2026-09-04T04:19:09.510Z",
+      "visualReview": "Inspected on black and white, including antennae, detached symbols and white visor details."
+    },
+    {
+      "id": "05",
+      "label": "tears",
+      "path": "public/brand/revision6/expressions/05-tears.png",
+      "crop": {
+        "left": 949,
+        "top": 50,
+        "width": 229,
+        "height": 225
+      },
+      "bytes": 65884,
+      "sha256": "3e9ecd0f3d1d0a2cc0d9f1e1726f583c649beda5ac0ab9476e852c856fd2e222",
+      "transparentPixels": 30483,
+      "opaquePixels": 19954,
+      "opaqueRgbPreserved": true,
+      "edgeTreatment": "Detached dark ink retained; enclosed white details restored; partial-alpha white matte removed.",
+      "state": "accepted",
+      "createdAt": "2026-09-04T04:23:13.972Z",
+      "visualReview": "Inspected on black and white, including antennae, detached symbols and white visor details."
+    },
+    {
+      "id": "06",
+      "label": "playful",
+      "path": "public/brand/revision6/expressions/06-playful.png",
+      "crop": {
+        "left": 1178,
+        "top": 50,
+        "width": 228,
+        "height": 225
+      },
+      "bytes": 60489,
+      "sha256": "dcb88b1d2d42b3b653ce4160cb27dc5fab36959af1c4a935d4a9cf4023447ba7",
+      "transparentPixels": 31298,
+      "opaquePixels": 18903,
+      "opaqueRgbPreserved": true,
+      "edgeTreatment": "Detached dark ink retained; enclosed white details restored; partial-alpha white matte removed.",
+      "state": "accepted",
+      "createdAt": "2026-09-04T04:23:14.037Z",
+      "visualReview": "Inspected on black and white, including antennae, detached symbols and white visor details."
+    },
+    {
+      "id": "07",
+      "label": "fiery",
+      "path": "public/brand/revision6/expressions/07-fiery.png",
+      "crop": {
+        "left": 1406,
+        "top": 50,
+        "width": 229,
+        "height": 225
+      },
+      "bytes": 63765,
+      "sha256": "468a8154122383f6925cfc07439bde77c8ecfdbab193ba1da809f71dfab2ffc3",
+      "transparentPixels": 31391,
+      "opaquePixels": 19068,
+      "opaqueRgbPreserved": true,
+      "edgeTreatment": "Detached dark ink retained; enclosed white details restored; partial-alpha white matte removed.",
+      "state": "accepted",
+      "createdAt": "2026-09-04T04:23:14.104Z",
+      "visualReview": "Inspected on black and white, including antennae, detached symbols and white visor details."
+    },
+    {
+      "id": "08",
+      "label": "thinking",
+      "path": "public/brand/revision6/expressions/08-thinking.png",
+      "crop": {
+        "left": 35,
+        "top": 346,
+        "width": 229,
+        "height": 225
+      },
+      "bytes": 57909,
+      "sha256": "374ec30b8d2e3783f7c7fd017235201a26469c7bdbd1cb94efa69f60fc4e1d12",
+      "transparentPixels": 31671,
+      "opaquePixels": 18811,
+      "opaqueRgbPreserved": true,
+      "edgeTreatment": "Detached dark ink retained; enclosed white details restored; partial-alpha white matte removed.",
+      "state": "accepted",
+      "createdAt": "2026-09-04T04:23:14.171Z",
+      "visualReview": "Inspected on black and white, including antennae, detached symbols and white visor details."
+    },
+    {
+      "id": "09",
+      "label": "affection",
+      "path": "public/brand/revision6/expressions/09-affection.png",
+      "crop": {
+        "left": 264,
+        "top": 346,
+        "width": 228,
+        "height": 225
+      },
+      "bytes": 60393,
+      "sha256": "1398b3a5ba42f307da448e76cd1787ffda610e95bef38eb4e8cd66ddebd6b710",
+      "transparentPixels": 31154,
+      "opaquePixels": 19098,
+      "opaqueRgbPreserved": true,
+      "edgeTreatment": "Detached dark ink retained; enclosed white details restored; partial-alpha white matte removed.",
+      "state": "accepted",
+      "createdAt": "2026-09-04T04:23:14.239Z",
+      "visualReview": "Inspected on black and white, including antennae, detached symbols and white visor details."
+    },
+    {
+      "id": "10",
+      "label": "nervous",
+      "path": "public/brand/revision6/expressions/10-nervous.png",
+      "crop": {
+        "left": 492,
+        "top": 346,
+        "width": 229,
+        "height": 225
+      },
+      "bytes": 64737,
+      "sha256": "0d1a8b38a656ea909170afaf56d1314ae8c4c0018e053613e00aff145d926c77",
+      "transparentPixels": 30713,
+      "opaquePixels": 19559,
+      "opaqueRgbPreserved": true,
+      "edgeTreatment": "Detached dark ink retained; enclosed white details restored; partial-alpha white matte removed.",
+      "state": "accepted",
+      "createdAt": "2026-09-04T04:23:14.310Z",
+      "visualReview": "Inspected on black and white, including antennae, detached symbols and white visor details."
+    },
+    {
+      "id": "11",
+      "label": "loading",
+      "path": "public/brand/revision6/expressions/11-loading.png",
+      "crop": {
+        "left": 721,
+        "top": 346,
+        "width": 228,
+        "height": 225
+      },
+      "bytes": 60981,
+      "sha256": "10b648924e0c5d470c85f9f8794cc6ae733b464fdd797fb21005e8f81e15b957",
+      "transparentPixels": 31362,
+      "opaquePixels": 18863,
+      "opaqueRgbPreserved": true,
+      "edgeTreatment": "Detached dark ink retained; enclosed white details restored; partial-alpha white matte removed.",
+      "state": "accepted",
+      "createdAt": "2026-09-04T04:23:14.378Z",
+      "visualReview": "Inspected on black and white, including antennae, detached symbols and white visor details."
+    },
+    {
+      "id": "12",
+      "label": "content",
+      "path": "public/brand/revision6/expressions/12-content.png",
+      "crop": {
+        "left": 949,
+        "top": 346,
+        "width": 229,
+        "height": 225
+      },
+      "bytes": 63673,
+      "sha256": "9685cd311887051383c10124591212f3efb86eca115f0f15a27d3ec3beaaca24",
+      "transparentPixels": 30916,
+      "opaquePixels": 19520,
+      "opaqueRgbPreserved": true,
+      "edgeTreatment": "Detached dark ink retained; enclosed white details restored; partial-alpha white matte removed.",
+      "state": "accepted",
+      "createdAt": "2026-09-04T04:23:14.446Z",
+      "visualReview": "Inspected on black and white, including antennae, detached symbols and white visor details."
+    },
+    {
+      "id": "13",
+      "label": "idea",
+      "path": "public/brand/revision6/expressions/13-idea.png",
+      "crop": {
+        "left": 1178,
+        "top": 346,
+        "width": 228,
+        "height": 225
+      },
+      "bytes": 63607,
+      "sha256": "02de2db750e10251e659bcfcc8dcd1390cb1a4bb5d3aff008224a709a068a1b0",
+      "transparentPixels": 31364,
+      "opaquePixels": 18870,
+      "opaqueRgbPreserved": true,
+      "edgeTreatment": "Detached dark ink retained; enclosed white details restored; partial-alpha white matte removed.",
+      "state": "accepted",
+      "createdAt": "2026-09-04T04:23:14.515Z",
+      "visualReview": "Inspected on black and white, including antennae, detached symbols and white visor details."
+    },
+    {
+      "id": "14",
+      "label": "astonished",
+      "path": "public/brand/revision6/expressions/14-astonished.png",
+      "crop": {
+        "left": 1406,
+        "top": 346,
+        "width": 229,
+        "height": 225
+      },
+      "bytes": 61094,
+      "sha256": "9de9f270c23d7cc4e1ef813de16b93a1e531c3d2ad80738abd251dc8f6a63782",
+      "transparentPixels": 31224,
+      "opaquePixels": 19199,
+      "opaqueRgbPreserved": true,
+      "edgeTreatment": "Detached dark ink retained; enclosed white details restored; partial-alpha white matte removed.",
+      "state": "accepted",
+      "createdAt": "2026-09-04T04:23:14.588Z",
+      "visualReview": "Inspected on black and white, including antennae, detached symbols and white visor details."
+    },
+    {
+      "id": "15",
+      "label": "neutral",
+      "path": "public/brand/revision6/expressions/15-neutral.png",
+      "crop": {
+        "left": 35,
+        "top": 646,
+        "width": 229,
+        "height": 225
+      },
+      "bytes": 59718,
+      "sha256": "8daf75feb05949b21bc79c682944f913f91c1bba7fb634ae1d3bd9f36a809cad",
+      "transparentPixels": 30313,
+      "opaquePixels": 20121,
+      "opaqueRgbPreserved": true,
+      "edgeTreatment": "Detached dark ink retained; enclosed white details restored; partial-alpha white matte removed.",
+      "state": "accepted",
+      "createdAt": "2026-09-04T04:23:14.664Z",
+      "visualReview": "Inspected on black and white, including antennae, detached symbols and white visor details."
+    },
+    {
+      "id": "16",
+      "label": "smiling",
+      "path": "public/brand/revision6/expressions/16-smiling.png",
+      "crop": {
+        "left": 264,
+        "top": 646,
+        "width": 228,
+        "height": 225
+      },
+      "bytes": 60688,
+      "sha256": "c4389a59f4370ae8b83619c2084be66d4c226363e32f243a87a6a40928bb734e",
+      "transparentPixels": 30056,
+      "opaquePixels": 20157,
+      "opaqueRgbPreserved": true,
+      "edgeTreatment": "Detached dark ink retained; enclosed white details restored; partial-alpha white matte removed.",
+      "state": "accepted",
+      "createdAt": "2026-09-04T04:23:14.736Z",
+      "visualReview": "Inspected on black and white, including antennae, detached symbols and white visor details."
+    },
+    {
+      "id": "17",
+      "label": "attentive",
+      "path": "public/brand/revision6/expressions/17-attentive.png",
+      "crop": {
+        "left": 492,
+        "top": 646,
+        "width": 229,
+        "height": 225
+      },
+      "bytes": 59180,
+      "sha256": "a7507f91e69debf21483818d1787971b3e3eaf040709d116267c2324c8e8f7df",
+      "transparentPixels": 30600,
+      "opaquePixels": 19842,
+      "opaqueRgbPreserved": true,
+      "edgeTreatment": "Detached dark ink retained; enclosed white details restored; partial-alpha white matte removed.",
+      "state": "accepted",
+      "createdAt": "2026-09-04T04:23:14.808Z",
+      "visualReview": "Inspected on black and white, including antennae, detached symbols and white visor details."
+    },
+    {
+      "id": "18",
+      "label": "unimpressed",
+      "path": "public/brand/revision6/expressions/18-unimpressed.png",
+      "crop": {
+        "left": 721,
+        "top": 646,
+        "width": 228,
+        "height": 225
+      },
+      "bytes": 58849,
+      "sha256": "c97dc1afb1cf686817b4b7348aa40da5a60bb5eefa647fe3359eacf0db5ba6d6",
+      "transparentPixels": 30552,
+      "opaquePixels": 19640,
+      "opaqueRgbPreserved": true,
+      "edgeTreatment": "Detached dark ink retained; enclosed white details restored; partial-alpha white matte removed.",
+      "state": "accepted",
+      "createdAt": "2026-09-04T04:23:14.880Z",
+      "visualReview": "Inspected on black and white, including antennae, detached symbols and white visor details."
+    },
+    {
+      "id": "19",
+      "label": "angry",
+      "path": "public/brand/revision6/expressions/19-angry.png",
+      "crop": {
+        "left": 949,
+        "top": 646,
+        "width": 229,
+        "height": 225
+      },
+      "bytes": 63368,
+      "sha256": "2de4165a0a185eeca6159be24b884e63d57e7cad17a241e0bed4fd4c4d24dcb6",
+      "transparentPixels": 30744,
+      "opaquePixels": 19676,
+      "opaqueRgbPreserved": true,
+      "edgeTreatment": "Detached dark ink retained; enclosed white details restored; partial-alpha white matte removed.",
+      "state": "accepted",
+      "createdAt": "2026-09-04T04:23:14.954Z",
+      "visualReview": "Inspected on black and white, including antennae, detached symbols and white visor details."
+    },
+    {
+      "id": "20",
+      "label": "skeptical",
+      "path": "public/brand/revision6/expressions/20-skeptical.png",
+      "crop": {
+        "left": 1178,
+        "top": 646,
+        "width": 228,
+        "height": 225
+      },
+      "bytes": 59651,
+      "sha256": "97b3f6187295629bcece5e1aba6b8c7784c5a55320b23e2762ff6eb0f9f3f95d",
+      "transparentPixels": 30751,
+      "opaquePixels": 19454,
+      "opaqueRgbPreserved": true,
+      "edgeTreatment": "Detached dark ink retained; enclosed white details restored; partial-alpha white matte removed.",
+      "state": "accepted",
+      "createdAt": "2026-09-04T04:23:15.025Z",
+      "visualReview": "Inspected on black and white, including antennae, detached symbols and white visor details."
+    },
+    {
+      "id": "21",
+      "label": "dizzy",
+      "path": "public/brand/revision6/expressions/21-dizzy.png",
+      "crop": {
+        "left": 1406,
+        "top": 646,
+        "width": 229,
+        "height": 225
+      },
+      "bytes": 64830,
+      "sha256": "9f8e35e81203a9352bfd80a13a4f5db316dcbb986f036e7f1a6ceecae97b868e",
+      "transparentPixels": 30571,
+      "opaquePixels": 19853,
+      "opaqueRgbPreserved": true,
+      "edgeTreatment": "Detached dark ink retained; enclosed white details restored; partial-alpha white matte removed.",
+      "state": "accepted",
+      "createdAt": "2026-09-04T04:23:15.100Z",
+      "visualReview": "Inspected on black and white, including antennae, detached symbols and white visor details."
+    }
+  ]
+}

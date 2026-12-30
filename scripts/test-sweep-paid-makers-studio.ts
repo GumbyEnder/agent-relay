@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import { PGlite } from '@electric-sql/pglite';
+import { createJiti } from 'jiti';
+import { resolve } from 'node:path';
+const db = new PGlite();
+await db.exec(`CREATE TABLE buzzy_jobs (id text primary key, user_id text, template text, title text, status text, company_id text, data jsonb, updated_at timestamptz); CREATE TABLE buzzy_assets (id serial primary key, user_id text, job_id text, session_id text, filename text, content_type text, bytes int, created_at timestamptz default now()); CREATE TABLE buzzy_music_edits (id serial primary key, user_id text, job_id text, actor text, instruction text, region_from_ms int, region_to_ms int, before_asset_id int, after_asset_id int, note text, created_at timestamptz default now()); INSERT INTO buzzy_assets(user_id,filename,content_type,bytes) VALUES ('u','track.mp3','audio/mpeg',42);`);
+const sql: any = async (parts: TemplateStringsArray, ...values: unknown[]) => (await db.query(parts.reduce((s,p,i) => s + (i ? '$'+i : '') + p, ''), values)).rows;
+sql.query = async (text: string, params: unknown[] = []) => (await db.query(text, params)).rows;
+process.env.DATABASE_URL = 'local-test-never-connect';
+(globalThis as any).__pgSqlPromise__ = Promise.resolve(sql);
+const jiti = createJiti(import.meta.url, { alias: { '@': resolve('src') } });
+const { registerChatTrack, getStudio } = await jiti.import<typeof import('../src/lib/buzzy/studio')>('../src/lib/buzzy/studio.ts');
+await registerChatTrack('u', 'session', { brief: 'lullaby', seconds:20, assetId:1, bytes:42 });
+const studio = await getStudio('u', 'session');
+assert.equal(studio?.asset?.id, 1, 'studio finds the chat audio under its project');
+await db.close();
+console.log('chat track opens with its audio in Studio');

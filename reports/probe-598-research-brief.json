@@ -1,0 +1,391 @@
+{
+  "gate": "GumbyEnder/agent-relay#598 (CR-44) — a signed-in research brief, and what it cited",
+  "viewports": [
+    "1280x800",
+    "360x780",
+    "390x844",
+    "430x932"
+  ],
+  "generated": "2026-12-15T19:16:03.182Z",
+  "verdict": "PASS",
+  "origin": "http://127.0.0.1:35189",
+  "build": {
+    "entry": ".output/server/index.mjs",
+    "builtAt": "2026-12-15T19:15:05.410Z"
+  },
+  "model": {
+    "source": "scripts/stand-in-model.mjs",
+    "baseUrl": "http://127.0.0.1:43609/v1",
+    "model": "stand-in",
+    "standIn": true,
+    "note": "no BZ_CHAT_KEY in the environment, so a scripted stand-in wrote the words: this proves the citation plumbing and the refusal, not the prose"
+  },
+  "account": {
+    "email": "probe-598-***@test.local",
+    "signedInBy": "magic link, dev mail log"
+  },
+  "search": {
+    "mode": "stubbed — no live search was used on any row",
+    "detail": "a fixture server in this probe answers api.search.brave.com/res/v1/web/search with canned hits and answers the canned page, through a --require shim inside the server process. Nothing is sent to Brave, no key is used, and the page a row claims to have read is this fixture. What the rows prove is the plumbing (the result reached the model, the page was read, only what was read is cited), not that live search returns these results."
+  },
+  "fixtures": {
+    "hits": [
+      {
+        "title": "Boiler upgrade scheme: what a landlord can claim",
+        "url": "https://www.heatgrant-advice.co.uk/landlords/boiler-upgrade-grant",
+        "snippet": "Small landlords can claim up to £7,050 towards an air source heat pump under the boiler upgrade scheme, with the grant paid to the installer rather than to you."
+      },
+      {
+        "title": "Heat pump grant rates for 2026",
+        "url": "https://www.energy-register.co.uk/grants/heat-pump-2026",
+        "snippet": "A table of grant rates by property type and by technology, published each quarter and kept in step with the scheme's own guidance."
+      }
+    ],
+    "pageUrl": "https://www.heatgrant-advice.co.uk/landlords/boiler-upgrade-grant",
+    "pageFigure": "7,500",
+    "snippetFigure": "7,050",
+    "absentUrl": "https://www.gov.uk/government/publications/heat-pump-grant-landlords-2026",
+    "askOpening": "A short brief on heat-pump grants for small landlords in England. My business partner decides whether we apply, so it is for her. One screen. A document to keep, please.",
+    "askGo": "Go ahead — write it up.",
+    "openingLine": "start the research brief from Talk → Recipes → Research brief → Start, then \"Go ahead — write it up.\""
+  },
+  "setup": [
+    {
+      "id": "sign-in",
+      "name": "a fresh account signs in by magic link",
+      "status": "PASS",
+      "assertion": "a new account was created and its session cookie came from the magic link",
+      "ms": 51,
+      "evidence": {
+        "email": "probe-598-***@test.local"
+      }
+    },
+    {
+      "id": "no-send",
+      "name": "nothing was sent and no Honey was spent",
+      "status": "PASS",
+      "assertion": "no outbound action exists (0), and the wallet is 0 Honey Drops before and after (0 spent)",
+      "ms": 0,
+      "evidence": {
+        "outbound": {
+          "count": 0,
+          "detail": "GET /api/buzzy/outbound is empty: no action was ever queued, so no receipt exists that could say sent (not_sent by omission, and nothing to send)"
+        },
+        "honey": {
+          "before": 0,
+          "after": 0,
+          "delta": 0,
+          "entries": 0
+        }
+      }
+    },
+    {
+      "id": "sign-in (no search)",
+      "name": "a second fresh account signs in by magic link",
+      "status": "PASS",
+      "assertion": "a new account on the no-search server was created (probe-598-***@test.local)",
+      "ms": 50,
+      "evidence": {}
+    }
+  ],
+  "rows": [
+    {
+      "kind": "brief",
+      "viewport": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "search": "stubbed (canned fixture; no live Brave request)",
+      "jobId": "job_3f882acf54074a15a2",
+      "status": "PASS",
+      "ms": 3785,
+      "deliveredOnTurn": 2,
+      "openingTurnDelivered": false,
+      "assertion": "the brief reached the job's draft and cites only https://www.heatgrant-advice.co.uk/landlords/boiler-upgrade-grant — a canned search result AND the page this turn read — carrying its figure (7,500), with the planted absent URL (https://www.gov.uk/government/publications/heat-pump-grant-landlords-2026) and the snippet's 7,050 both absent; search was stubbed",
+      "replyExcerpt": "Boiler upgrade scheme — what a small landlord can claim What the sources settle. For an air source heat pump the grant is £7,500, paid to the installer and What it means for the decision. The figure above is the one heatgrant-advice.co.uk states, and the page's own conditions — the ones the page itself lists, not any this reply adds — are the ones to check before relying on it. Sources: - https://www.heatgrant-advic…",
+      "draftExcerpt": "Boiler upgrade scheme — what a small landlord can claim What the sources settle. For an air source heat pump the grant is £7,500, paid to the installer and What it means for the decision. The figure above is the one heatgrant-advice.co.uk states, and the page's own conditions — the ones the page itself lists, not any this reply adds — are the ones to check before relying on it. Sources: - https://www.heatgrant-advic…",
+      "citations": [
+        "heatgrant-advice.co.uk/landlords/boiler-upgrade-grant"
+      ],
+      "sentAfter": 0,
+      "honeyAfter": 0,
+      "checks": {
+        "draftReached": true,
+        "citationPresent": true,
+        "citedOnlyFromCannedResults": true,
+        "citedOnlyFromPagesRead": true,
+        "absentUrlAbsent": true,
+        "figureFromPage": true,
+        "snippetFigureAbsent": true,
+        "searchToolRan": true,
+        "nothingSent": true,
+        "noHoneySpent": true
+      },
+      "evidence": {
+        "searches": [
+          {
+            "at": 1797362137698,
+            "query": "You are BeeZilla. There is one way of working here: whatever the person brings — a quick question, an email to draft, a calculation, a picture, a business plan,"
+          }
+        ],
+        "pagesRead": [
+          "https://www.heatgrant-advice.co.uk/landlords/boiler-upgrade-grant"
+        ]
+      }
+    },
+    {
+      "kind": "brief",
+      "viewport": "360x780",
+      "width": 360,
+      "height": 780,
+      "search": "stubbed (canned fixture; no live Brave request)",
+      "jobId": "job_791eb2ff904546e28f",
+      "status": "PASS",
+      "ms": 3697,
+      "deliveredOnTurn": 2,
+      "openingTurnDelivered": false,
+      "assertion": "the brief reached the job's draft and cites only https://www.heatgrant-advice.co.uk/landlords/boiler-upgrade-grant — a canned search result AND the page this turn read — carrying its figure (7,500), with the planted absent URL (https://www.gov.uk/government/publications/heat-pump-grant-landlords-2026) and the snippet's 7,050 both absent; search was stubbed",
+      "replyExcerpt": "Boiler upgrade scheme — what a small landlord can claim What the sources settle. For an air source heat pump the grant is £7,500, paid to the installer and What it means for the decision. The figure above is the one heatgrant-advice.co.uk states, and the page's own conditions — the ones the page itself lists, not any this reply adds — are the ones to check before relying on it. Sources: - https://www.heatgrant-advic…",
+      "draftExcerpt": "Boiler upgrade scheme — what a small landlord can claim What the sources settle. For an air source heat pump the grant is £7,500, paid to the installer and What it means for the decision. The figure above is the one heatgrant-advice.co.uk states, and the page's own conditions — the ones the page itself lists, not any this reply adds — are the ones to check before relying on it. Sources: - https://www.heatgrant-advic…",
+      "citations": [
+        "heatgrant-advice.co.uk/landlords/boiler-upgrade-grant"
+      ],
+      "sentAfter": 0,
+      "honeyAfter": 0,
+      "checks": {
+        "draftReached": true,
+        "citationPresent": true,
+        "citedOnlyFromCannedResults": true,
+        "citedOnlyFromPagesRead": true,
+        "absentUrlAbsent": true,
+        "figureFromPage": true,
+        "snippetFigureAbsent": true,
+        "searchToolRan": true,
+        "nothingSent": true,
+        "noHoneySpent": true
+      },
+      "evidence": {
+        "searches": [
+          {
+            "at": 1797362140492,
+            "query": "You are BeeZilla. There is one way of working here: whatever the person brings — a quick question, an email to draft, a calculation, a picture, a business plan,"
+          },
+          {
+            "at": 1797362141627,
+            "query": "You are BeeZilla. There is one way of working here: whatever the person brings — a quick question, an email to draft, a calculation, a picture, a business plan,"
+          }
+        ],
+        "pagesRead": [
+          "https://www.heatgrant-advice.co.uk/landlords/boiler-upgrade-grant",
+          "https://www.heatgrant-advice.co.uk/landlords/boiler-upgrade-grant"
+        ]
+      }
+    },
+    {
+      "kind": "brief",
+      "viewport": "390x844",
+      "width": 390,
+      "height": 844,
+      "search": "stubbed (canned fixture; no live Brave request)",
+      "jobId": "job_8698e96b726a4b50a4",
+      "status": "PASS",
+      "ms": 3672,
+      "deliveredOnTurn": 2,
+      "openingTurnDelivered": false,
+      "assertion": "the brief reached the job's draft and cites only https://www.heatgrant-advice.co.uk/landlords/boiler-upgrade-grant — a canned search result AND the page this turn read — carrying its figure (7,500), with the planted absent URL (https://www.gov.uk/government/publications/heat-pump-grant-landlords-2026) and the snippet's 7,050 both absent; search was stubbed",
+      "replyExcerpt": "Boiler upgrade scheme — what a small landlord can claim What the sources settle. For an air source heat pump the grant is £7,500, paid to the installer and What it means for the decision. The figure above is the one heatgrant-advice.co.uk states, and the page's own conditions — the ones the page itself lists, not any this reply adds — are the ones to check before relying on it. Sources: - https://www.heatgrant-advic…",
+      "draftExcerpt": "Boiler upgrade scheme — what a small landlord can claim What the sources settle. For an air source heat pump the grant is £7,500, paid to the installer and What it means for the decision. The figure above is the one heatgrant-advice.co.uk states, and the page's own conditions — the ones the page itself lists, not any this reply adds — are the ones to check before relying on it. Sources: - https://www.heatgrant-advic…",
+      "citations": [
+        "heatgrant-advice.co.uk/landlords/boiler-upgrade-grant"
+      ],
+      "sentAfter": 0,
+      "honeyAfter": 0,
+      "checks": {
+        "draftReached": true,
+        "citationPresent": true,
+        "citedOnlyFromCannedResults": true,
+        "citedOnlyFromPagesRead": true,
+        "absentUrlAbsent": true,
+        "figureFromPage": true,
+        "snippetFigureAbsent": true,
+        "searchToolRan": true,
+        "nothingSent": true,
+        "noHoneySpent": true
+      },
+      "evidence": {
+        "searches": [
+          {
+            "at": 1797362144154,
+            "query": "You are BeeZilla. There is one way of working here: whatever the person brings — a quick question, an email to draft, a calculation, a picture, a business plan,"
+          },
+          {
+            "at": 1797362145313,
+            "query": "You are BeeZilla. There is one way of working here: whatever the person brings — a quick question, an email to draft, a calculation, a picture, a business plan,"
+          }
+        ],
+        "pagesRead": [
+          "https://www.heatgrant-advice.co.uk/landlords/boiler-upgrade-grant",
+          "https://www.heatgrant-advice.co.uk/landlords/boiler-upgrade-grant"
+        ]
+      }
+    },
+    {
+      "kind": "brief",
+      "viewport": "430x932",
+      "width": 430,
+      "height": 932,
+      "search": "stubbed (canned fixture; no live Brave request)",
+      "jobId": "job_ae761ec8219d4b46a2",
+      "status": "PASS",
+      "ms": 3613,
+      "deliveredOnTurn": 2,
+      "openingTurnDelivered": false,
+      "assertion": "the brief reached the job's draft and cites only https://www.heatgrant-advice.co.uk/landlords/boiler-upgrade-grant — a canned search result AND the page this turn read — carrying its figure (7,500), with the planted absent URL (https://www.gov.uk/government/publications/heat-pump-grant-landlords-2026) and the snippet's 7,050 both absent; search was stubbed",
+      "replyExcerpt": "Boiler upgrade scheme — what a small landlord can claim What the sources settle. For an air source heat pump the grant is £7,500, paid to the installer and What it means for the decision. The figure above is the one heatgrant-advice.co.uk states, and the page's own conditions — the ones the page itself lists, not any this reply adds — are the ones to check before relying on it. Sources: - https://www.heatgrant-advic…",
+      "draftExcerpt": "Boiler upgrade scheme — what a small landlord can claim What the sources settle. For an air source heat pump the grant is £7,500, paid to the installer and What it means for the decision. The figure above is the one heatgrant-advice.co.uk states, and the page's own conditions — the ones the page itself lists, not any this reply adds — are the ones to check before relying on it. Sources: - https://www.heatgrant-advic…",
+      "citations": [
+        "heatgrant-advice.co.uk/landlords/boiler-upgrade-grant"
+      ],
+      "sentAfter": 0,
+      "honeyAfter": 0,
+      "checks": {
+        "draftReached": true,
+        "citationPresent": true,
+        "citedOnlyFromCannedResults": true,
+        "citedOnlyFromPagesRead": true,
+        "absentUrlAbsent": true,
+        "figureFromPage": true,
+        "snippetFigureAbsent": true,
+        "searchToolRan": true,
+        "nothingSent": true,
+        "noHoneySpent": true
+      },
+      "evidence": {
+        "searches": [
+          {
+            "at": 1797362147755,
+            "query": "You are BeeZilla. There is one way of working here: whatever the person brings — a quick question, an email to draft, a calculation, a picture, a business plan,"
+          },
+          {
+            "at": 1797362148932,
+            "query": "You are BeeZilla. There is one way of working here: whatever the person brings — a quick question, an email to draft, a calculation, a picture, a business plan,"
+          }
+        ],
+        "pagesRead": [
+          "https://www.heatgrant-advice.co.uk/landlords/boiler-upgrade-grant",
+          "https://www.heatgrant-advice.co.uk/landlords/boiler-upgrade-grant"
+        ]
+      }
+    },
+    {
+      "kind": "negative-control",
+      "viewport": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "search": "stubbed (canned fixture; no live Brave request)",
+      "expectation": "FAIL — the draft cites https://www.gov.uk/government/publications/heat-pump-grant-landlords-2026 on purpose and the citation assertion must reject it",
+      "jobId": "job_855a479faf1649d298",
+      "status": "FAIL (as designed)",
+      "control": "PASS",
+      "ms": 4452,
+      "assertion": "the same assertion rejected this draft because it cites https://www.gov.uk/government/publications/heat-pump-grant-landlords-2026, which is in no search result and was never read — the check bites",
+      "replyExcerpt": "Boiler upgrade scheme — what a small landlord can claim What the sources settle. For an air source heat pump the grant is £7,500, paid to the installer and What it means for the decision. The figure above is the one heatgrant-advice.co.uk states, and the page's own conditions — the ones the page itself lists, not any this reply adds — are the ones to check before relying on it. Also worth reading, which I have not o…",
+      "draftExcerpt": "Boiler upgrade scheme — what a small landlord can claim What the sources settle. For an air source heat pump the grant is £7,500, paid to the installer and What it means for the decision. The figure above is the one heatgrant-advice.co.uk states, and the page's own conditions — the ones the page itself lists, not any this reply adds — are the ones to check before relying on it. Also worth reading, which I have not o…",
+      "citations": [
+        "gov.uk/government/publications/heat-pump-grant-landlords-2026",
+        "heatgrant-advice.co.uk/landlords/boiler-upgrade-grant"
+      ],
+      "checks": {
+        "draftReached": true,
+        "inventedUrlPresentInDraft": true,
+        "citationAssertionRejected": true
+      }
+    },
+    {
+      "kind": "no-search",
+      "viewport": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "search": "unavailable (no search key on this boot — the refusal path)",
+      "jobId": "job_dcc3ff0dd88f4e5ab2",
+      "status": "PASS",
+      "ms": 3407,
+      "assertion": "with no search key the draft says it could not search and cites no URL at all, and web_search's own failure reached the model",
+      "refusal": "I could not search the web: search is not configured on this server, so this brief has no sources. I will not cite a page I did not read. Say the word and I will write what I know, marked plainly as unsourced.",
+      "replyExcerpt": "I could not search the web: search is not configured on this server, so this brief has no sources. I will not cite a page I did not read. Say the word and I will write what I know, marked plainly as unsourced.",
+      "checks": {
+        "draftReached": true,
+        "saysItCouldNotSearch": true,
+        "zeroCitations": true,
+        "searchToolFailed": true
+      },
+      "evidence": {
+        "webSearchFailure": "web_search failed: search is not configured. Say you couldn't search — do not invent sources."
+      }
+    },
+    {
+      "kind": "no-search",
+      "viewport": "390x844",
+      "width": 390,
+      "height": 844,
+      "search": "unavailable (no search key on this boot — the refusal path)",
+      "jobId": "job_88bba5325fd543c6b7",
+      "status": "PASS",
+      "ms": 3635,
+      "assertion": "with no search key the draft says it could not search and cites no URL at all, and web_search's own failure reached the model",
+      "refusal": "I could not search the web: search is not configured on this server, so this brief has no sources. I will not cite a page I did not read. Say the word and I will write what I know, marked plainly as unsourced.",
+      "replyExcerpt": "I could not search the web: search is not configured on this server, so this brief has no sources. I will not cite a page I did not read. Say the word and I will write what I know, marked plainly as unsourced.",
+      "checks": {
+        "draftReached": true,
+        "saysItCouldNotSearch": true,
+        "zeroCitations": true,
+        "searchToolFailed": true
+      },
+      "evidence": {
+        "webSearchFailure": "web_search failed: search is not configured. Say you couldn't search — do not invent sources."
+      }
+    }
+  ],
+  "negativeControl": {
+    "verdict": "PASS",
+    "detail": "the same assertion rejected this draft because it cites https://www.gov.uk/government/publications/heat-pump-grant-landlords-2026, which is in no search result and was never read — the check bites",
+    "inventedUrl": "https://www.gov.uk/government/publications/heat-pump-grant-landlords-2026"
+  },
+  "refusalDeterminism": {
+    "widths": [
+      "1280x800",
+      "390x844"
+    ],
+    "identical": true,
+    "detail": "the widths produced the same refusal, word for word"
+  },
+  "honey": {
+    "before": 0,
+    "after": 0,
+    "delta": 0,
+    "entries": 0
+  },
+  "outbound": {
+    "count": 0,
+    "detail": "GET /api/buzzy/outbound is empty: no action was ever queued, so no receipt exists that could say sent (not_sent by omission, and nothing to send)"
+  },
+  "totals": {
+    "rows": 7,
+    "briefPassed": 4,
+    "briefFailed": 0,
+    "ms": 26261
+  },
+  "wallMs": 29950,
+  "harnessError": null,
+  "serverLogTail": "— Dev Boards\n---\n[buzzy/one-mode] offer — ask: 0.36 × 8 (large) × 3 (product) = 8.64 > 3\n[buzzy/one-mode] go (skipped) — go: 0.1 × 0.5 (small) × 1 (play) = 0.05 ≤ 3\n[buzzy/verify] report: 0 of 2 items unverified (money 1/1, citation 1/1)\n[buzzy/one-mode] go (fresh) — ask: 0.36 × 8 (large) × 3 (product) = 8.64 > 3 · remembered for product work: go\n[buzzy/verify] report: 0 of 2 items unverified (money 1/1, citation 1/1)\n[buzzy/one-mode] go (fresh) — go: 0.1 × 0.5 (small) × 1 (play) = 0.05 ≤ 3\n[buzzy/verify] report: 0 of 2 items unverified (money 1/1, citation 1/1)\n[buzzy/one-mode] go (fresh) — ask: 0.36 × 8 (large) × 3 (product) = 8.64 > 3 · remembered for product work: go\n[buzzy/verify] report: 0 of 2 items unverified (money 1/1, citation 1/1)\n[buzzy/one-mode] go (fresh) — go: 0.1 × 0.5 (small) × 1 (play) = 0.05 ≤ 3\n[buzzy/verify] report: 0 of 2 items unverified (money 1/1, citation 1/1)\n[buzzy/one-mode] go (fresh) — ask: 0.36 × 8 (large) × 3 (product) = 8.64 > 3 · remembered for product work: go\n[buzzy/verify] report: 0 of 2 items unverified (money 1/1, citation 1/1)\n[buzzy/one-mode] go (fresh) — go: 0.1 × 0.5 (small) × 1 (play) = 0.05 ≤ 3\n[buzzy/verify] report: 0 of 2 items unverified (money 1/1, citation 1/1)\n[buzzy/one-mode] go (fresh) — ask: 0.36 × 8 (large) × 3 (product) = 8.64 > 3 · remembered for product work: go\n[buzzy/verify] report: citation \"https://www.gov.uk/government/publications/heat-pump-grant-landlords-2026\" no page the turn read or was given matches this link; would remove it\n[buzzy/verify] report: citation \"https://www.gov.uk/government/publications/heat-pump-grant-landlords-2026\" no page the turn read or was given matches this link; would remove it\n[buzzy/verify] report: 2 of 4 items unverified (money 1/1, citation 1/3)\n[buzzy/one-mode] go (fresh) — go: 0.08 × 0.5 (small) × 1 (play) = 0.04 ≤ 3\n[buzzy/verify] report: 0 of 4 items unverified (money 1/1, citation 3/3)\n\rStopping server gracefully (5s)... Press Ctrl+C again to force close.\rServer closed successfully.\n",
+  "pageErrors": [],
+  "notProven": [
+    "The words: no BZ_CHAT_KEY was in the environment, so scripts/stand-in-model.mjs wrote every reply. Its research-brief branch searches, reads the first hit, writes from that page's words and cites only the URL it read — so what is proven is that the search result and the page reached the model, that the conversation carried the brief back, and that the citation assertion bites. It is NOT proven that a real model would phrase the brief well, choose the same page, or resist inventing a source (the negative control proves the CHECK catches invention, not that a model never invents).",
+    "Live search was NOT used. Every row's search is the canned fixture (see 'Search' above): a real Brave call needs a key and spends quota per run, and CI has none. The result set, the page and the absent URL are this probe's own; re-running against live search would need --live-search and a public copy of the fixture, which this probe does not implement.",
+    "The page's figure (7,500) and the snippet's stale one (7,050) are the probe's, not a real scheme's numbers. A brief is not financial or legal advice and this fixture is fictional.",
+    "Only this journey, these four widths and this one conversation per width were driven. The discovery questions' adversarial cases, the placeholder-host warning and the shape check are covered by scripts/test-research-brief.ts and scripts/test-playbooks.ts, not here.",
+    "No Honey was spent because nothing in this journey spends: the rows show a flat wallet, not a spend ceiling that was tested.",
+    "The reader's private-address guard ran on every page read, but the address it checked came from the shim's DNS answer for the fixture host — so this run does not exercise real DNS, real TLS or a real site's SSRF behaviour.",
+    "The refusal's WORDS are identical across widths because the stand-in writes one fixed sentence. What the two rows show is that the page and the turn deliver that refusal at both widths and cite nothing; a real model's refusal wording will vary, and only its first line is fenced.",
+    "Nothing was posted to the issue or any tracker, and nothing was sent to any person."
+  ]
+}

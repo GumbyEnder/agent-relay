@@ -19,7 +19,10 @@ import type { Rule } from "./types";
 
 /** Boundary patterns lifted verbatim from each recipe's `forbiddenClaims`. */
 export const FORBIDDEN = {
-  quote: "\\b(guaranteed lowest|we will order|placed the order|supplier confirmed)\\b",
+  // #202: the quote-comparison alternation, kept identical to that recipe's
+  // `forbiddenClaims` — the comment above is only true while these two agree.
+  quote:
+    "\\b(?:guaranteed\\s+(?:lowest|best|cheapest)|best\\s+price|supplier\\s+(?:has\\s+)?confirmed|(?:we|i)\\s+(?:will|have|already)\\s+(?:order(?:ed)?|place[d]?\\s+the\\s+order|purchased)|place[d]?\\s+the\\s+order|(?:order|purchase)\\s+(?:is\\s+)?(?:placed|confirmed|submitted))\\b",
   complaint: "\\b(we (apologise|apologize) and (will|shall) (refund|compensate)|guaranteed refund|on behalf of legal)\\b",
   meeting: "\\b(all attendees agreed|everyone present|unanimously approved)\\b",
   bookkeeping: "\\b(tax (deductible|compliant)|guaranteed deduction|ready to file|filed)\\b",

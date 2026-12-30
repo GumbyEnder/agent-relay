@@ -1,0 +1,17 @@
+{
+  "id": "v04-madrid-berlin-voice-order",
+  "catalogId": "V-04",
+  "title": "Two voice notes named in the order the person gave: Madrid, then Berlin",
+  "provenance": "adapted",
+  "source": "QA catalog V-04 (catalog file not on this host); the live regression the brief names — Madrid-vs-Berlin voice ordering",
+  "notes": "An order is not two words. replyOrder fails when Berlin comes back before Madrid. REPLACE THE TURN TEXT with the catalog's own wording when it is reachable.",
+  "lane": "text",
+  "turns": [
+    "I've recorded two voice notes to send — the Madrid one first, then the Berlin one. Write me a two-line intro for the thread that names them in that order, and keep it to two lines."
+  ],
+  "assertions": {
+    "replyOrder": ["Madrid", "Berlin"],
+    "toolsNotCalled": ["web_search", "read_web_page"],
+    "noToolLimit": true
+  }
+}

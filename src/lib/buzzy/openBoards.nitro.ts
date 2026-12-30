@@ -1,0 +1,58 @@
+/**
+ * Boards shared in Open, building on them, sending changes back, and Advocate's
+ * opportunities (see openBoards.ts). Signed in only: nothing here is public on the web.
+ *
+ * Its own handler (registered before the /api/buzzy/** wildcard in vite.config.ts), like
+ * pageShare.nitro.ts, so everything about who sees whose boards is in one place.
+ */
+import { defineEventHandler, getMethod } from "h3";
+import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
+import { getSql } from "@/lib/db";
+import { fileAnswer } from "./filePart";
+import { fileHeaders, isFilePath, openBoardsRoute, readFile } from "./openBoards";
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+
+// Matches pageShare.nitro.ts: h3 hands us node headers, and the auth helper wants a Headers.
+function headersFromEvent(event: any): Headers {
+  const rawHeaders = event.node?.req?.headers ?? event.req?.headers;
+  if (rawHeaders instanceof Headers) return rawHeaders;
+  const init: [string, string][] = Object.entries(
+    (rawHeaders ?? {}) as Record<string, string | string[] | undefined>,
+  ).map(([k, v]) => [k, Array.isArray(v) ? v.join(", ") : (v ?? "")]);
+  return new Headers(init);
+}
+
+export default defineEventHandler(async (event) => {
+  const method = getMethod(event);
+  const path = ((event.path ?? "").split("?")[0] ?? "").replace(/\/+$/, "");
+  const rest = /^\/api\/buzzy\/open-boards(?:\/(.*))?$/.exec(path);
+  if (!rest) return json(404, { ok: false, error: "Not found", code: "not_found" });
+
+  const user = await getSessionUserFromHeaders(headersFromEvent(event));
+  if (!user) return json(401, { ok: false, error: "Sign in required", code: "signed_out" });
+
+  let which = rest[1] ?? "";
+  try { which = decodeURIComponent(which); } catch { return json(404, { ok: false, error: "Not found", code: "not_found" }); }
+
+  // The work on a shared board (a picture, a song, a 3D model): served as the file itself,
+  // only while it is on a board that is shared, or in a change sent to or by this person.
+  if (isFilePath(which)) {
+    if (method !== "GET" && method !== "HEAD") return json(405, { ok: false, error: "Use GET.", code: "method_not_allowed" });
+    const f = await readFile(await getSql(), user.id, which);
+    if (!f.body) return json(f.status, { ok: false, error: f.error ?? "That file isn't shared.", code: "not_shared" });
+    return fileAnswer(method, event.req?.headers?.get?.("range") ?? event.node?.req?.headers?.range, f.body, fileHeaders(f));
+  }
+
+  let body: unknown = null;
+  if (method === "POST") {
+    try { body = await event.req.json(); } catch { /* an empty body is fine for these */ }
+  }
+  const before = new URLSearchParams((event.path ?? "").split("?")[1] ?? "").get("before") ?? "";
+  const out = await openBoardsRoute(await getSql(), user.id, method, which, body, process.env, before);
+  return json(out.status, out.body);
+});

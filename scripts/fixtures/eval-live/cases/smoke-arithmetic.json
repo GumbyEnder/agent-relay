@@ -1,0 +1,22 @@
+{
+  "id": "smoke-arithmetic",
+  "title": "stand-in smoke: the calculator runs and the reply states its result",
+  "provenance": "smoke",
+  "source": "scripts/test-eval-live.mjs \u2014 the passing arm",
+  "lane": "text",
+  "turns": [
+    "What is 568,406 times 2?"
+  ],
+  "assertions": {
+    "toolsCalled": [
+      "calculate"
+    ],
+    "calculatorFigures": [
+      {
+        "expression": "568406*2",
+        "style": "plain"
+      }
+    ],
+    "noToolLimit": true
+  }
+}

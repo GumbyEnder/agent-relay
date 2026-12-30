@@ -1,0 +1,18 @@
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+const source = readFileSync("public/buzzy/talk.html", "utf8");
+assert.ok(source.includes('var pendingChatSession = null;'), 'var pendingChatSession = null;');
+assert.ok(source.includes('chatEpoch === sessionEpoch'), 'chatEpoch === sessionEpoch');
+assert.ok(source.includes('const turnEpoch = chatEpoch;'), 'const turnEpoch = chatEpoch;');
+console.log("PASS session-epoch");
+import vm from "node:vm";
+let resolveFetch, requests = 0;
+const context = { chatState: { sessionId: null }, chatEpoch: 0, activeCompanyId: () => null, bzAgent: null, SESSIONS_BASE: '/sessions', window: {}, localStorage: { setItem() {} }, fetch: () => { requests++; return new Promise(r => { resolveFetch = r; }); } };
+vm.createContext(context);
+vm.runInContext(source.slice(source.indexOf('    var pendingChatSession = null;'), source.indexOf('    // The first words said to a Zilla')), context);
+const a = context.ensureChatSession(), b = context.ensureChatSession();
+assert.equal(requests, 1);
+context.chatEpoch++; context.chatState.sessionId = 'history';
+resolveFetch({ok:true, json: async () => ({session:{id:'new'}})});
+await Promise.all([a,b]);
+assert.equal(context.chatState.sessionId, 'history');

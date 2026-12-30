@@ -7,6 +7,7 @@
  */
 
 import type { Sql } from "@/lib/db";
+import type { DocumentArtifact } from "./artifact";
 
 export interface MaterializedDoc {
   id: string;
@@ -21,12 +22,28 @@ export function documentIdForJob(jobId: string): string {
 
 /** Provenance recorded with every substantive version (BZ-F017). */
 export interface VersionProvenance {
+  /** Original output, never borrowed from the job's mutable latest artifact. */
+  artifact?: DocumentArtifact;
   /** The brief (slots) snapshot this version was generated from. */
   slots?: Record<string, string>;
   expert?: string | null;
   /** Verification results computed at generation time (reviewDraft checks). */
   review?: unknown;
   creator?: string | null;
+  /**
+   * The document's kind, written once when the row is created. CR-52 stores an
+   * infographic spec as the version content, and the export route has to know
+   * that before it can decide whether to read it as JSON or as text. Defaults
+   * to "document", which is every row that existed before this option.
+   */
+  type?: string;
+  /**
+   * An explicit row id. An infographic uses its own row (…_infographic) instead
+   * of the job's document row, because a conversation that already produced a
+   * Word document must not have its version content silently become a spec —
+   * the export route reads the content by the row's type.
+   */
+  docId?: string;
 }
 
 /**
@@ -42,42 +59,48 @@ export async function materializeDraft(
   content: string,
   provenance: VersionProvenance = {},
 ): Promise<MaterializedDoc> {
-  const id = documentIdForJob(jobId);
+  const id = provenance.docId ?? documentIdForJob(jobId);
   const existing = await sql<{ current_version: number; status: string }>`
     SELECT current_version, status FROM buzzy_documents
     WHERE id = ${id} AND user_id = ${userId} LIMIT 1
   `;
   const briefJson = provenance.slots ? JSON.stringify(provenance.slots) : null;
   const reviewJson = provenance.review ? JSON.stringify(provenance.review) : null;
+  const artifactJson = provenance.artifact ? JSON.stringify(provenance.artifact) : null;
   if (!existing.length) {
     await sql`
       INSERT INTO buzzy_documents (id, user_id, job_id, title, type, status, current_version, expert)
-      VALUES (${id}, ${userId}, ${jobId}, ${title.slice(0, 200)}, 'document', 'ready', 1, ${provenance.expert ?? null})
+      VALUES (${id}, ${userId}, ${jobId}, ${title.slice(0, 200)}, ${provenance.type ?? "document"}, 'ready', 1, ${provenance.expert ?? null})
     `;
     await sql`
       INSERT INTO buzzy_document_versions
-        (doc_id, version, content, parent_version, creator, brief_revision, expert, review)
+        (doc_id, version, content, parent_version, creator, brief_revision, expert, review, artifact)
       VALUES
         (${id}, 1, ${content}, NULL, ${provenance.creator ?? null}, ${briefJson}::jsonb,
-         ${provenance.expert ?? null}, ${reviewJson}::jsonb)
+         ${provenance.expert ?? null}, ${reviewJson}::jsonb, ${artifactJson}::jsonb)
     `;
     return { id, version: 1, changed: true };
   }
   const current = existing[0];
-  const latest = await sql<{ content: string }>`
-    SELECT content FROM buzzy_document_versions
+  const latest = await sql<{ content: string; artifact: DocumentArtifact | null }>`
+    SELECT content, artifact FROM buzzy_document_versions
     WHERE doc_id = ${id} AND version = ${current.current_version} LIMIT 1
   `;
-  if (latest.length && latest[0].content === content) {
+  const sameArtifact = !provenance.artifact || (
+    latest[0]?.artifact?.bytesB64 === provenance.artifact.bytesB64 &&
+    latest[0]?.artifact?.contentType === provenance.artifact.contentType &&
+    latest[0]?.artifact?.filename === provenance.artifact.filename
+  );
+  if (latest.length && latest[0].content === content && sameArtifact) {
     return { id, version: current.current_version, changed: false };
   }
   const nextVersion = current.current_version + 1;
   await sql`
     INSERT INTO buzzy_document_versions
-      (doc_id, version, content, parent_version, creator, brief_revision, expert, review)
+      (doc_id, version, content, parent_version, creator, brief_revision, expert, review, artifact)
     VALUES
       (${id}, ${nextVersion}, ${content}, ${current.current_version}, ${provenance.creator ?? null},
-       ${briefJson}::jsonb, ${provenance.expert ?? null}, ${reviewJson}::jsonb)
+       ${briefJson}::jsonb, ${provenance.expert ?? null}, ${reviewJson}::jsonb, ${artifactJson}::jsonb)
   `;
   // A revision re-opens review: an accepted document goes back to ready until
   // the new version is accepted (QA-20 material-scope invalidates approval),
@@ -200,4 +223,26 @@ export async function setDocumentAcceptance(
     `;
   }
   return { ok: true };
+}
+
+/** The approval is stale when the text approved is not the document's current version. Read-only. */
+export async function staleApproval(sql: Sql, userId: string, jobId: string, approvedText: string): Promise<{ currentVersion: number } | null> {
+  const id = documentIdForJob(jobId);
+  const rows = await sql<{ current_version: number; content: string }>`
+    SELECT d.current_version, v.content FROM buzzy_documents d
+    JOIN buzzy_document_versions v ON v.doc_id = d.id AND v.version = d.current_version
+    WHERE d.id = ${id} AND d.user_id = ${userId} LIMIT 1
+  `;
+  return rows.length && rows[0].content !== approvedText ? { currentVersion: rows[0].current_version } : null;
+}
+
+/** The accepted version's own text, for the work that follows an approval. */
+export async function acceptedDocumentForExecution(sql: Sql, userId: string, jobId: string): Promise<{ acceptedVersion: number; content: string } | null> {
+  const id = documentIdForJob(jobId);
+  const rows = await sql<{ accepted_version: number; content: string }>`
+    SELECT d.accepted_version, v.content FROM buzzy_documents d
+    JOIN buzzy_document_versions v ON v.doc_id = d.id AND v.version = d.accepted_version
+    WHERE d.id = ${id} AND d.user_id = ${userId} AND d.accepted_version IS NOT NULL LIMIT 1
+  `;
+  return rows.length ? { acceptedVersion: rows[0].accepted_version, content: rows[0].content } : null;
 }

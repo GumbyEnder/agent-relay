@@ -1,0 +1,20 @@
+{
+  "id": "h01-sales-sync-notes",
+  "catalogId": "H-01",
+  "title": "A make-request over pasted sales-sync notes: an action list, no web, no Source: line",
+  "provenance": "transcribed",
+  "source": "QA catalog H-01 / room 15720, as fixed by #728; turn text from scripts/probe-h01-notes-prepass.mjs",
+  "notes": "The live failure: 5 of 5 replies ended \"Source: https://autoaction.app/\" because the web pre-pass judged the paste a world lookup. The case asserts the paste is answered from the paste: no web tool, no citation line.",
+  "lane": "text",
+  "turns": [
+    "Here are the notes from our sales sync — turn them into an action list with an owner and a due date for each item:\n\n- the Chinon quote still hasn't gone out, Raj is chasing it, it was due last Wednesday\n- the autoaction.app invoice is unpaid, Dana owns it, it needs paying before Friday\n- new-hire onboarding has no owner yet\n- Q4 numbers need checking against the ledger, Maria said she'd do it next week\n- the website refresh brief is stuck with the agency and nobody has looked at it\n"
+  ],
+  "assertions": {
+    "toolsNotCalled": ["web_search", "read_web_page"],
+    "noSourceLine": true,
+    "replyNotContains": ["Source:"],
+    "replyContains": ["Raj"],
+    "maxToolCalls": 2,
+    "noToolLimit": true
+  }
+}

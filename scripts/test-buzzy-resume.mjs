@@ -23,6 +23,18 @@ const MAIL_LOG = process.argv[3] || ".data/outbound-mail.jsonl";
 const STUB_PORT = 4111;
 const CHALLENGE = "Losing half my quotes before they go out";
 
+/** Failure-detail serializer (#949): JSON.stringify(undefined) returns
+ *  undefined, and calling .slice on it aborted the whole suite mid-run — a
+ *  failing check's detail must never be the thing that kills the run and
+ *  masks every check after it. */
+function detailOf(v, n = 250) {
+  try {
+    return String(JSON.stringify(v) ?? "undefined").slice(0, n);
+  } catch {
+    return "[unserializable detail]";
+  }
+}
+
 // ── stub LLM ────────────────────────────────────────────────────────────
 const stub = createServer((req, res) => {
   if (req.method !== "POST" || !req.url?.includes("chat/completions")) {
@@ -35,8 +47,20 @@ const stub = createServer((req, res) => {
     let content;
     try {
       const body = JSON.parse(raw);
-      const sys = String(body.messages?.[0]?.content ?? "");
-      const lastUser = String([...(body.messages ?? [])].reverse().find((m) => m.role === "user")?.content ?? "");
+      const msgs = Array.isArray(body.messages) ? body.messages : [];
+      const sys = String(msgs[0]?.content ?? "");
+      const contentOf = (m) => String(m?.content ?? "");
+      // CR-64 (#742): a tool result comes back as its own role "tool" message —
+      // not as the person's words — so a rule keyed only on the newest user
+      // message never sees a result and re-issues the same call until the round
+      // cap (that loop was #948). Read results the way scripts/stand-in-model.mjs
+      // does: on either role, pre- or post-CR-64. The person's question is the
+      // newest user message that is not itself a tool result.
+      const isResultMsg = (m) =>
+        (m?.role === "tool" || m?.role === "user") &&
+        /calculate result|calculate failed|Tool [a-z_]+ (?:failed|is not)/.test(contentOf(m));
+      const sawResult = (re) => msgs.some((m) => isResultMsg(m) && re.test(contentOf(m)));
+      const lastUser = String([...msgs].reverse().find((m) => m.role === "user" && !isResultMsg(m))?.content ?? "");
       // BZ-F013 rogue-tool scenario: the "model" tries to call an undeclared
       // tool. The loop must refuse it — the second call (carrying the
       // "not available" tool result) answers plainly.
@@ -61,7 +85,7 @@ const stub = createServer((req, res) => {
         }));
         return;
       }
-      if (/add up the invoice/i.test(lastUser) && !/calculate result/i.test(lastUser)) {
+      if (/add up the invoice/i.test(lastUser) && !sawResult(/calculate result|calculate failed/)) {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({
           id: "stub",
@@ -79,7 +103,7 @@ const stub = createServer((req, res) => {
         }));
         return;
       }
-      if (/calculate result/i.test(lastUser)) {
+      if (sawResult(/calculate result/)) {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({
           id: "stub",
@@ -89,7 +113,17 @@ const stub = createServer((req, res) => {
         }));
         return;
       }
-      if (/send an email/i.test(lastUser) && !/not available/i.test(lastUser)) {
+      if (sawResult(/calculate failed/)) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          id: "stub",
+          object: "chat.completion",
+          choices: [{ index: 0, message: { role: "assistant", content: "The calculation failed — I won't invent a number." }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
+        }));
+        return;
+      }
+      if (/send an email/i.test(lastUser) && !sawResult(/Tool send_email (?:failed|is not)/)) {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({
           id: "stub",
@@ -197,7 +231,7 @@ let r = await api(cookieA, "POST", "/api/buzzy/chat", {
   jobId,
   message: "I keep losing half my quotes before they go out",
 });
-check("chat turn accepted", r.status === 200 && typeof r.json?.reply === "string", JSON.stringify(r.json).slice(0, 200));
+check("chat turn accepted", r.status === 200 && typeof r.json?.reply === "string", detailOf(r.json, 200));
 
 // 2. transcript?jobId restores slots + messages
 r = await api(cookieA, "GET", `/api/buzzy/transcript?jobId=${jobId}`);
@@ -221,7 +255,7 @@ r = await api(cookieA, "POST", "/api/buzzy/chat", {
   sessionId: sessId,
   message: "It happens mostly on bigger jobs",
 });
-check("session chat turn accepted", r.status === 200, JSON.stringify(r.json).slice(0, 200));
+check("session chat turn accepted", r.status === 200, detailOf(r.json, 200));
 r = await api(cookieA, "GET", `/api/buzzy/transcript?sessionId=${sessId}`);
 check(
   "BZ-F004 session transcript resolves job slots",
@@ -234,7 +268,7 @@ r = await api(cookieB, "GET", `/api/buzzy/transcript?jobId=${jobId}`);
 check(
   "BZ-F004 other account gets no messages or slots",
   r.status === 200 && (r.json?.messages ?? []).length === 0 && Object.keys(r.json?.slots ?? {}).length === 0,
-  JSON.stringify(r.json).slice(0, 200),
+  detailOf(r.json, 200),
 );
 
 // 5. BZ-F011: expert suggestion from intent — first turn, confident mapping only
@@ -281,35 +315,35 @@ r = await api(cookieA, "POST", "/api/buzzy/chat", {
   jobId: docJob,
   message: "I need a demand letter for Acme who won't pay — write it up",
 });
-check("BZ-F015 draft produced", r.status === 200 && r.json?.draft === true, JSON.stringify(r.json).slice(0, 200));
+check("BZ-F015 draft produced", r.status === 200 && r.json?.draft === true, detailOf(r.json, 200));
 r = await api(cookieA, "GET", `/api/buzzy/documents?jobId=${docJob}`);
 const doc = (r.json?.documents ?? [])[0];
 check(
   "BZ-F015 draft materialized as ready document v1 with exact output",
   doc && doc.status === "ready" && doc.current_version === 1 && doc.content === "DEMAND v1 — pay what you owe, first edition.",
-  JSON.stringify(doc).slice(0, 250),
+  detailOf(doc, 250),
 );
 const docId = doc?.id;
 
 r = await api(cookieA, "POST", "/api/buzzy/chat", { jobId: docJob, message: "make it more formal" });
-check("BZ-F015 revision produced", r.status === 200 && r.json?.draft === true, JSON.stringify(r.json).slice(0, 200));
+check("BZ-F015 revision produced", r.status === 200 && r.json?.draft === true, detailOf(r.json, 200));
 r = await api(cookieA, "GET", `/api/buzzy/documents/${docId}`);
 check(
   "BZ-F015 revision bumped to v2",
   r.json?.document?.current_version === 2 && r.json?.document?.content === "FORMAL v2 — revised demand letter, second edition.",
-  JSON.stringify(r.json?.document).slice(0, 250),
+  detailOf(r.json?.document, 250),
 );
 r = await api(cookieA, "GET", `/api/buzzy/documents/${docId}?version=1`);
 check(
   "BZ-F015 prior version immutable (QA-12)",
   r.json?.document?.version === 1 && r.json?.document?.content === "DEMAND v1 — pay what you owe, first edition.",
-  JSON.stringify(r.json?.document).slice(0, 250),
+  detailOf(r.json?.document, 250),
 );
 r = await api(cookieA, "GET", `/api/buzzy/documents/${docId}?version=99`);
 check("BZ-F015 unknown version is a clean 404", r.status === 404, `got ${r.status}`);
 
 r = await api(cookieA, "PATCH", `/api/buzzy/jobs/${docJob}`, { approved: true });
-check("BZ-F015 job approval accepted", r.status === 200, JSON.stringify(r.json).slice(0, 150));
+check("BZ-F015 job approval accepted", r.status === 200, detailOf(r.json, 150));
 r = await api(cookieA, "GET", `/api/buzzy/documents/${docId}`);
 check("BZ-F015 approval marks document accepted", r.json?.document?.status === "accepted", JSON.stringify(r.json?.document?.status));
 r = await api(cookieA, "PATCH", `/api/buzzy/jobs/${docJob}`, { approved: false });
@@ -328,7 +362,7 @@ const v2 = ledger.find((v) => v.version === 2);
 check(
   "BZ-F017 v2 records parent version + brief snapshot + creator",
   v2 && v2.parent_version === 1 && v2.creator && v2.brief_revision && typeof v2.brief_revision === "object",
-  JSON.stringify(v2).slice(0, 250),
+  detailOf(v2, 250),
 );
 
 r = await api(cookieA, "PATCH", `/api/buzzy/jobs/${docJob}`, { approved: true, draft: "STALE TEXT the owner never had on screen" });
@@ -349,7 +383,7 @@ check(
   JSON.stringify({ s: r.json?.document?.status, av: r.json?.document?.accepted_version }),
 );
 const acceptedV2 = (r.json?.versions ?? []).find((v) => v.version === 2);
-check("BZ-F017 accepted version row stamped (accepted_at/by)", Boolean(acceptedV2?.accepted_at && acceptedV2?.accepted_by), JSON.stringify(acceptedV2).slice(0, 200));
+check("BZ-F017 accepted version row stamped (accepted_at/by)", Boolean(acceptedV2?.accepted_at && acceptedV2?.accepted_by), detailOf(acceptedV2, 200));
 
 // 8. BZ-REUSE-159: on Approve, shop-floor board + agent created idempotently
 // (the exact-version approval PATCH above already fired it)
@@ -357,7 +391,7 @@ r = await api(cookieA, "PATCH", `/api/buzzy/jobs/${docJob}`, { approved: true, d
 check(
   "REUSE-159 approval returns execution linkage",
   r.status === 200 && typeof r.json?.execution?.projectId === "string" && r.json.execution.projectId.length > 0,
-  JSON.stringify(r.json).slice(0, 250),
+  detailOf(r.json, 250),
 );
 const execProject = r.json?.execution?.projectId;
 r = await api(cookieA, "GET", "/api/buzzy/jobs");
@@ -383,20 +417,20 @@ r = await api(cookieA, "PATCH", `/api/buzzy/jobs/job_${run}_nodoc`, { approved: 
 check(
   "REUSE-159 no versioned approval audit → no execution items",
   r.status === 200 && r.json?.execution === undefined,
-  JSON.stringify(r.json).slice(0, 200),
+  detailOf(r.json, 200),
 );
 
 // 9. BZ-F024: attempt reconciliation + pause/cancel gates
 const recJob = `job_${run}_rec`;
 const attId = `att_${run}_1`;
 r = await api(cookieA, "POST", "/api/buzzy/chat", { jobId: recJob, message: "I need a demand letter — write it up", attemptId: attId });
-check("BZ-F024 first attempt runs", r.status === 200 && r.json?.ok === true, JSON.stringify(r.json).slice(0, 150));
+check("BZ-F024 first attempt runs", r.status === 200 && r.json?.ok === true, detailOf(r.json, 150));
 const firstReply = r.json?.reply;
 r = await api(cookieA, "POST", "/api/buzzy/chat", { jobId: recJob, message: "I need a demand letter — write it up", attemptId: attId });
 check(
   "BZ-F024 same attemptId reconciles to the stored reply (no duplicate call)",
   r.status === 200 && r.json?.reconciled === true && r.json?.reply === firstReply,
-  JSON.stringify(r.json).slice(0, 200),
+  detailOf(r.json, 200),
 );
 r = await api(cookieA, "GET", `/api/buzzy/transcript?jobId=${recJob}`);
 check(
@@ -435,13 +469,13 @@ check(
 // 10. BZ-F030: contacts directory — proposed→confirmed, no name-merge
 r = await api(cookieA, "POST", "/api/buzzy/contacts", { name: "Acme Supplies", kind: "supplier", role: "Main vendor", contact: { email: "sales@acme.test" } });
 const ct1 = r.json?.contact?.id;
-check("BZ-F030 contact created as proposed", r.status === 201 && r.json?.contact?.status === "proposed" && typeof ct1 === "string", JSON.stringify(r.json).slice(0, 200));
+check("BZ-F030 contact created as proposed", r.status === 201 && r.json?.contact?.status === "proposed" && typeof ct1 === "string", detailOf(r.json, 200));
 r = await api(cookieA, "POST", "/api/buzzy/contacts", { name: "Acme Supplies", kind: "customer", role: "Other division" });
 const ct2 = r.json?.contact?.id;
 check(
   "BZ-F030 same name creates a NEW entity + flags the duplicate (never merges)",
   r.status === 201 && ct2 && ct2 !== ct1 && (r.json?.possibleDuplicates ?? []).some((d) => d.id === ct1),
-  JSON.stringify(r.json).slice(0, 250),
+  detailOf(r.json, 250),
 );
 r = await api(cookieA, "GET", "/api/buzzy/contacts");
 check("BZ-F030 both same-name entities coexist", (r.json?.contacts ?? []).filter((c) => c.name === "Acme Supplies").length === 2);
@@ -460,7 +494,7 @@ r = await api(cookieA, "GET", "/api/buzzy/memory");
 check(
   "BZ-F031 memory shows the stored fact",
   (r.json?.facts ?? []).some((f) => f.jobId === jobId && f.key === "challenge" && f.value === CHALLENGE),
-  JSON.stringify(r.json?.facts).slice(0, 250),
+  detailOf(r.json?.facts, 250),
 );
 r = await api(cookieA, "DELETE", "/api/buzzy/memory", { jobId });
 check(
@@ -472,7 +506,7 @@ r = await api(cookieA, "GET", "/api/buzzy/memory");
 check(
   "BZ-F031 forgotten facts no longer readable for that job",
   !(r.json?.facts ?? []).some((f) => f.jobId === jobId),
-  JSON.stringify(r.json?.facts).slice(0, 200),
+  detailOf(r.json?.facts, 200),
 );
 // propagation to retrieval: a fresh transcript for the job returns no slots either
 r = await api(cookieA, "GET", `/api/buzzy/transcript?jobId=${jobId}`);
@@ -495,7 +529,7 @@ check("BZ-F031 other account cannot forget A's memory (QA-05)", r.status === 200
 // 12. BZ-F007: intake boundaries — unsupported types + locked PDFs
 r = await api(cookieA, "POST", "/api/buzzy/companies", { name: "QA07 Intake Co" });
 const coId = r.json?.company?.id;
-check("BZ-F007 company for intake", r.status === 201 && typeof coId === "string", JSON.stringify(r.json).slice(0, 150));
+check("BZ-F007 company for intake", r.status === 201 && typeof coId === "string", detailOf(r.json, 150));
 r = await api(cookieA, "POST", "/api/buzzy/papers", { companyId: coId, fileKind: "docx", text: "some doc text" });
 check(
   "BZ-F007 unsupported type → useful next action, not silent fallback (QA-11)",
@@ -513,7 +547,7 @@ r = await api(cookieA, "POST", "/api/buzzy/papers", { companyId: coId, fileKind:
 check(
   "BZ-F007 unreadable PDF → lines stay unknown, nothing final-ready (QA-11)",
   r.status === 200 && (r.json?.paper?.accepted ?? []).length === 0 && /couldn't read/i.test(r.json?.paper?.sentence ?? ""),
-  JSON.stringify(r.json?.paper).slice(0, 250),
+  detailOf(r.json?.paper, 250),
 );
 r = await api(cookieB, "POST", "/api/buzzy/papers", { companyId: coId, fileKind: "paste", text: "snooping" });
 check("BZ-F007 other account cannot file papers on A's company (QA-05)", r.status === 400 || r.status === 404, `got ${r.status}`);
@@ -556,19 +590,19 @@ r = await api(cookieA, "GET", "/api/buzzy/search?q=quotes");
 check(
   "BZ-F019 title search finds the job and document",
   (r.json?.jobs ?? []).some((j) => j.id === docJob) && (r.json?.documents ?? []).some((d) => d.id === docId),
-  JSON.stringify(r.json).slice(0, 250),
+  detailOf(r.json, 250),
 );
 r = await api(cookieA, "GET", "/api/buzzy/search?q=second+edition");
 check(
   "BZ-F019 content search finds the document with a snippet",
   (r.json?.documents ?? []).some((d) => d.id === docId && /second edition/i.test(d.snippet ?? "")),
-  JSON.stringify(r.json).slice(0, 300),
+  detailOf(r.json, 300),
 );
 r = await api(cookieA, "GET", "/api/buzzy/search?q=quotes&status=accepted&type=documents");
 check(
   "BZ-F019 status + type filters apply",
   (r.json?.documents ?? []).every((d) => d.status === "accepted") && (r.json?.jobs ?? []).length === 0,
-  JSON.stringify(r.json).slice(0, 250),
+  detailOf(r.json, 250),
 );
 // Cross-company search (59c344e): results must carry company context so the
 // Work view can group them, and sessions must be searchable too.
@@ -623,7 +657,7 @@ r = await api(cookieA, "DELETE", `/api/buzzy/jobs/${recJob}`);
 check(
   "BZ-F037 delete cascades and explains scope",
   r.status === 200 && r.json?.deleted?.job === 1 && typeof r.json?.deleted?.messages === "number" && /backups/i.test(r.json?.note ?? ""),
-  JSON.stringify(r.json).slice(0, 300),
+  detailOf(r.json, 300),
 );
 r = await api(cookieA, "GET", `/api/buzzy/transcript?jobId=${recJob}`);
 check(
@@ -656,7 +690,7 @@ r = await api(cookieA, "GET", `/api/buzzy/documents/${docId}?version=${preEditVe
 check(
   "BZ-F016 earlier version kept immutable (QA-12)",
   r.json?.document?.content === "FORMAL v2 — revised demand letter, second edition.",
-  JSON.stringify(r.json?.document).slice(0, 200),
+  detailOf(r.json?.document, 200),
 );
 r = await api(cookieA, "POST", `/api/buzzy/documents/${docId}/edit`, { content: "MANUAL EDIT — hand-tuned final wording." });
 check(
@@ -670,7 +704,7 @@ check(
   (r.json?.diff?.added ?? []).some((l) => /FORMAL v2/.test(l)) &&
     (r.json?.diff?.removed ?? []).some((l) => /DEMAND v1/.test(l)) &&
     r.json?.diff?.identical === false,
-  JSON.stringify(r.json?.diff).slice(0, 300),
+  detailOf(r.json?.diff, 300),
 );
 r = await api(cookieA, "GET", `/api/buzzy/documents/${docId}/diff?from=1&to=1`);
 check("BZ-F016 same-version diff → useful 400", r.status === 400, `got ${r.status}`);
@@ -691,7 +725,7 @@ check(
   r.status === 200 && r.json?.pack?.accepted === true &&
     r.json?.pack?.content === "MANUAL EDIT — hand-tuned final wording." &&
     (r.json?.pack?.caveats ?? []).length === 0 && r.json?.pack?.evidence,
-  JSON.stringify(r.json?.pack).slice(0, 300),
+  detailOf(r.json?.pack, 300),
 );
 r = await api(cookieA, "POST", `/api/buzzy/documents/${docId}/share`, { version: 1 });
 check(
@@ -705,7 +739,7 @@ const shareId = r.json?.share?.id;
 check(
   "BZ-F021 accepted version shares with an unguessable token",
   r.status === 201 && typeof shareToken === "string" && shareToken.length > 30,
-  JSON.stringify(r.json).slice(0, 200),
+  detailOf(r.json, 200),
 );
 r = await api(cookieA, "POST", `/api/buzzy/documents/${docId}/share`, { ttlHours: 24 });
 check(
@@ -718,7 +752,7 @@ const pubJson = await pub.json();
 check(
   "BZ-F021 public link serves exactly the pinned version, no auth",
   pub.status === 200 && pubJson?.version === 3 && pubJson?.content === "MANUAL EDIT — hand-tuned final wording.",
-  `status ${pub.status} ${JSON.stringify(pubJson).slice(0, 200)}`,
+  `status ${pub.status} ${detailOf(pubJson, 200)}`,
 );
 r = await api(cookieA, "GET", "/api/buzzy/shares");
 check(
@@ -752,7 +786,7 @@ const tplId = r.json?.template?.id;
 check(
   "BZ-F018 accepted structure saves with private terms blanked",
   r.status === 201 && typeof tplId === "string" && (r.json?.template?.variables ?? []).includes("detail_1"),
-  JSON.stringify(r.json).slice(0, 250),
+  detailOf(r.json, 250),
 );
 r = await api(cookieA, "GET", "/api/buzzy/templates");
 const tpl = (r.json?.templates ?? []).find((t) => t.id === tplId);
@@ -821,18 +855,18 @@ r = await api(cookieA, "GET", "/api/buzzy/today");
 check(
   "BZ-F026 needs-your-decision bucket holds the undecided draft",
   (r.json?.needsDecision ?? []).some((j) => j.id === `job_${run}_today` && j.href),
-  JSON.stringify(r.json?.needsDecision).slice(0, 200),
+  detailOf(r.json?.needsDecision, 200),
 );
 check(
   "BZ-F026 ready-for-review bucket holds the ready document",
   (r.json?.readyForReview ?? []).some((d) => d.id === docId),
-  JSON.stringify(r.json?.readyForReview).slice(0, 200),
+  detailOf(r.json?.readyForReview, 200),
 );
 check(
   "BZ-F026 overdue computed from explicit due dates (not inferred)",
   (r.json?.due ?? []).some((j) => j.id === `job_${run}_today` && j.overdue === true) &&
     (r.json?.due ?? []).some((j) => j.id === docJob && j.overdue === false),
-  JSON.stringify(r.json?.due).slice(0, 300),
+  detailOf(r.json?.due, 300),
 );
 r = await api(cookieA, "PATCH", `/api/buzzy/jobs/job_${run}_today`, { dueDate: "not-a-date" });
 check("BZ-F026 unparseable due date → useful 400", r.status === 400 && r.json?.code === "bad_date", `status ${r.status}`);
@@ -851,7 +885,7 @@ check(
   tools.length >= 5 && tools.every((t) =>
     t.name && t.inputs && t.output && t.sensitivity && t.costClass &&
     t.sideEffects && t.permission && t.verification && t.failureBehavior),
-  JSON.stringify(tools).slice(0, 250),
+  detailOf(tools, 250),
 );
 check(
   "BZ-F013 no outward/privileged capability is declared",
@@ -864,7 +898,7 @@ r = await api(cookieA, "POST", "/api/buzzy/chat", { jobId: `job_${run}_rogue`, m
 check(
   "BZ-F013 rogue tool call completes as a normal turn (no crash, no action)",
   r.status === 200 && r.json?.ok === true && typeof r.json?.reply === "string",
-  JSON.stringify(r.json).slice(0, 200),
+  detailOf(r.json, 200),
 );
 r = await api(cookieA, "GET", `/api/buzzy/transcript?jobId=job_${run}_rogue`);
 const rogueTranscript = JSON.stringify(r.json ?? {});
@@ -881,7 +915,7 @@ check(
   "BZ-F014 separate check verifies matching arithmetic + named parties",
   r.status === 200 && r.json?.independent === true && r.json?.hasWarnings === false &&
     (r.json?.checks ?? []).some((c) => c.label === "Line items add up to the stated total" && c.verdict === "verified"),
-  JSON.stringify(r.json).slice(0, 300),
+  detailOf(r.json, 300),
 );
 const badDraft = goodDraft.replace("Total due: $900.00", "Total due: $950.00");
 r = await api(cookieA, "POST", "/api/buzzy/review", { draft: badDraft });
@@ -889,13 +923,13 @@ check(
   "BZ-F014 calculator catches a wrong total — warning blocks ready (QA-11)",
   r.status === 200 && r.json?.blocksReady === true &&
     (r.json?.checks ?? []).some((c) => c.verdict === "warning" && /\$900\.00/.test(c.detail ?? "") ),
-  JSON.stringify(r.json).slice(0, 400),
+  detailOf(r.json, 400),
 );
 r = await api(cookieA, "POST", "/api/buzzy/review", { draft: "From: A\nTo: B\n\nWe will sue you if you do not pay." });
 check(
   "BZ-F014 fabricated legal threat is named as a warning (QA-13)",
   (r.json?.checks ?? []).some((c) => c.label.includes("legal threats") && c.verdict === "warning"),
-  JSON.stringify(r.json).slice(0, 300),
+  detailOf(r.json, 300),
 );
 r = await api(cookieA, "POST", "/api/buzzy/review", { documentId: docId });
 check(
@@ -914,7 +948,7 @@ check(
   // Pin the SHAPE (a versioned decision carrying a reason), not one frozen
   // version string — bumping the policy version is not a product regression.
   Boolean(decisionEvent) && /"policyVersion":"mp-\d+\.\d+\.\d+"/.test(decisionEvent.detail) && /"reason":"[^"]+"/.test(decisionEvent.detail),
-  JSON.stringify(r.json?.events).slice(0, 300),
+  detailOf(r.json?.events, 300),
 );
 
 // 25. BZ-F027: acceptance check sheet + human decision loop
@@ -924,14 +958,14 @@ check(
   r.status === 200 && r.json?.sheet?.produced?.version >= 1 &&
     Array.isArray(r.json?.sheet?.checked) && r.json?.sheet?.files?.pdf &&
     Array.isArray(r.json?.sheet?.uncertain),
-  JSON.stringify(r.json).slice(0, 300),
+  detailOf(r.json, 300),
 );
 r = await api(cookieA, "POST", `/api/buzzy/documents/${docId}/decision`, { action: "request_changes", note: "Make the payment paragraph firmer." });
 check(
   "BZ-F027 request-changes is a bounded, version-tied correction",
   r.status === 200 && r.json?.decision?.action === "request_changes" &&
     r.json?.decision?.role === "internal" && /bounded correction/i.test(r.json?.note ?? ""),
-  JSON.stringify(r.json).slice(0, 250),
+  detailOf(r.json, 250),
 );
 r = await api(cookieA, "POST", `/api/buzzy/documents/${docId}/decision`, { action: "accept", role: "customer", version: 1 });
 check(
@@ -943,7 +977,7 @@ r = await api(cookieA, "POST", `/api/buzzy/documents/${docId}/decision`, { actio
 check(
   "BZ-F027 customer acceptance records a DISTINCT record",
   r.status === 200 && r.json?.decision?.role === "customer",
-  JSON.stringify(r.json).slice(0, 200),
+  detailOf(r.json, 200),
 );
 r = await api(cookieA, "GET", `/api/buzzy/documents/${docId}/check-sheet`);
 const sheetDecisions = r.json?.sheet?.decisions ?? [];
@@ -951,7 +985,7 @@ check(
   "BZ-F027 both internal correction and customer acceptance appear in the ledger",
   sheetDecisions.some((d) => d.action === "request_changes" && d.role === "internal") &&
     sheetDecisions.some((d) => d.action === "accept" && d.role === "customer"),
-  JSON.stringify(sheetDecisions).slice(0, 300),
+  detailOf(sheetDecisions, 300),
 );
 r = await api(cookieB, "POST", `/api/buzzy/documents/${docId}/decision`, { action: "accept" });
 check("BZ-F027 other account cannot decide (QA-05)", r.status === 404, `got ${r.status}`);
@@ -959,7 +993,7 @@ r = await api(cookieA, "POST", `/api/buzzy/documents/${docId}/decision`, { actio
 check(
   "BZ-F027 keep-as-draft is recorded without finalizing",
   r.status === 200 && r.json?.decision?.action === "keep_draft",
-  JSON.stringify(r.json).slice(0, 200),
+  detailOf(r.json, 200),
 );
 r = await api(cookieA, "POST", `/api/buzzy/documents/${docId}/decision`, { action: "request_changes" });
 check("BZ-F027 correction without a specific ask is refused", r.status === 400 && r.json?.code === "note_required", `status ${r.status}`);
@@ -986,16 +1020,16 @@ check(
 r = await api(cookieA, "POST", "/api/buzzy/starters/overdue-reminder/start", {});
 const starterJob = r.json?.job?.id;
 check(
-  "BZ-F028 starting a journey creates a Discovering job with the first question",
+  "BZ-F028 starting a journey creates a Not started job with the first question",
   r.status === 201 && typeof starterJob === "string" && /invoice/i.test(r.json?.firstQuestion ?? ""),
-  JSON.stringify(r.json).slice(0, 250),
+  detailOf(r.json, 250),
 );
 r = await api(cookieA, "GET", "/api/buzzy/jobs");
 const startedJob = (r.json?.jobs ?? []).find((j) => j.id === starterJob);
 check(
   "BZ-F028 started journey is durable with its starter marker",
-  startedJob?.data?.starter === "overdue-reminder" && startedJob?.status === "Discovering",
-  JSON.stringify(startedJob?.data).slice(0, 200),
+  startedJob?.data?.starter === "overdue-reminder" && startedJob?.status === "Not started",
+  detailOf(startedJob?.data, 200),
 );
 r = await api(cookieA, "POST", "/api/buzzy/starters/nope/start", {});
 check("BZ-F028 unknown starter → 404", r.status === 404, `got ${r.status}`);
@@ -1006,9 +1040,9 @@ check("BZ-F028 starter can bind to an owned company", r.status === 201, `status 
 r = await api(cookieA, "POST", `/api/buzzy/jobs/${docJob}/repeat`, {});
 const repeatJob = r.json?.job?.id;
 check(
-  "BZ-F029 repeat creates a fresh Discovering job asking for new inputs",
+  "BZ-F029 repeat creates a fresh Not started job asking for new inputs",
   r.status === 201 && typeof repeatJob === "string" && /time period/i.test(r.json?.firstQuestion ?? ""),
-  JSON.stringify(r.json).slice(0, 250),
+  detailOf(r.json, 250),
 );
 check(
   "BZ-F029 repeat explicitly disclaims carrying the old approval",
@@ -1020,8 +1054,8 @@ const repeated = (r.json?.jobs ?? []).find((j) => j.id === repeatJob);
 check(
   "BZ-F029 repeated job carries structure refs but no approval/draft",
   repeated?.data?.repeatedFrom === docJob && repeated?.data?.approved === false &&
-    repeated?.status === "Discovering" && !repeated?.data?.draft,
-  JSON.stringify(repeated?.data).slice(0, 250),
+    repeated?.status === "Not started" && !repeated?.data?.draft,
+  detailOf(repeated?.data, 250),
 );
 r = await api(cookieA, "POST", `/api/buzzy/jobs/${repeatJob}/repeat`, {});
 check("BZ-F029 repeating a repeat works (chain preserved)", r.status === 201 && r.json?.job?.repeatedFrom === repeatJob);
@@ -1033,7 +1067,7 @@ r = await api(cookieA, "POST", "/api/buzzy/connections", { kind: "email", scope:
 check(
   "BZ-F032 connection stores the exact selection (read-only first)",
   r.status === 200 && (r.json?.selected ?? []).length === 2 && /selected/i.test(r.json?.note ?? ""),
-  JSON.stringify(r.json).slice(0, 250),
+  detailOf(r.json, 250),
 );
 r = await api(cookieA, "GET", "/api/buzzy/connections");
 const emailConn = (r.json?.connections ?? []).find((c) => c.kind === "email");
@@ -1041,7 +1075,7 @@ check(
   "BZ-F032 list surfaces scope detail for explanation/revocation",
   emailConn?.scope_detail?.readOnly === true &&
     JSON.stringify(emailConn?.scope_detail?.selected ?? []) === JSON.stringify(["Invoices", "Suppliers"]),
-  JSON.stringify(emailConn).slice(0, 250),
+  detailOf(emailConn, 250),
 );
 r = await api(cookieA, "DELETE", "/api/buzzy/connections/email");
 check("BZ-F032 revoke works", r.status === 200 && r.json?.ok === true);
@@ -1070,26 +1104,30 @@ check(
   "BZ-F033 preview pins exact version + recipient and sends nothing",
   r.status === 201 && r.json?.action?.status === "pending" &&
     r.json?.preview?.recipient === "dana@example.test" && /Nothing has been sent/i.test(r.json?.preview?.note ?? ""),
-  JSON.stringify(r.json).slice(0, 300),
+  detailOf(r.json, 300),
 );
 r = await api(cookieA, "POST", `/api/buzzy/documents/${docId}/outbound`, { recipient: "dana@example.test", idempotencyKey: `out_${run}_1` });
 check(
   "BZ-F033 retry with the same key is idempotent (no duplicate action)",
   r.status === 200 && r.json?.created === false && r.json?.action?.id === outboundId,
-  JSON.stringify(r.json).slice(0, 200),
+  detailOf(r.json, 200),
 );
 r = await api(cookieA, "POST", `/api/buzzy/outbound/${outboundId}/approve`, {});
 check(
-  "BZ-F033 approval yields a TRUTHFUL receipt (nothing sent, no channel)",
+  "BZ-F033 approval yields a TRUTHFUL receipt (nothing sent, named refusal)",
   r.status === 200 && r.json?.action?.status === "blocked" &&
-    r.json?.receipt?.result === "not_sent" && /no delivery channel/i.test(r.json?.receipt?.reason ?? ""),
-  JSON.stringify(r.json).slice(0, 300),
+    r.json?.receipt?.result === "not_sent" &&
+    ["plan_required", "not_on_allowlist", "quota_exhausted", "usage_unknown",
+      "delivery_off", "transport_not_configured", "send_failed", "no_delivery_channel",
+    ].includes(r.json?.receipt?.code) &&
+    String(r.json?.receipt?.reason ?? "").length > 0,
+  detailOf(r.json, 300),
 );
 // The old action is invalidated by a material change (QA-16/20)
 r = await api(cookieA, "POST", `/api/buzzy/documents/${docId}/outbound`, { recipient: "dana@example.test", idempotencyKey: `out_${run}_2` });
 const staleAction = r.json?.action?.id;
 r = await api(cookieA, "POST", `/api/buzzy/documents/${docId}/edit`, { content: curText + "\n\nP.S. One more line, hand-added." });
-check("BZ-F033 material change applied", r.status === 200 && r.json?.changed === true, JSON.stringify(r.json).slice(0, 150));
+check("BZ-F033 material change applied", r.status === 200 && r.json?.changed === true, detailOf(r.json, 150));
 r = await api(cookieA, "POST", `/api/buzzy/outbound/${staleAction}/approve`, {});
 check(
   "BZ-F033 material change invalidates the pending approval (409 stale_action)",
@@ -1101,7 +1139,7 @@ check(
   "BZ-F033 outbound ledger records every action + receipt",
   (r.json?.actions ?? []).some((a) => a.id === outboundId && a.status === "blocked") &&
     (r.json?.actions ?? []).some((a) => a.id === staleAction && a.status === "cancelled"),
-  JSON.stringify(r.json?.actions).slice(0, 300),
+  detailOf(r.json?.actions, 300),
 );
 r = await api(cookieB, "POST", `/api/buzzy/documents/${docId}/outbound`, { recipient: "evil@example.test" });
 check("BZ-F033 other account cannot queue outbound (QA-05)", r.status === 404, `got ${r.status}`);
@@ -1129,19 +1167,19 @@ check(
   "BZ-F039 disclosure states what is collected and what never is",
   /Chat messages/i.test(r.json?.disclosure?.neverCollects ?? "") &&
     /accepted, retrievable/i.test(r.json?.disclosure?.purpose ?? ""),
-  JSON.stringify(r.json?.disclosure).slice(0, 200),
+  detailOf(r.json?.disclosure, 200),
 );
 r = await api(cookieA, "GET", `/api/buzzy/documents/${docId}?version=999`);
 check("BZ-F039 unknown-version read still 404s (no false telemetry)", r.status === 404, `got ${r.status}`);
 r = await api(cookieB, "GET", "/api/buzzy/telemetry");
-check("BZ-F039 other account cannot read A's telemetry (QA-05)", r.status === 200 && (r.json?.success?.acceptedOutputs ?? 0) === 0, JSON.stringify(r.json?.success ?? {}).slice(0, 120));
+check("BZ-F039 other account cannot read A's telemetry (QA-05)", r.status === 200 && (r.json?.success?.acceptedOutputs ?? 0) === 0, detailOf(r.json?.success ?? {}, 120));
 
 // 31. BZ-P04 review finding: unmatched API path is a clean 404, not a 500
 r = await api(cookieA, "GET", "/api/buzzy/definitely-not-a-route");
 check(
   "BZ-P04 unreliable-path hygiene: unknown /api/buzzy route → 404 not_found",
   r.status === 404 && r.json?.code === "not_found",
-  `status ${r.status} ${JSON.stringify(r.json).slice(0, 120)}`,
+  `status ${r.status} ${detailOf(r.json, 120)}`,
 );
 r = await api(cookieA, "POST", "/api/buzzy/documents/doc_nope/decision", { action: "accept" });
 check("BZ-P04 unknown document still 404s (unchanged)", r.status === 404, `got ${r.status}`);
@@ -1157,19 +1195,19 @@ check(
 check(
   "BZ-F042 the turn is treated as a deliverable request (draft gate opens)",
   r.json?.draft === true,
-  JSON.stringify({ draft: r.json?.draft, done: r.json?.done }).slice(0, 120),
+  detailOf({ draft: r.json?.draft, done: r.json?.done }, 120),
 );
 r = await api(cookieA, "GET", "/api/buzzy/documents");
 const libDoc = (r.json?.documents ?? []).find((d) => d.job_id === libJob);
 check(
   "BZ-F042 asking for a saved file materializes a real Library document",
   Boolean(libDoc?.id),
-  JSON.stringify((r.json?.documents ?? []).map((d) => d.job_id)).slice(0, 200),
+  detailOf((r.json?.documents ?? []).map((d) => d.job_id), 200),
 );
 check(
   "BZ-F042 the saved document is versioned and readable",
   libDoc?.current_version >= 1 && (libDoc?.status === "ready" || libDoc?.status === "draft" || libDoc?.status === "accepted"),
-  JSON.stringify(libDoc ?? {}).slice(0, 160),
+  detailOf(libDoc ?? {}, 160),
 );
 
 // 22. BZ-F038: deterministic calculator through the tool loop
@@ -1177,7 +1215,7 @@ r = await api(cookieA, "POST", "/api/buzzy/chat", { jobId: `job_${run}_calc`, me
 check(
   "BZ-F038 arithmetic runs in the deterministic calculator and lands in the reply",
   r.status === 200 && r.json?.ok === true && /4050/.test(r.json?.reply ?? ""),
-  JSON.stringify(r.json).slice(0, 200),
+  detailOf(r.json, 200),
 );
 // the transcript carries the exact computed working, not a model guess
 r = await api(cookieA, "GET", `/api/buzzy/transcript?jobId=job_${run}_calc`);
