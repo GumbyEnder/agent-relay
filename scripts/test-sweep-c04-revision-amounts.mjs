@@ -168,5 +168,54 @@ check("jobData.draft persists renderedDocText ?? cleanReply (not bare cleanReply
   !/: \{ draft: cleanReply, slots: slotValues/.test(serverSrc),
   "jobData still writes cleanReply only");
 
+// ── 4. Explicit currency words in OWNER messages ("380 dollars", "380 USD") ──
+// Reported daily E2E case (#20596 / review #20623): owner writes "380 dollars",
+// draft says $380.00. Bare numbers (invoice 1042, 30 days) are NOT amounts, and
+// assistant-only amounts still block.
+const REPORTED_DRAFT = "Subject: Friendly payment reminder — invoice 1042\n\nHi,\n\nInvoice 1042 ($380.00) is now 30 days past due. Could you arrange payment of $380.00 this week?\n\nThank you.";
+sandbox.chatState.slots = {};
+sandbox.chatState.paper = null;
+sandbox.chatState.draftText = "";
+sandbox.chatState.draftVersion = 1;
+sandbox.chatState.approvedText = null;
+sandbox.chatState.outwardConfirmed = false;
+sandbox.chatState.messages = [
+  { role: "user", content: "Write a polite payment reminder to a customer 30 days late on invoice 1042 for 380 dollars" },
+];
+sandbox.openDraftReview(REPORTED_DRAFT);
+check("exact reported case: '380 dollars' supplies draft $380.00 (unblocked)",
+  sandbox.currentMoneyCheck().blocksApproval === false && getEl("approveDraft").disabled === false && sandbox.chatState.moneyBlocks === false,
+  JSON.stringify(sandbox.currentMoneyCheck().items));
+
+sandbox.chatState.messages = [{ role: "user", content: "Reminder for invoice 1042, 380 USD please" }];
+sandbox.renderMoneyCheck();
+check("'380 USD' also supplies $380.00", sandbox.currentMoneyCheck().blocksApproval === false);
+
+sandbox.chatState.messages = [{ role: "user", content: "Write a polite payment reminder to a customer 30 days late on invoice 1042" }];
+sandbox.renderMoneyCheck();
+check("bare invoice number 1042 and '30 days' do NOT supply $380.00 (blocks)",
+  sandbox.currentMoneyCheck().blocksApproval === true && getEl("approveDraft").disabled === true);
+
+sandbox.chatState.messages = [{ role: "user", content: "Customer 30 days late on invoice 1042, pay 30 within 5 days" }];
+sandbox.renderMoneyCheck();
+check("'30 days' / bare '30' do NOT supply $30.00 draft (blocks)",
+  checkMoney({ draft: "Please pay $30.00.", facts: [], brief: [], kind: "", ownerWords: sandbox.ownerWordsForCheck() }).blocksApproval === true);
+
+sandbox.chatState.messages = [{ role: "user", content: "Invoice 1042 for 380 dollars is overdue." }];
+sandbox.renderMoneyCheck();
+check("owner's 380 dollars does NOT supply a different $400.00 draft (blocks)",
+  checkMoney({ draft: "Please pay $400.00.", facts: [], brief: [], kind: "", ownerWords: sandbox.ownerWordsForCheck() }).blocksApproval === true);
+
+check("owner's 380 dollars does NOT supply $3,800.00 (blocks)",
+  checkMoney({ draft: "Please pay $3,800.00.", facts: [], brief: [], kind: "", ownerWords: "380 dollars" }).blocksApproval === true);
+
+sandbox.chatState.messages = [
+  { role: "user", content: "Write a payment reminder for invoice 1042." },
+  { role: "assistant", content: "The amount owed is 380 dollars." },
+];
+sandbox.renderMoneyCheck();
+check("'380 dollars' ONLY in an assistant reply still blocks $380.00",
+  sandbox.currentMoneyCheck().blocksApproval === true && getEl("approveDraft").disabled === true);
+
 console.log(failures === 0 ? "\nc04-revision-amounts: all checks passed" : `\nc04-revision-amounts: ${failures} failed`);
 process.exit(failures ? 1 : 0);

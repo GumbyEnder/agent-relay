@@ -20,20 +20,22 @@
  * with exactly two decimals. One shape shared by both sides is the whole
  * point — a wider or narrower token here is the disagreement bug again.
  */
-const MONEY_RE = /\$\s?\d[\d,]*(?:\.\d{2})?|\b\d{1,3}(?:,\d{3})*\.\d{2}\b/g;
+const MONEY_RE = /\$\s?\d[\d,]*(?:\.\d{2})?|\b\d{1,3}(?:,\d{3})*\.\d{2}\b|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:dollars?|usd)\b/gi;
 
 /**
  * The normalised money values a text carries — the same values money-check.js
  * returns from moneyTokens(): "80.00" for $80, "1200.00" for $1,200.00.
- * Values, never digit strings: a "$5" inside "$15" is its own token (5.00),
- * which is exactly why it must not match.
+ * Explicit currency words ("380 dollars", "380 USD") also count, so the server
+ * warning agrees with the banner's owner-words check; bare numbers ("invoice
+ * 1042", "30 days") carry no currency word and never match.
  */
 export function moneyTokenValues(text: string): string[] {
   const tokens = String(text ?? "").match(MONEY_RE) ?? [];
   const out: string[] = [];
   const seen = new Set<string>();
   for (const token of tokens) {
-    const n = Number(String(token).replace(/[$,\s]/g, ""));
+    const cleaned = token.replace(/\b(?:dollars?|usd)\b/gi, "");
+    const n = Number(cleaned.replace(/[$,\s]/g, ""));
     if (!Number.isFinite(n)) continue;
     const value = n.toFixed(2);
     if (seen.has(value)) continue;
