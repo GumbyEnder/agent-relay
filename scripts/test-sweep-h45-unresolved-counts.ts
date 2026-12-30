@@ -99,6 +99,11 @@ const check = (name: string, ok: boolean, detail?: string) => {
       "I'll go with Lena's 72, so you need 28 more.",
   );
   check(
+    "a reply that commits via 'based on' a count is untouched",
+    flagUnresolvedCounts("Based on Lena's count of 72, you need 28 more.", conflictAsk) ===
+      "Based on Lena's count of 72, you need 28 more.",
+  );
+  check(
     "a reply that acknowledges it depends is untouched",
     flagUnresolvedCounts("It depends on which count is right, so 28 or 36.", conflictAsk) ===
       "It depends on which count is right, so 28 or 36.",

@@ -2372,7 +2372,7 @@ const SETTLED_AFFIRM = [
 
 /** The reply already surfaced the conflict or committed to one count. */
 const SURFACED =
-  /\b(?:disagree|disagrees|conflict|conflicts?|differ|differs|differ(?:s)? from|don'?t match|doesn'?t match|do not match|can'?t tell|cannot tell|couldn'?t say|not enough to choose|unresolved|unverified|unchecked|neither(?: is)? (?:verified|checked|confirmed|right)|left to check)\b|\b(?:which|what)(?: one)?(?: is)? (?:count|figure|number|one)?(?: is)? (?:right|correct)\b|\b(?:is|was|seems|sounds) (?:right|correct(?: count)?)\b|\bassuming\b|\bgoing with\b|\b(?:i(?:'|’)?ll|i will|i) (?:use|take|trust|go with)\b|\b(?:using|trusting|taking) [A-Z][A-Za-z]+\b|\bdepends? (?:on|which)\b|\beither (?:count|figure|way)\b|\bwhichever\b/i;
+  /\b(?:disagree|disagrees|conflict|conflicts?|differ|differs|differ(?:s)? from|don'?t match|doesn'?t match|do not match|can'?t tell|cannot tell|couldn'?t say|not enough to choose|unresolved|unverified|unchecked|neither(?: is)? (?:verified|checked|confirmed|right)|left to check)\b|\b(?:which|what)(?: one)?(?: is)? (?:count|figure|number|one)?(?: is)? (?:right|correct)\b|\b(?:is|was|seems|sounds) (?:right|correct(?: count)?)\b|\bassuming\b|\bgoing with\b|\b(?:i(?:'|’)?ll|i will|i) (?:use|take|trust|go with)\b|\b(?:using|trusting|taking) [A-Z][A-Za-z]+\b|\b(?:based on|from|per) [A-Z][A-Za-z]+(?:'|’)?s (?:count|figure|number|total|reading)\b|\bdepends? (?:on|which)\b|\beither (?:count|figure|way)\b|\bwhichever\b/i;
 
 /** A reply that engages with the figures at all has a digit; unrelated glance-overs are untouched. */
 const HAS_A_NUMBER = /\d/;
