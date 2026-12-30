@@ -2422,16 +2422,22 @@ const HAS_A_NUMBER = /\d/;
 
 /**
  * Plain additive/sum phrasing — "how many ... together / altogether / in total /
- * combined / sum of / is the sum?", "add their counts", "the total count is", two
+ * combined / sum of / is the sum?", "add their counts", "the total count of", two
  * amounts listed to add up. Summing two quantities is NOT comparing them, so this is
  * never a conflict on its own: "Lena wrote 10 emails and Omar wrote 12 emails. How many
  * emails did they write altogether?" asks for a total, not which count is right. It is
  * still a conflict when the ask frames the two figures as disagreeing (see
  * UNRESOLVED_CONTEXT below) — the H-45 prompt is the retest case, and a bare "sum",
  * "total count" or "add their counts" never exonerates an explicit disagreement.
+ *
+ * Narrowed per buzzygrok #20600: `total` on its own is NOT a plain sum. "What is the
+ * total number I need to order to reach 100?" asks for the amount needed to reach a
+ * target from an unresolved starting count, not the sum of the stated figures. `total`
+ * only matches here when it names the sum of a set ("in total", "total of", "total
+ * count/number/amount of ...", or "What is the total?").
  */
 const ADDITIVE_TOTAL =
-  /\b(?:together|altogether|in total|total of|total(?:s)?(?:\s+(?:counts?|numbers?|amounts?))?|combined(?: total)?|sum of|sum(?:s)?\b|summed|add(?:ed)?(?:\s+them)?(?:\s+up|\s+together)|\badd(?:ed)?\s+(?:their|the|these|both|all)\s+(?:counts?|figures?|numbers?|amounts?|totals?))/i;
+  /\b(?:together|altogether|in total|total of|total(?:s)?\s+(?:counts?|numbers?|amounts?)\s+of|total\s*\?|combined(?: total)?|sum of|sum(?:s)?\b|summed|add(?:ed)?(?:\s+them)?(?:\s+up|\s+together)|add(?:ed)?\s+(?:their|the|these|both|all)\s+(?:counts?|figures?|numbers?|amounts?|totals?))/i;
 
 /**
  * The explicit unresolved-conflict / unverified framing that keeps a two-figure ask a

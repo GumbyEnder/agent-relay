@@ -316,7 +316,53 @@ const check = (name: string, ok: boolean, detail?: string) => {
   );
 }
 
-// ── Verified / single-count / resolved asks do NOT false-positive ────────
+// ── REVIEWER HOLD (buzzygrok #20600): bare `total` in ADDITIVE_TOTAL suppressed a
+// target-gap conflict question ("total number I need to order to reach 100"), which
+// is NOT a sum of the stated figures. Must be detected again, with explicit
+// disagreement still overriding, while genuine sum-of-figures questions stay sums.
+{
+  const targetAsk =
+    "Lena counted 72 mugs, Omar counted 64 mugs. What is the total number I need to order to reach 100?";
+  const c = unresolvedCountConflict(targetAsk);
+  check(
+    "'total number I need to order to reach 100' is detected as a conflict",
+    !!c && c.figures.join(",") === "72,64" && c.sources.join(",") === "Lena,Omar",
+    JSON.stringify(c),
+  );
+  const reply = "You need 28 or 36 more mugs to reach 100.";
+  const surfaced = flagUnresolvedCounts(reply, targetAsk);
+  check(
+    "the target-gap reply gets the which-count question appended and keeps its words",
+    surfaced.startsWith(reply) &&
+      surfaced !== reply &&
+      /Lena counted 72 and Omar counted 64/.test(surfaced) &&
+      /which (?:one )?count is right/.test(surfaced),
+    surfaced,
+  );
+
+  const targetDisagreeAsk =
+    "Lena counted 72 mugs, Omar counted 64 mugs, and my two counts disagree — neither count is checked. What is the total number I need to order to reach 100?";
+  check(
+    "explicit disagreement/unverified wording overrides on the target question",
+    unresolvedCountConflict(targetDisagreeAsk) !== null,
+  );
+
+  // Plain sums of the stated figures that use `total` still stay plain sums.
+  for (const plainSum of [
+    "Lena counted 10 mugs and Omar counted 12 mugs. What is the total count of these two figures?",
+    "Lena counted 10 mugs and Omar counted 12 mugs. What is the total number of mugs they counted?",
+    "Lena counted 10 mugs and Omar counted 12 mugs. How many did they count in total?",
+    "Lena counted 10 mugs and Omar counted 12 mugs. What is the total?",
+  ]) {
+    check(
+      `plain sum of figures stays a sum: ${plainSum}`,
+      unresolvedCountConflict(plainSum) === null,
+      JSON.stringify(unresolvedCountConflict(plainSum)),
+    );
+  }
+}
+
+// ── Verified / single-count / resolved asks do NOT false-positive ─────────
 {
   // The optional-first-count verb: only one figure, no conflict.
   check("a single count is not a conflict", unresolvedCountConflict("I need 100 mugs and Lena counted 72.") === null);
