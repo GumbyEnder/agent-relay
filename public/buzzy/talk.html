@@ -2325,6 +2325,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function goAsk() {
+      if (window.bzTrack) window.bzTrack("flow_started", { mode: "guided" });
       const q = QUESTIONS[state.q];
       setPhase("Question " + (state.q + 1) + " of 8");
       document.getElementById("app").innerHTML =
@@ -2341,6 +2342,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function submitQ(skip) {
       const q = QUESTIONS[state.q];
       const val = skip ? q.def : (document.getElementById("ans").value.trim() || q.def);
+      if (window.bzTrack) window.bzTrack("interview_step", { n: state.q + 1, kind: skip ? "skip" : "answer" });
       if (skip) state.skipped[q.id] = true;
       state.answers[q.id] = val;
       const b = parseBudget(val);
@@ -2351,7 +2353,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         return;
       }
       state.q += 1;
-      if (state.q >= QUESTIONS.length) { buildDraft(); state.screen = "draft"; }
+      if (state.q >= QUESTIONS.length) {
+        if (window.bzTrack) window.bzTrack("interview_done", { questions: state.q, skipped: Object.keys(state.skipped).length });
+        buildDraft(); state.screen = "draft";
+      }
       render();
     }
 
@@ -2383,6 +2388,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function goDraft() {
+      if (window.bzTrack) window.bzTrack("draft_shown", { version: state.version });
       setPhase("Check this before anything starts");
       const notes = fairnessNotes().map((n) => "<li>" + n + "</li>").join("");
       const echo = state.problem
@@ -2415,6 +2421,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function approve() {
+      if (window.bzTrack) window.bzTrack("draft_approved", { version: state.version });
       state.events.push({ type: "approval", gate: "first_ticket_cut", version: "v" + state.version, at: Date.now(), missions: [] });
       state.approved = true;
       state.board = {
@@ -2429,6 +2436,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function runWork() {
+      if (window.bzTrack) window.bzTrack("job_started");
       const order = ["write", "fair", "format", "hand"];
       let i = 0;
       const tick = () => {
@@ -2454,6 +2462,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function move(from, to, title) {
+      if (window.bzTrack) window.bzTrack("card_moved", { from: from, to: to });
       state.board[from] = state.board[from].filter((c) => c.title !== title);
       state.board[to].push({ title: title });
     }
@@ -2499,6 +2508,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function goResult() {
+      if (window.bzTrack) window.bzTrack("deliverable_viewed");
       setPhase("Your documents are ready");
       document.getElementById("app").innerHTML =
         "<img class='mascot-lg' src='/buzzy/brand/revision6_expressions_12-content.png' alt='BeeZilla' />" +
@@ -2510,6 +2520,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         "<p class='muted'>Optional later: compare quotes against this document. Not this job.</p>" +
         "<div class='row'><button id='backjobs' class='secondary'>Back to your jobs</button></div>";
       document.getElementById("dl").onclick = () => {
+        if (window.bzTrack) window.bzTrack("document_downloaded", { format: "editable" });
         const blob = new Blob([draftDoc()], { type: "text/markdown" });
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
@@ -2517,6 +2528,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         a.click();
       };
       document.getElementById("dlpdf").onclick = () => {
+        if (window.bzTrack) window.bzTrack("document_downloaded", { format: "pdf" });
         const bytes = window.beezillaSowPdf(draftDoc());
         const blob = new Blob([bytes], { type: "application/pdf" });
         const a = document.createElement("a");
@@ -3449,6 +3461,18 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var b = e.target && e.target.closest ? e.target.closest(".file-share") : null;
       if (!b || !window.BeeZillaShare) return;
       window.BeeZillaShare.open({ docId: b.getAttribute("data-doc"), title: b.getAttribute("data-title"), returnFocus: b });
+    });
+
+    // One delegated listener: a file card's Download (same-origin documents API
+    // link made by renderFileCard above). Format from the ?format= query.
+    document.addEventListener("click", function (e) {
+      try {
+        if (!window.bzTrack) return;
+        var a = e.target && e.target.closest ? e.target.closest('.file-card a[href*="/api/buzzy/documents/"]') : null;
+        if (!a) return;
+        var m = /[?&]format=([a-z0-9]+)/i.exec(a.getAttribute("href") || "");
+        window.bzTrack("document_downloaded", { format: m ? m[1] : "unknown", surface: "chat_card" });
+      } catch (_) {}
     });
 
     // ── Bots talking to each other (agentTalk.ts) ────────────────────
@@ -4526,6 +4550,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         setAvatarState("speaking");
         paintVoice();
         bargeArm();
+        // First scheduled chunk of this reply: the owner is about to HEAR the
+        // voice. Fires once per reply onset, not per pcm chunk.
+        if (window.bzTrack) window.bzTrack("voice_reply_played", { via_listen: !!listenPref() });
         // The mic stream may still be opening — the owner enabled Listen and
         // spoke immediately — and bargeArm no-ops without it, with nothing to
         // retry. Arm again the moment the stream lands, or that whole reply is
@@ -4689,6 +4716,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
     function saveListenPref(on) {
       try { localStorage.setItem(LISTEN_KEY, on ? "1" : "0"); } catch (_) {}
+      if (window.bzTrack) window.bzTrack("listen_mode_toggled", { on: !!on });
       // The tab title marker is written by the CHROME (nav.js micPill), not
       // here: it is the tab's state and it has to survive a soft hop, and a page
       // that writes it too would rename the Library tab "BeeZilla — Chat".
@@ -8815,6 +8843,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (!spoken && voice.beat && beatTyped(text)) { input.value = ""; return; }
       if (chatSendInFlight) return;
       chatSendInFlight = true;
+      // typeof-guard: the send-guard sweep test runs this function in a bare vm context
+      // without window; analytics must never throw inside sendChatMessage.
+      if (typeof window !== "undefined" && window.bzTrack) window.bzTrack("chat_turn", { lane: spoken ? "voice" : "text" });
       if (voice.live) voice.live.busy(true);
       // Asked in writing to count out loud: a phone lets a page make sound only from a press, and this is it.
       else if (/breath|count/i.test(text) && typeof ensureAudio === "function") {
