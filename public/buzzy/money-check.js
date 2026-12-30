@@ -32,6 +32,86 @@
     return out;
   }
 
+  // Grounded rounding of derived money figures (H-02, buzzygrok #20328 item 5).
+  // Mirrors amounts.ts in this repo, so the page's money check and the server's
+  // invented-amount warning give the SAME verdict on every draft. A figure the
+  // reply wrote as explicitly approximate (a ~, "about", "roughly", ...) that is
+  // a STANDARD rounding (round to nearest 10/25/50/100/... by magnitude) of an
+  // owner amount or of arithmetic over the owner's amounts (a pairwise
+  // difference, a pairwise sum, or the total) is a derived figure, not an
+  // invention. Unmarked amounts, and approximate amounts that round to no real
+  // value, still block approval exactly as before.
+  var ROUND_BANDS = [
+    { max: 500, steps: [10, 25, 50] },
+    { max: 5000, steps: [10, 25, 50, 100, 500] },
+    { max: 25000, steps: [100, 250, 500, 1000, 5000] },
+    { max: 100000, steps: [500, 1000, 2500, 5000, 10000] },
+    { max: 500000, steps: [1000, 2500, 5000, 10000, 25000, 50000] },
+    { max: Infinity, steps: [5000, 10000, 25000, 50000, 100000, 250000] },
+  ];
+  function standardRounding(candidate, exact) {
+    if (candidate === exact) return true;
+    if (!Number.isFinite(candidate) || !Number.isFinite(exact) || candidate <= 0 || exact <= 0) return false;
+    var v = Math.abs(exact);
+    var band = ROUND_BANDS[0];
+    for (var b = 0; b < ROUND_BANDS.length; b++) {
+      if (v < ROUND_BANDS[b].max) { band = ROUND_BANDS[b]; break; }
+    }
+    for (var s = 0; s < band.steps.length; s++) {
+      if (Math.round(exact / band.steps[s]) * band.steps[s] === candidate) return true;
+    }
+    return false;
+  }
+  function derivedNumbers(nums) {
+    var vals = nums.slice(0, 40);
+    var set = vals.slice();
+    if (vals.length >= 2) {
+      for (var i = 0; i < vals.length; i++) {
+        for (var j = i + 1; j < vals.length; j++) {
+          var a = vals[i], b = vals[j];
+          set.push(Math.abs(a - b));
+          set.push(a + b);
+        }
+      }
+      var total = 0;
+      for (var t = 0; t < vals.length; t++) total += vals[t];
+      set.push(total);
+    }
+    return set;
+  }
+  var APPROX_BEFORE =
+    /(?:~|about|around|roughly|approx(?:\.|imately)?|approximately|nearly|almost|circa|close\s+to|just\s+under|just\s+over|a\s+bit\s+under|a\s+bit\s+over|just\s+about|on\s+the\s+order\s+of|some)\s*$/i;
+  var APPROX_AFTER = /^\s*,?\s*(?:or\s+so\b|give\s+or\s+take(?:\s+a\s+few|\s+\d+)?\b|\u00b1|\+[-\/]?)/i;
+  function approximateAmountNumbers(text) {
+    var out = [];
+    var seen = {};
+    var regex = moneyRe();
+    var m;
+    regex.lastIndex = 0;
+    while ((m = regex.exec(String(text || ""))) !== null) {
+      var token = m[0];
+      var n = moneyNumber(token);
+      if (!n) continue;
+      var before = String(text || "").slice(0, m.index);
+      var after = String(text || "").slice(m.index + token.length);
+      var approx = APPROX_BEFORE.test(before) || APPROX_AFTER.test(after);
+      var num = Number(n);
+      var key = num + "|" + approx;
+      if (seen[key]) continue;
+      seen[key] = true;
+      if (approx) out.push(num);
+    }
+    return out;
+  }
+  function inAny(arr, x) {
+    for (var i = 0; i < arr.length; i++) if (arr[i] === x) return true;
+    return false;
+  }
+  function roundsToAny(candidate, arr) {
+    for (var i = 0; i < arr.length; i++) if (standardRounding(candidate, arr[i])) return true;
+    return false;
+  }
+
   function displayMoney(num) {
     var n = Number(num);
     if (!Number.isFinite(n)) return String(num);
@@ -138,8 +218,26 @@
       if (supplied.indexOf(ownerAmounts[o]) === -1) supplied.push(ownerAmounts[o]);
     }
     var invented = [];
+    // H-02 (buzzygrok #20328 item 5): an explicitly-approximate draft amount
+    // that is a standard rounding of an owner amount or of arithmetic over the
+    // owner's amounts is a derived figure, not an invention. Everything else —
+    // an unmarked amount, or a rounding of nothing real — still reads as
+    // invented and blocks. Owner amount, paper and confirmed brief all feed the
+    // derived set, so the check never widens to tolerate an arbitrary number.
+    var suppliedNums = [];
+    for (var sn = 0; sn < supplied.length; sn++) {
+      var numv = Number(supplied[sn]);
+      if (Number.isFinite(numv) && suppliedNums.indexOf(numv) === -1) suppliedNums.push(numv);
+    }
+    var derived = derivedNumbers(suppliedNums);
+    var approxDraft = approximateAmountNumbers(draft);
     for (var i = 0; i < draftAmounts.length; i++) {
-      if (supplied.indexOf(draftAmounts[i]) === -1) invented.push(draftAmounts[i]);
+      var dv = Number(draftAmounts[i]);
+      var grounded = inAny(suppliedNums, dv);
+      if (!grounded && inAny(approxDraft, dv)) {
+        grounded = roundsToAny(dv, derived) || roundsToAny(dv, suppliedNums);
+      }
+      if (!grounded) invented.push(draftAmounts[i]);
     }
     var hasPaperAmount = draftAmounts.indexOf(paperAmount) !== -1;
     var droppedPaperAmount = !!(paperAmount && draftAmounts.length > 0 && !hasPaperAmount);
