@@ -1067,7 +1067,11 @@
         // In the BeeZilla app on a computer, the chat is also a file (localFolder.ts): show it there.
         '<button type="button" class="ob-go ob-folder" data-folder="' + esc(c.id) + '" aria-label="' + esc("Show in folder: " + rowTitle) + '"' +
         (h.folderHere ? "" : " hidden") + ">Show in folder</button>" +
-        '<button type="button" class="bz-hist-del danger" data-del="' + esc(c.id) + '" aria-label="' + esc("Delete conversation: " + rowTitle) + '">Delete</button></div></div>';
+        // #963: the named bin above IS the delete control — the old text button
+        // that #957 added lived here too, and with the Hive stack's bin restored
+        // on top of main every row carried a second Delete beside it, which
+        // broke the probe's bin-count checks. One named, accessible control.
+        '</div></div>';
     }).join("") +
       // The list stops at 60 (pinned first, then the most recent); say so, so the rest are not simply gone.
       (shown.length > 60 ? '<p class="ob-empty">' + (shown.some(function (s) { return s.pinned; })
