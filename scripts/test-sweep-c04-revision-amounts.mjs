@@ -58,7 +58,7 @@ function stubEl(hidden = false) {
       add: (c) => set.add(c),
       remove: (c) => set.delete(c),
       contains: (c) => set.has(c),
-      toggle: (c, force) => { (force === undefined ? !set.has(c) : force) ? set.add(c) : set.delete(c); },
+      toggle: (c, force) => { const on = force === undefined ? !set.has(c) : force; if (on) set.add(c); else set.delete(c); },
     },
   };
 }
