@@ -167,17 +167,40 @@ const IMAGE_MODIFIERS =
  * the work to be done ("design a poster", "create a banner") does not match
  * "made/…" + noun at all.
  */
+// An image noun that modifies a following document noun ("logo description",
+// "image brief") or is itself possessive ("your image's prompt") names a
+// document artifact, not a delivered picture. Never treat that as an image
+// direct object.
+const IMAGE_DOC_CONTINUATION =
+  String.raw`(?:['’]s\b|\s+(?:descriptions?|briefs?|prompts?|texts?|notes?|plans?|copy|specs?|specifications?|outlines?|summaries|summary|details?|concepts?|instructions?|drafts?|ideas?)\b)`;
+const IMAGE_DIRECT_OBJECT =
+  String.raw`(?:(?:a|an|the|your|this|my)\s+)?(?:${IMAGE_MODIFIERS}){0,3}(?:${ATTACHED_IMAGE_NOUN.source})(?!${IMAGE_DOC_CONTINUATION})`;
+
 const DIRECT_DELIVERY = new RegExp(
-  String.raw`\bi(?:[’']?ve| have)?\s+(?:(?:just|now|already)\s+)?(?:generated|created|rendered|produced|made|drew|drawn|saved)\s+(?:(?:a|an|the|your|this|my)\s+)?(?:${IMAGE_MODIFIERS}){0,3}(?:${ATTACHED_IMAGE_NOUN.source})`,
+  String.raw`\bi(?:[’']?ve| have)?\s+(?:(?:just|now|already)\s+)?(?:generated|created|rendered|produced|made|drew|drawn)\s+${IMAGE_DIRECT_OBJECT}`,
+  "i",
+);
+const DIRECT_SAVE = new RegExp(
+  String.raw`\bi(?:[’']?ve| have)?\s+(?:(?:just|now|already)\s+)?saved\s+${IMAGE_DIRECT_OBJECT}`,
   "i",
 );
 
 // First-person "saved" can also describe an earlier real save ("Yesterday I
-// saved your logo in your Library."), unlike a newly generated image. Preserve
-// only clearly past statements: the sentence must carry an explicit past-time
-// marker. A present-turn claim ("I've just saved the image to your Library.")
-// has none of these and is still caught.
-const EARLIER_SAVE_TIME = /\b(?:yesterday|earlier|previously)\b|\blast\s+(?:turn|time|night|week|session)\b|\bprevious\s+(?:turn|session)\b/i;
+// saved your logo in your Library."), unlike a newly generated image. The
+// past-time marker must modify the SAVING itself — directly before the "I …
+// saved" clause, between "I" and "saved", or closing the save phrase (after the
+// object or its "to/in … Library" location, with no intervening clause). A
+// marker attached to some other verb in the sentence ("colors we discussed
+// yesterday", "brief you sent earlier") never exempts the claim. Only "saved"
+// statements use this exemption; generated/created/made never do.
+const PAST_SAVE_MARKER =
+  String.raw`(?:yesterday|earlier|previously|last\s+(?:turn|time|night|week|session)|previous\s+(?:turn|session))`;
+const EARLIER_SAVE = new RegExp(
+  String.raw`(?:(?:^|[.!?]\s+)${PAST_SAVE_MARKER}\b,?\s+i(?:[’']?ve| have)?\s+(?:(?:just|now|already)\s+)?saved\b` +
+    String.raw`|\bi(?:[’']?ve| have)?\s+(?:(?:just|now|already)\s+)?${PAST_SAVE_MARKER}\s+saved\b` +
+    String.raw`|\bi(?:[’']?ve| have)?\s+(?:(?:just|now|already)\s+)?saved\s+${IMAGE_DIRECT_OBJECT}(?:\s+(?:to|in)\s+(?:your|the|my)\s+library)?\s+(?:in\s+(?:a|the)\s+)?${PAST_SAVE_MARKER}\b)`,
+  "i",
+);
 
 /**
  * A direct ready-or-persisted delivery claim about THIS turn's picture — "Your
@@ -205,7 +228,8 @@ const READY_OR_SAVED = new RegExp(
 function claimsImageDeliveredInThisReply(reply: string): boolean {
   const sentences = String(reply || "").match(SENTENCE) ?? [];
   return sentences.some(claimsImageInThisReply) ||
-    sentences.some((s) => DIRECT_DELIVERY.test(s) && !EARLIER_SAVE_TIME.test(s)) ||
+    sentences.some((s) => DIRECT_DELIVERY.test(s)) ||
+    sentences.some((s) => DIRECT_SAVE.test(s) && !EARLIER_SAVE.test(s)) ||
     READY_OR_SAVED.test(reply);
 }
 
