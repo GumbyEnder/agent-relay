@@ -81,7 +81,7 @@
   }
   var APPROX_BEFORE =
     /(?:~|about|around|roughly|approx(?:\.|imately)?|approximately|nearly|almost|circa|close\s+to|just\s+under|just\s+over|a\s+bit\s+under|a\s+bit\s+over|just\s+about|on\s+the\s+order\s+of|some)\s*$/i;
-  var APPROX_AFTER = /^\s*,?\s*(?:or\s+so\b|give\s+or\s+take(?:\s+a\s+few|\s+\d+)?\b|\u00b1|\+[-\/]?)/i;
+  var APPROX_AFTER = /^\s*,?\s*(?:or\s+so\b|give\s+or\s+take(?:\s+a\s+few|\s+\d+)?\b|\u00b1|\+[-/]?)/i;
   function approximateAmountNumbers(text) {
     var out = [];
     var seen = {};
