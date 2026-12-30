@@ -95,6 +95,13 @@ timing of the length of the pan out should be the same as the length of the scen
 other, all four edges in a straight line, 6 % closer or further every second from the moment the picture appears
 until it has faded out. It never rests, never eases, never slides, and the face keeps its place on the screen.
 
+**The same side** (owner, 2026-12-29: "if you're on the left side of them, you always film both of them from the
+left side ... if you film person A from the left and person B from the right, it leads to mental confusion that
+they are the same people"): two people who face each other keep opposite places for the whole scene, so they look
+opposite ways in every picture. `sceneSides` gives the places (kept in `scene.sides`, carried into the next scene),
+`shotPrompt` says them to the picture maker, and `pictureFault` has a picture made once more when a face looks the
+wrong way, inside the same limits as any other clear mistake.
+
 **The full video** (`movie`; owner, 2026-12-26: "or we can do it with full video for $7"): offered where a maker of
 real video is switched on (`clipConfigured`, clip.ts) and the plan has clips. Every picture is made first, as in
 any book, and becomes the first frame of a short silent clip (`moveShots`, `clipWords`: one camera move, small

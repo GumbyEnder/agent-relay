@@ -140,6 +140,36 @@ console.log("pictures of people:");
   ok("the closeness the writer planned is kept", VB.cleanBeats({ beats: [{ say: "a", picture: "p", shot: "medium" }, { say: "b", picture: "p", shot: "huge" }] }, new Set()).map((b) => b.size ?? "-").join() === "medium,-");
 }
 
+// ── The same side ─────────────────────────────────────────────────────────────────────────────
+// Owner, 2026-12-29: "if you're on the left side of them, you always film both of them from the left side".
+console.log("the camera stays on one side of two people:");
+{
+  const people = [{ id: "ruth", name: "Ruth" }, { id: "naomi", name: "Naomi" }], orpah = { id: "orpah", name: "Orpah" };
+  const shot = (id: string, focusWords: string, cast: string[], size: "face" | "medium" | "wide" | "detail" = "face") => ({ id, beats: [], prompt: `picture ${id}`, cast, focusWords, size, move: { type: "push" as const } });
+  const shots = [shot("a", "Ruth's face", ["ruth"]), shot("b", "Naomi's face", ["naomi", "ruth"]), shot("c", "Ruth and Naomi", ["ruth", "naomi"], "medium")];
+  const sides = VB.sceneSides(shots, people);
+  ok("two who talk are on opposite sides", sides.ruth === "left" && sides.naomi === "right", sides);
+  const pillars = { brand: "", palette: [], look: "realistic cinematic photographs", feel: "", emotion: "", writing: "", music: "", era: "", rules: [] };
+  const scene = { n: 1, id: "s1", title: "The vow", summary: "", emotion: "love", cast: ["ruth", "naomi"], beats: [], shots, sides, state: "voiced" as const };
+  const said = shots.map((s) => VB.shotPrompt(s, scene, pillars, [{ role: "previous" }], people));
+  const ruth = /Ruth is on the left of the picture, turned toward the right and looking right/, naomi = /Naomi is on the right of the picture, turned toward the left and looking left/;
+  ok("every picture says it: alone, over the shoulder and together", ruth.test(said[0]!) && !naomi.test(said[0]!) && [said[1]!, said[2]!].every((x) => ruth.test(x) && naomi.test(x)), said);
+  ok("nothing asks for another side or angle", said.every((x) => /stays on the same side/.test(x) && !/change the camera angle/.test(x)) && !/Vary the angle|the side and the light/.test(job.__test.prompts.SCENE_SYSTEM) && /never the side/.test(job.__test.prompts.SCENE_SYSTEM));
+  ok("a detail and somebody alone need no side", !/Camera side/.test(VB.shotPrompt(shot("d", "Ruth's hand", ["ruth"], "detail"), scene, pillars, [], people)) && Object.keys(VB.sceneSides(shots, [people[0]!])).length === 0);
+  ok("places hold when the pictures change", VB.sceneSides([...shots].reverse(), people, { ruth: "right", naomi: "left" }).ruth === "right");
+  ok("the next scene keeps them", VB.sceneSides(shots, people, {}, { ruth: "right", naomi: "left" }).naomi === "left");
+  const parted = VB.sceneSides(shots, people, {}, { ruth: "left", naomi: "left" });
+  ok("…but never leaves two who talk on one side", parted.ruth !== parted.naomi, parted);
+  const three = VB.sceneSides([shot("a", "Naomi's face", ["naomi"]), shot("b", "Orpah's face", ["orpah"]), shot("c", "Naomi's face", ["naomi"]), shot("d", "Ruth's face", ["ruth"])], [...people, orpah]);
+  ok("one who talks to two is across from both", three.naomi !== three.orpah && three.naomi !== three.ruth, three);
+  const face = (who: string, looks: unknown) => ({ who, x: 0.5, y: 0.4, w: 0.12, h: 0.24, looks });
+  const fault = (...faces: unknown[]) => VB.pictureFault(VB.cleanCheck({ faces, kind: "photo", faults: [] }), "realistic photographs", false, { sides, people });
+  ok("a face turned the wrong way is a mistake", /Naomi looks right and must be on the right, looking left/.test(fault(face("Naomi", "right"))), fault(face("Naomi", "right")));
+  ok("the right way, straight ahead or not said is none", fault(face("Naomi", "left"), face("Ruth", "right")) === "" && fault(face("Naomi", "front")) === "" && fault(face("Ruth", undefined)) === "");
+  ok("BeeZilla's eyes are asked which way", /"looks": "left" \| "right" \| "front"/.test(job.__test.shotQuestion(shots[2]!, people, [])));
+  ok("the question still fits what the eyes read", job.__test.shotQuestion({ ...shots[2]!, focusWords: "f".repeat(90) }, Array.from({ length: 4 }, (_, i) => ({ id: `p${i}`, name: "n".repeat(40) })), Array.from({ length: 4 }, (_, i) => ({ id: `p${i}`, name: "n", kind: "person" as const, look: "l".repeat(200), head: "", speaks: true, gender: "any" as const, age: "" }))).length <= 1600);
+}
+
 // ── What BeeZilla's eyes say ──────────────────────────────────────────────────────────────────
 console.log("looking over a picture:");
 {
