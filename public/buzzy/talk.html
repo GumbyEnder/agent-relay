@@ -5152,8 +5152,17 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         .then(function (res) { return res.ok ? res.json() : null; })
         .then(function (data) {
           r.liveBusy = false;
-          // Once this recording has ended, the final clip owns the field.
-          if (recState !== r || !data || !data.ok) return;
+          if (!data || !data.ok) return;
+          var seg = dictSeg(r.uttId);
+          // This partial belongs to ITS OWN stretch (r.uttId), so a recorder
+          // that has already ended must not keep it from reaching the box:
+          // the 15 s split hands stretch 1's full clip to the transcriber
+          // while a partial for it may still be in flight, and if that stretch's
+          // final clip is transcribed as nothing the live words ARE its record
+          // (M-13 lost exactly this opening). dictLive refuses a segment already
+          // settled with words, so words that landed for a finished stretch are
+          // only ever a placeholder until their own final clip replaces them.
+          if (seg && seg.done) return;
           var text = jobNameFix(brandName(data.text)).trim();
           if (text) dictLive(r.uttId, text);
         })
@@ -6541,7 +6550,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // A guess that comes back with nothing must never blank the words this
       // stretch already shows: once words are on the box for a stretch, a later
       // empty event (a partial the model heard as nothing) is an update of the
-      // same stretch, not a deletion of it. M-13 — same rule as dictFinal.
+      // same stretch, not a deletion of it. The recorder lane depends on this:
+      // a live partial for stretch 1 can land AFTER the 15 s split (liveWords is
+      // slower than the cap at the turn boundary), and that partial is the only
+      // record of the opening when the whole-clip transcription hears nothing.
+      // M-13 — same rule as dictFinal.
       if (!t) { dictRender(dictOwner(id)); return; }
       if (t && dictOwner(id) === dict) bzFreezeView();
       seg.text = t;
@@ -6562,12 +6575,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         var t = String(text || "").trim();
         var kept = String(seg.text || "").trim();
         // An authoritative "no words" must not erase the words this stretch
-        // already shows (its live guess, or an earlier transcription). The
-        // recogniser/live lane that drops the FIRST stretch of a two-stretch
-        // dictation did exactly this: a stretch whose final clip the server
-        // heard as nothing was settled empty, wiping the opening words that
-        // were already on the box while the lasting stretch's words kept it.
-        // M-13 — keep the best words we have.
+        // already shows (its live guess, or an earlier transcription). A two-
+        // stretch dictation on the recorder lane lost exactly the opening this
+        // way: stretch 1's whole clip came back from the server as nothing, so
+        // dictFinal(id, "") settled it empty and wiped the opening words that
+        // were already on the box (a late live partial carried them — see
+        // liveWords — but "final, authoritative, empty" threw them off). The
+        // lasting stretch's words kept it, giving the recorded "lost the
+        // beginning, kept the ending" shape. M-13 — keep the best words we have.
         if (t) seg.text = t;
         else if (kept) seg.text = kept;
         else seg.text = "";
