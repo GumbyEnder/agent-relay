@@ -125,6 +125,73 @@ for (const [label, claim] of [
   check(out !== claim, label + " → never left as written");
 }
 
+// (g)–(i) More explicit false-delivery phrasings the reviewer named — all must
+//     collapse to the honest line when no image was rendered.
+for (const [label, claim] of [
+  ["(g) 'I generated the image. You can download it below.'", "I generated the image. You can download it below."],
+  ["(h) 'Here's your image. It's blue and shows a lighthouse at dusk.'", "Here's your image. It's blue and shows a lighthouse at dusk."],
+  ["(i) 'Your image is ready.' on its own", "Your image is ready."],
+] as Array<[string, string]>) {
+  const out = guardImageDelivery(claim, NO);
+  check(out === HONEST_NO_IMAGE_SENTENCE, label + " → the honest no-image line");
+}
+
+// (j)–(m) Planning / task prose that merely names banners, logos and posters as
+//     work to be done MUST be returned byte-identical — never stripped, never
+//     replaced with the no-image apology (buzzygrok #20535 HOLD).
+function assertIntact(input: string, label: string): void {
+  const out = guardImageDelivery(input, NO);
+  check(out === input, label + " is returned byte-identical");
+  check(out.includes("did not produce an image") === false, label + " has no image apology");
+  check(/You can download it below/.test(out) === false, label + " has no dangling download promise");
+}
+
+assertIntact(
+  "Day 5 — Fri: Have the launch banner ready and save your logo at 300px.",
+  "(j) the 'Day 5 — Fri: Have the launch banner ready and save your logo' task line",
+);
+assertIntact(
+  "I've created a weekly plan for your new logo.",
+  "(k) 'I've created a weekly plan for your new logo.'",
+);
+assertIntact(
+  "I've made a checklist for your banner and logo.",
+  "(l) 'I've made a checklist for your banner and logo.'",
+);
+
+// (m) The full multi-line weekly plan that embeds the banner/logo milestone plus
+//     an opening sentence — returned byte-identical, opening line intact.
+const WEEKLY_PLAN =
+  "I've created a weekly plan for your new logo:\n" +
+  "Day 1 — Mon: draft the color palette and typography.\n" +
+  "Day 2 — Tue: sketch three logo concepts.\n" +
+  "Day 5 — Fri: Have the launch banner ready and save your logo at 300px.\n" +
+  "Your single next action today: pick the colors.";
+const monthlyPlanOut = guardImageDelivery(WEEKLY_PLAN, NO);
+check(monthlyPlanOut === WEEKLY_PLAN, "(m) the multi-line weekly plan is returned byte-identical");
+check(monthlyPlanOut.startsWith("I've created a weekly plan for your new logo:"), "(m) the plan's opening sentence survives");
+check(monthlyPlanOut.includes("Day 5 — Fri: Have the launch banner ready and save your logo at 300px."), "(m) the banner/logo milestone survives");
+check(monthlyPlanOut.includes("did not produce an image") === false, "(m) no image apology in the weekly plan");
+
+// (n) A checklist-style plan opening — returned byte-identical.
+const CHECKLIST_PLAN =
+  "I've made a checklist for your banner and logo:\n" +
+  "— Confirm the banner dimensions for the header.\n" +
+  "— Save a 300px logo for the favicon.\n" +
+  "— Export the banner as PNG.";
+const checklistPlanOut = guardImageDelivery(CHECKLIST_PLAN, NO);
+check(checklistPlanOut === CHECKLIST_PLAN, "(n) the checklist plan is returned byte-identical");
+check(checklistPlanOut.startsWith("I've made a checklist for your banner and logo:"), "(n) the checklist's opening sentence survives");
+check(checklistPlanOut.includes("did not produce an image") === false, "(n) no image apology in the checklist plan");
+
+// (o) A false-delivery claim nested between planning lines is STILL caught —
+//     tightening the patterns must not mask a real claim hidden in a plan.
+const nestedOut = guardImageDelivery(
+  WEEKLY_PLAN + "\nYour logo is ready. Take a look:",
+  NO,
+);
+check(nestedOut === HONEST_NO_IMAGE_SENTENCE, "(o) a real 'Your logo is ready' claim inside a plan still collapses to the honest line");
+
 // (a2) a direct "made + noun" delivery claim is still caught when phrased like
 //      the model actually writes it, and a plan-days "design a banner" is not.
 check(

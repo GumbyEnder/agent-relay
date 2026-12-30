@@ -135,27 +135,41 @@ function claimsImageInThisReply(sentence: string): boolean {
     /\b(?:i(?:['’]ve| have)?\s+attached|(?:is|are) attached|attached\s+(?:is|are))\b/i.test(sentence);
 }
 
+// A planning container noun names the shape of future work ("a plan", "a
+// checklist", "a schedule") rather than a picture already made. A DIRECT_DELIVERY
+// verb followed by one of these is telling the user what lies ahead ("I've
+// created a weekly plan for your new logo"), never claiming the picture itself
+// was produced this turn — so the tail between the verb and the image noun may
+// only be a direct object's modifiers, never a container or a "for/to <det>"
+// prepositional detour ("a checklist for your banner").
+
 /**
- * A sentence where the speaker, first-person present, claims to have MADE an
- * image and the artifact noun follows the verb (adjectives welcome) — "I
- * generated the image", "I've made your poster", "I generated a beautiful
- * image of a lighthouse". This is a delivery claim about a picture existing in
- * this turn. Planning prose uses the future or the bare task name instead
- * ("design a poster", "create a banner"), which does not match "made/…" + noun.
+ * A sentence where the speaker, first-person present, claims to have DIRECTLY
+ * MADE an image this turn — "I generated the image", "I've made your poster",
+ * "I generated a beautiful image of a lighthouse". Only the image noun as a
+ * direct object matches: the words between the verb and the noun are limited to
+ * a direct object's modifiers (an article plus a few adjectives), and a
+ * planning container ("a weekly plan", "a checklist") or a "for/to your …"
+ * detour in that gap is rejected, so "I've created a weekly plan for your new
+ * logo" and "I've made a checklist for your banner and logo" are NOT delivery
+ * claims. Planning prose that merely names the work to be done ("design a
+ * poster", "create a banner") does not match "made/…" + noun at all.
  */
 const DIRECT_DELIVERY = new RegExp(
-  String.raw`\bi(?:['’]?ve| have)?\s+(?:generated|created|rendered|produced|made|drew|drawn)\s+(?:(?:a|an|the|your)\s+)?(?:(?:[\w’'-]+\s+){0,6})${ATTACHED_IMAGE_NOUN.source}`,
+  String.raw`\bi(?:[’']?ve| have)?\s+(?:generated|created|rendered|produced|made|drew|drawn)\s+(?:(?:(?!\b(?:plans?|checklists?|schedules?|steps?|lists?|calendars?|templates?|outlines?|roadmap|roadmaps?|agenda|ideas?|drafts?)\b|(?:for|to)\s+(?:your|the|a|an|my|our|this)\s+)(?:[\w’'-]+\s+)){0,5})(?:${ATTACHED_IMAGE_NOUN.source})`,
   "i",
 );
 
 /**
- * A direct ready-or-persisted delivery claim about this turn's picture — "Your
- * image is ready", "The image has been saved to your Library". These describe
- * an artifact that exists now, never work to be done later, so they are false
- * when no image was rendered.
+ * A direct ready-or-persisted delivery claim about THIS turn's picture — "Your
+ * image is ready", "The image has been saved to your Library". Anchored to a
+ * real subject (your/the/this + an image noun) followed by a copula or
+ * passive-state verb and then ready/saved/stored, so an imperative task line
+ * ("Have the launch banner ready", "save your logo at 300px") — where the
+ * picture noun is not a state claim of this form — is never mistaken for one.
  */
 const READY_OR_SAVED = new RegExp(
-  String.raw`${ATTACHED_IMAGE_NOUN.source}[^.!?\n]{0,30}\b(?:ready|(?:been )?saved|stored)\b`,
+  String.raw`\b(?:your|the|this|our)\s+(?:images?|pictures?|illustrations?|drawings?|posters?|logos?|artworks?|thumbnails?|banners?|mockups?)\s+(?:is|are|was|now|has been|have been|has|have)\s+(?:now\s+)?(?:been\s+)?(?:safely\s+|successfully\s+)?(?:ready|saved|stored)\b`,
   "i",
 );
 
