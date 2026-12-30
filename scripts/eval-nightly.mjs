@@ -68,10 +68,11 @@ const opt = {
   outBody: value("out-body", null),
   case: value("case", null),
   out: value("out", null),
+  set: value("set", null),
 };
 
 // ── secrets: environment only, scanned everywhere, never printed ────────────
-const SECRET_ENV = ["BZ_TEST_PASSWORD", "BZ_EVAL_PASSWORD", "AGENT_CHAT_SECRET"];
+const SECRET_ENV = ["BZ_TEST_PASSWORD", "BZ_EVAL_PASSWORD", "BZ_EVAL_TOKEN", "AGENT_CHAT_SECRET"];
 const secretValues = () =>
   SECRET_ENV.map((name) => [name, process.env[name]]).filter(
     ([, v]) => typeof v === "string" && v.length >= 4,
@@ -109,6 +110,7 @@ function runRunner() {
   ];
   if (opt.base) args.push("--base", opt.base);
   if (opt.case) args.push("--case", opt.case);
+  if (opt.set) args.push("--set", opt.set);
   if (opt.out) args.push("--out", opt.out);
   return new Promise((res) => {
     const child = spawn(process.execPath, args, { cwd: ROOT, env: process.env });
