@@ -187,4 +187,14 @@ assert.ok(topbarSrc.includes('data-testid="afo-stale-pill"'), "stale warning is 
 const shellSrc = readFileSync(new URL("../src/components/app-shell.tsx", import.meta.url), "utf8");
 assert.ok(shellSrc.includes("prevProjectSlugRef"), "Back to URL without ?project= resets board scope to match URL");
 
+// Round 4 guards: nav tabs never shrink/scroll; tablet Needs-you cards auto-fit with natural
+// height and wrapping actions; legacy slug "default" keeps an explicit ?project= param.
+assert.ok(!/\.topbar \.nav\s*\{[^}]*overflow-x:\s*auto/.test(afoCss), "nav tabs must not scroll inside the topbar");
+assert.ok(afoCss.includes(".afo-root .topbar .nav { flex: none; flex-shrink: 0;"), "nav tabs never shrink in the topbar");
+assert.ok(afoCss.includes("@media (max-width: 1380px)") && afoCss.includes(".afo-root .presence > span:last-child"), "search shrinks to icon and presence label drops before nav collapses");
+assert.ok(afoCss.includes("grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr))"), "tablet Needs-you grid auto-fits columns");
+assert.ok(afoCss.includes(".afo-root .attention-card, .afo-root.show-detail .attention-card { height: auto; min-height: 160px; }"), "Needs-you cards drop fixed height");
+assert.ok(afoCss.includes("position: fixed; top: 54px; left: 8px; right: 8px"), "narrow filter popover stays inside viewport");
+assert.ok(shellSrc.includes('project: p?.slug || (p?.id !== "proj_default" ? p?.id : "default")'), "selectBoard keeps explicit ?project=default so fallback effect cannot undo it");
+
 console.log("agent-overview utils: all assertions passed");

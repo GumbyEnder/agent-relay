@@ -505,7 +505,8 @@ body.show-detail .detail { width:470px; }
 .afo-root .topbar { overflow: visible; max-width: 100%; }
 .afo-root .topbar > * { flex-shrink: 0; }
 .afo-root .topbar .spacer { flex: 1 1 0; min-width: 4px; }
-.afo-root .topbar .nav { flex-shrink: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.afo-root .topbar .nav { flex: none; flex-shrink: 0; min-width: auto; overflow: visible; }
+.afo-root .nav button { white-space: nowrap; flex: none; }
 .afo-root .filter-btn.has-filters { color: var(--accent); background: var(--accent-soft); position: relative; }
 .afo-root .filter-count { position: absolute; top: -4px; right: -5px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; background: var(--accent); color: var(--bg); font-size: 10px; font-weight: 600; line-height: 15px; text-align: center; }
 .afo-root .active-filters-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 5px 16px; background: var(--surface); border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted); }
@@ -598,5 +599,48 @@ body.show-detail .detail { width:470px; }
   .afo-root .account-menu-toggle { width: 16px; padding: 0; }
   .afo-root .stale-pill { height: 22px; padding: 0 5px; }
   .afo-root .stale-word { display: none; }
+
+  /* Keep the Missions filter popover inside narrow viewports. */
+  .afo-root .filter-pop { position: fixed; top: 54px; left: 8px; right: 8px; width: auto; max-width: calc(100vw - 16px); }
 }
+
+.afo-root .account-menu-toggle svg { width: 12px; height: 12px; }
+
+@media (max-width: 360px) {
+  .afo-root .topbar { padding: 0 4px; gap: 2px; }
+  .afo-root .board-label { max-width: 40px; }
+}
+
+/* Round 4: nav tabs never shrink/scroll; degrade search + presence first, then collapse to view menu. */
+@media (max-width: 1380px) {
+  .afo-root .search { width: 32px; height: 30px; padding: 0; justify-content: center; flex: none; }
+  .afo-root .search span:first-of-type, .afo-root .search kbd { display: none; }
+  .afo-root .presence > span:last-child { display: none; }
+  .afo-root .presence { gap: 0; }
+}
+
+@media (max-width: 1024px) {
+  .afo-root .nav { display: none; }
+  .afo-root .nav-toggle { display: block; }
+  .afo-root .nav-toggle-divider { display: inline-block; }
+
+  /* Needs you: auto-fit columns (1-2 on tablets), natural card height, wrapping buttons. */
+  .afo-root .attention-grid, .afo-root.show-detail .attention-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+    gap: 12px;
+  }
+  .afo-root .attention-card, .afo-root.show-detail .attention-card { height: auto; min-height: 160px; }
+  .afo-root .att-meta { flex-wrap: wrap; height: auto; row-gap: 4px; white-space: normal; }
+  .afo-root .att-title { white-space: normal; overflow-wrap: anywhere; }
+  .afo-root .att-actions { flex-wrap: wrap; row-gap: 6px; }
+  .afo-root .att-actions > div { flex-wrap: wrap; margin-left: auto; }
+  .afo-root .att-actions .btn { flex: none; }
+
+  /* Short tablet screens: size Queue to content and let main scroll rather than squeeze. */
+  .afo-root .lower, .afo-root .queue, .afo-root .queue-split { flex: none; min-height: 0; }
+  .afo-root .queue-panel, .afo-root #queue-panel { height: auto; min-height: 200px; max-height: 400px; flex: none; overflow-y: auto; }
+  .afo-root #queue-side { height: auto; min-height: 180px; overflow: visible; }
+  .afo-root #queue-side .qside-scroll { flex: none; max-height: 300px; overflow-y: auto; }
+}
+.afo-root .attention-card, .afo-root.show-detail .attention-card { height: auto; min-height: 160px; }
 

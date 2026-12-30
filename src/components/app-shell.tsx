@@ -420,7 +420,10 @@ export function AppShell({
       to: "/",
       search: (prev) => ({
         ...prev,
-        project: p?.slug && p.slug !== "default" ? p.slug : undefined,
+        // Keep ?project=default explicit: a board with legacy slug "default" must
+        // not clear the param (which the Back/Forward fallback effect would treat
+        // as "reset to default scope" and immediately undo this selection).
+        project: p?.slug || (p?.id !== "proj_default" ? p?.id : "default"),
       }),
     });
   };
