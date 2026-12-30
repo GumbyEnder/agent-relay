@@ -168,9 +168,16 @@ const IMAGE_MODIFIERS =
  * "made/…" + noun at all.
  */
 const DIRECT_DELIVERY = new RegExp(
-  String.raw`\bi(?:[’']?ve| have)?\s+(?:generated|created|rendered|produced|made|drew|drawn)\s+(?:(?:a|an|the|your|this|my)\s+)?(?:${IMAGE_MODIFIERS}){0,3}(?:${ATTACHED_IMAGE_NOUN.source})`,
+  String.raw`\bi(?:[’']?ve| have)?\s+(?:(?:just|now|already)\s+)?(?:generated|created|rendered|produced|made|drew|drawn|saved)\s+(?:(?:a|an|the|your|this|my)\s+)?(?:${IMAGE_MODIFIERS}){0,3}(?:${ATTACHED_IMAGE_NOUN.source})`,
   "i",
 );
+
+// First-person "saved" can also describe an earlier real save ("Yesterday I
+// saved your logo in your Library."), unlike a newly generated image. Preserve
+// only clearly past statements: the sentence must carry an explicit past-time
+// marker. A present-turn claim ("I've just saved the image to your Library.")
+// has none of these and is still caught.
+const EARLIER_SAVE_TIME = /\b(?:yesterday|earlier|previously)\b|\blast\s+(?:turn|time|night|week|session)\b|\bprevious\s+(?:turn|session)\b/i;
 
 /**
  * A direct ready-or-persisted delivery claim about THIS turn's picture — "Your
@@ -184,7 +191,7 @@ const DIRECT_DELIVERY = new RegExp(
  * for a claim.
  */
 const READY_OR_SAVED = new RegExp(
-  String.raw`\b(?:your|the|this|our)\s+(?:${IMAGE_MODIFIERS}){0,3}(?:${ATTACHED_IMAGE_NOUN.source})\s+(?:is|are|was|were|has been|have been|has|have)\s+(?:now\s+)?(?:(?:safely|successfully|been)\s+)?(?:ready|saved|stored)\b`,
+  String.raw`\b(?:your|the|this|our)\s+(?:${IMAGE_MODIFIERS}){0,3}(?:${ATTACHED_IMAGE_NOUN.source})\s+(?:is|are|was|were|has been|have been|has|have)\s+(?:now\s+)?(?:(?:safely|successfully|been)\s+)?(?:ready|saved|stored|(?:created|generated|rendered)\s+and\s+(?:saved|stored))\b`,
   "i",
 );
 
@@ -198,7 +205,7 @@ const READY_OR_SAVED = new RegExp(
 function claimsImageDeliveredInThisReply(reply: string): boolean {
   const sentences = String(reply || "").match(SENTENCE) ?? [];
   return sentences.some(claimsImageInThisReply) ||
-    DIRECT_DELIVERY.test(reply) ||
+    sentences.some((s) => DIRECT_DELIVERY.test(s) && !EARLIER_SAVE_TIME.test(s)) ||
     READY_OR_SAVED.test(reply);
 }
 

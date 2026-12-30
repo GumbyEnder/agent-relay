@@ -233,6 +233,38 @@ check(
   "a planning 'design a banner' line is left intact",
 );
 
+// ── W-01 follow-up (buzzygrok #20642): first-person Library saves, adverb gap,
+// compound passive creation-and-save, and clearly past earlier-turn saves. ────
+const FOLLOWUP_DOC = { renderedImage: false, bookPictures: false, renderedDocText: true };
+for (const [label, claim] of [
+  ["(w1) 'I've saved the image to your Library.'", "I've saved the image to your Library."],
+  ["(w2) 'I saved your logo in your Library.'", "I saved your logo in your Library."],
+  ["(w3) 'I've just generated the image.'", "I've just generated the image."],
+  ["(w4) 'Your image has been created and saved.'", "Your image has been created and saved."],
+] as Array<[string, string]>) {
+  check(guardImageDelivery(claim, NO) === HONEST_NO_IMAGE_SENTENCE, label + " (no image, no doc) → honest no-image line");
+  const docOut = guardImageDelivery(claim, FOLLOWUP_DOC);
+  check(!docOut.includes("I've saved") && !docOut.includes("I saved") && !docOut.includes("just generated") && !docOut.includes("created and saved"),
+    label + " (doc turn, existing claimsImage predicate) → false picture claim stripped");
+  check(guardImageDelivery(claim, RENDERED) === claim, label + " (image rendered) → byte-identical");
+}
+
+// Earlier real saves and near-boundary controls stay byte-identical.
+assertIntact("Yesterday I saved your logo in your Library.", "(w5a) clearly past earlier-turn save (Yesterday)");
+assertIntact("Earlier I saved your logo in your Library.", "(w5b) clearly past earlier-turn save (Earlier)");
+assertIntact("I saved the image in a previous turn.", "(w5c) clearly past earlier-turn save (previous turn)");
+assertIntact("Save your logo at 300px.", "(w6a) imperative save");
+assertIntact("Have the banner ready by Friday", "(w6b) imperative ready");
+assertIntact("Day 3: generate a logo for the header", "(w6c) planning day line");
+assertIntact("I've made a checklist for your logo.", "(w6d) checklist planning line");
+assertIntact("I've saved the newsletter plan to your Library.", "(w6e) document save, not an image noun direct object");
+assertIntact("I couldn't generate the image, so nothing was saved.", "(w6f) negated/failed attempt");
+// A bare present-tense past-looking adverb without a clear past marker is NOT exempt:
+check(
+  guardImageDelivery("I've just saved the image to your Library.", NO) === HONEST_NO_IMAGE_SENTENCE,
+  "(w7) 'I've just saved the image to your Library.' (present turn, no past marker) is still caught",
+);
+
 // ── a whole turn, hermetically ─────────────────────────────────────────────
 const gateway = createServer((req, res) => {
   let body = "";
