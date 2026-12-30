@@ -110,7 +110,7 @@ import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./del
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, blankInventedDates, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, type SearchWorkFoundHit } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, blankInventedDates, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, flagUnresolvedCounts, type SearchWorkFoundHit } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { markJobStarted } from "./jobLifecycle";
 import { resolveJobTitle } from "./jobTitle";
@@ -7006,6 +7006,18 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       );
       cleanReply = settled.text;
     }
+  }
+  // H-45 (buzzygrok #20328 item 5): their ask names two counts of the same
+  // thing that disagree and neither is verified ("Lena counted 72, Omar 64 —
+  // need to reach 100 mugs"), and the reply still treated them as
+  // interchangeable branches ("you need 28 or 36 more"). The deterministic
+  // backstop surfaces the conflict and asks which count is right; a reply that
+  // already names the contradiction, commits to one count, or never engaged
+  // with the numbers is left exactly as the model wrote it.
+  {
+    const flagged = flagUnresolvedCounts(cleanReply, message);
+    noteGuardIfChanged(trace, "unresolved_conflicting_counts", cleanReply, flagged);
+    if (flagged !== cleanReply) cleanReply = flagged;
   }
   // ── A refused save_request is answered with the refusal only (16142) ──
   // Same shape as the Library delivery check above. A save that did not happen

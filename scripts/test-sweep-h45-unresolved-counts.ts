@@ -1,0 +1,127 @@
+// H-45: two conflicting counts of the same thing are a question, not a choice.
+//
+// Live signed-in QA (buzzygrok #20328 item 5): the person needs to reach 100
+// mugs, "Lena counted 72 and Omar 64 and neither count is checked." BeeZilla
+// answered the two conditional outcomes (28 or 36 more) and treated the two
+// conflicting counts as interchangeable branches — it never resolved, or even
+// flagged, that the input itself was unresolved.
+//
+// The fix has two halves (AGENTS.md: "enforced by code, never only described to
+// a model"; buzzygrok: behavioral tests, no paid model):
+//   1. the persona states the rule (oneMode.ts CONFLICTING NUMBERS), and
+//   2. flagUnresolvedCounts in replyGuards.ts is the deterministic backstop —
+//      input -> output on a string, so this suite exercises it directly.
+//
+// These tests are BEHAVIORAL: real asks and replies in, the surfaced reply (or
+// the decision to leave the reply alone) out. They do not call a model, and
+// they must not false-positive on normal arithmetic or two genuinely different
+// quantities.
+//
+//   usage: npx tsx scripts/test-sweep-h45-unresolved-counts.ts
+import {
+  unresolvedCountConflict,
+  flagUnresolvedCounts,
+  countConflictQuestion,
+  countConflictSurfaced,
+} from "../src/lib/buzzy/replyGuards";
+import { ONE_PERSONA } from "../src/lib/buzzy/oneMode";
+
+let failed = 0;
+let passed = 0;
+const check = (name: string, ok: boolean, detail?: string) => {
+  if (ok) { passed++; console.log("ok   ", name); }
+  else { failed++; console.log("FAIL ", name, detail ? "— " + detail : ""); }
+};
+
+// ── The H-45 repro shape is flagged ───────────────────────────────────────
+{
+  const ask =
+    "I need to reach 100 mugs, but Lena counted 72 and Omar 64 and neither count is checked.";
+  const c = unresolvedCountConflict(ask);
+  check(
+    "the H-45 mugs ask is an unresolved conflict",
+    !!c && c.figures.includes(72) && c.figures.includes(64),
+    JSON.stringify(c),
+  );
+  check("both named sources are read", !!c && c.sources.join(" ") === "Lena Omar", JSON.stringify(c));
+
+  // The failure reply gave both branches and never surfaced the conflict.
+  const failureReply = "You need to make 28 or 36 more mugs to reach 100.";
+  check("the interchangeable reply has not surfaced the conflict", !countConflictSurfaced(failureReply));
+  const surfaced = flagUnresolvedCounts(failureReply, ask);
+  check(
+    "the backstop asks which count is right",
+    /which (?:one )?count is right/.test(surfaced) && /Lena counted 72/.test(surfaced) && /Omar counted 64/.test(surfaced),
+    surfaced,
+  );
+  check("the reply's own answer is kept", surfaced.startsWith(failureReply), surfaced);
+}
+
+// ── Verified / single-count / resolved asks do NOT false-positive ────────
+{
+  // The optional-first-count verb: only one figure, no conflict.
+  check("a single count is not a conflict", unresolvedCountConflict("I need 100 mugs and Lena counted 72.") === null);
+  // Equal counts are agreeing sources, not a conflict.
+  check("agreeing counts are not a conflict", unresolvedCountConflict("Lena counted 72 and Omar counted 72.") === null);
+  // A count settled in the same breath is not unresolved.
+  check("an 'I checked' resolution is not flagged", unresolvedCountConflict("Lena counted 72 and Omar counted 64, but I checked and Tom had 66.") === null);
+  // The H-45 absence phrases must NOT stand the guard down (they mean "not verified").
+  check("'neither count is checked' still flags", unresolvedCountConflict("I need to reach 100 mugs but Lena counted 72 and Omar 64 and neither count is checked.") !== null);
+  // No counting verb: normal arithmetic is not a count conflict.
+  check("plain arithmetic is not flagged", unresolvedCountConflict("I have 72 and need 28 more, so 72 minus 64 is 8.") === null);
+  check("two unrelated quantities are not flagged", unresolvedCountConflict("Sam counted 10 ducks at the pond and 5 geese flew in.") === null);
+  check("a recipe with two amounts is not flagged", unresolvedCountConflict("The cake needs 2 cups of flour and 1 cup of sugar.") === null);
+  check("ages are not counted conflicts", unresolvedCountConflict("The kids are 6 and 4 years old.") === null);
+  // A different subject's count is not the same measurement.
+  check("a later count of something else is not flagged", unresolvedCountConflict("Lena counted 72 mugs; but she also counted 5 plates.") === null);
+  // Phrased without a counting verb: a deliberate, harmless miss (recall trade-off).
+  check("'says' without a counting verb is not flagged (miss, by design)", unresolvedCountConflict("Lena says 72, Omar says 64.") === null);
+}
+
+// ── The reply side: only steer when it treated the counts as interchangeable ──
+{
+  const ask = "I need to reach 100 mugs; I have 72 on the shelf and 64 in storage.";
+  // Two genuinely different quantities, no counting verb -> no conflict -> nothing appended.
+  check(
+    "a reply is untouched when the ask has no conflict",
+    flagUnresolvedCounts("You need 36 more.", ask) === "You need 36 more.",
+  );
+
+  const conflictAsk = "I need to reach 100 mugs, but Lena counted 72 and Omar counted 64 and neither is verified.";
+  check(
+    "a reply that already asks which is right is untouched",
+    flagUnresolvedCounts("Lena's 72 and Omar's 64 disagree — which count is correct?", conflictAsk) ===
+      "Lena's 72 and Omar's 64 disagree — which count is correct?",
+  );
+  check(
+    "a reply that commits to one count is untouched",
+    flagUnresolvedCounts("I'll go with Lena's 72, so you need 28 more.", conflictAsk) ===
+      "I'll go with Lena's 72, so you need 28 more.",
+  );
+  check(
+    "a reply that acknowledges it depends is untouched",
+    flagUnresolvedCounts("It depends on which count is right, so 28 or 36.", conflictAsk) ===
+      "It depends on which count is right, so 28 or 36.",
+  );
+  check(
+    "a reply that has not engaged (no number) is untouched",
+    flagUnresolvedCounts("Happy to help with the mugs!", conflictAsk) === "Happy to help with the mugs!",
+  );
+}
+
+// ── The question it appends is honest and self-contained ─────────────────
+{
+  const q = countConflictQuestion({ figures: [72, 64], sources: ["Lena", "Omar"] });
+  check("the appended question names both counts and asks which is right", /Lena counted 72 and Omar counted 64/.test(q) && /which one is correct/.test(q), q);
+}
+
+// ── The persona states the rule (the 'described to a model' half) ─────────
+{
+  check(
+    "ONE_PERSONA carries the CONFLICTING NUMBERS rule",
+    /CONFLICTING NUMBERS/.test(ONE_PERSONA) && /do not treat both as interchangeable branches/.test(ONE_PERSONA),
+  );
+}
+
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

@@ -2288,3 +2288,171 @@ export function stateComputedSheetTotal(reply: string, figure: string | null): s
   const sentence = `The total is ${figure}.`;
   return base ? `${base}\n\n${sentence}` : sentence;
 }
+
+// ── H-45: two counts of the same thing that disagree are a question, not a choice ──
+
+/**
+ * H-45 (buzzygrok #20328 item 5): the person needs to reach 100 mugs. "Lena
+ * counted 72 and Omar 64, and neither count is checked." BeeZilla answered "you
+ * need 28 or 36 more" — treating the two conflicting counts as interchangeable
+ * branches, so it never resolved that the input itself was unresolved.
+ *
+ * Two halves, per the repo rule ("enforced by code, never only described to a
+ * model") and buzzygrok's behavioral-test rule:
+ *   1. the persona is told the rule (oneMode.ts), AND
+ *   2. `flagUnresolvedCounts` below is the deterministic backstop: it spots the
+ *      unresolved conflict in the person's ask and, when the reply still treats
+ *      the counts as interchangeable, appends one honest question so Talk
+ *      surfaces the conflict and asks which count is right.
+ *
+ * PRECISION over recall, on purpose. This must NEVER rewrite normal arithmetic
+ * or two genuinely different quantities, and an over-steered reply is worse than
+ * a missed one. So it only fires when all of these hold:
+ *   - the ask has at least two DISTINCT figures, each tied to a counting or
+ *     measuring verb ("counted", "measured", "estimated", "tallied",
+ *     "recorded") and each attributed to a distinct NAMED source (a
+ *     capitalised proper name like Lena/Omar, or the ellipsis form "... and
+ *     Omar 64" that follows a full count);
+ *   - the figures differ (equal counts are just agreeing sources, no conflict);
+ *   - the ask does NOT already settle it: no "I checked", no "the real count
+ *     is 66", no positive confirmation. "neither count is checked" and "not
+ *     verified" are absence, not a settlement, and do NOT stand the guard down
+ *     (that is the exact H-45 repro).
+ * The reply side is narrower still: it only appends when the reply has NOT
+ * already surfaced the conflict or committed to one count (says "disagree",
+ * "which count is right", "assuming Lena's", "going with Omar's", "depends
+ * which") AND the reply actually contains a number (so we know it answered;
+ * a reply that does not engage is never rewritten). Everything else is left
+ * exactly as the model wrote it.
+ *
+ * Trade-off, stated plainly: the detector reads the SHAPE of a conflict, not its
+ * truth. A sentence like "Lena counted 72, Omar counted 64" is treated as
+ * unresolved even when the speaker clearly favours one of them, as long as they
+ * did not say the count is checked — a real conflict with no verified figure is
+ * exactly when a single confident answer is wrong, so that bias is intentional.
+ * Conversely it misses a conflict the person phrased without a counting verb
+ * ("Lena says 72, Omar says 64") — that is a missed surface, and the harmless
+ * direction.
+ */
+
+/** The figures and the named sources that stated them, once a conflict is found. */
+export interface ConflictingCounts {
+  /** The disagreeing figure, in the order they appeared. */
+  figures: number[];
+  /** A display name per figure: "Lena", "Omar", "source A", … */
+  sources: string[];
+}
+
+/** A full "Source counted/measured … N" attribution, e.g. "Lena counted 72". */
+const COUNT_ATTRIBUTION =
+  /(\b[A-Z][A-Za-z'’-]{1,}\b)\s+(?:also\s+)?(?:counted up\b|counted at\b|counted\b|counts\b|measured\b|estimates?\b|reckoned\b|tallied\b|recorded\b|logged\b)\s+(?:at\s+)?(\d{1,3}(?:,\d{3})*)\b/g;
+/**
+ * The ellipsis form that follows a full count: "Lena counted 72 and Omar 64" —
+ * the second figure drops the verb ("counted") but keeps its named source. The
+ * counted subject is the same because the pair sits on one clause. 80 characters
+ * is the longest a connector "and/he/she/… counted at exactly" can convincingly be.
+ */
+const COUNT_ELLIPSIS =
+  /(?:and|,|while|but|then|also|, and)\s+([A-Z][A-Za-z'’-]{1,})\s+(?:(?:also\s+)?(?:counted|counted at|measured|estimated|reckoned|tallied|recorded)\s+)?(\d{1,3}(?:,\d{3})*)\b/i;
+
+/** A counting word anywhere, so a lone number never reads as a count. */
+const COUNTING_CONTEXT = /\b(?:counted|counts?|counted up|measured|estimated|reckoned|tallied|recorded|tally)\b/i;
+
+/**
+ * The ask already settled the count — a positive affirmation, not the H-45
+ * absence phrases ("neither count is checked", "not verified" carry CHECKED/
+ * VERIFIED but mean NOT verified and must NOT stand this guard down).
+ */
+const SETTLED_AFFIRM = [
+  /\b(?:i(?:'|’)?ve|i have|i|we(?:'|’)?ve|we have|we)\s+(?:double-?)?checked\b/i,
+  /\b(?:that(?:'|’)s|it(?:'|’)s|the count(?: is| was| =|:)|the real (?:count|number|figure)(?: is| was)?)\s+(?:confirmed|verified|checked)\b/i,
+  /\b(?:the|this) (?:real|actual|correct|true) (?:count|number|figure) (?:is|was)\s+\d/i,
+  /\b(?:count(?:ed)?|number|figure|total)[\s\S]{0,40}\b(?:is|was)\s+confirmed\b/i,
+];
+
+/** The reply already surfaced the conflict or committed to one count. */
+const SURFACED =
+  /\b(?:disagree|disagrees|conflict|conflicts?|differ|differs|differ(?:s)? from|don'?t match|doesn'?t match|do not match|can'?t tell|cannot tell|couldn'?t say|not enough to choose|unresolved|unverified|unchecked|neither(?: is)? (?:verified|checked|confirmed|right)|left to check)\b|\b(?:which|what)(?: one)?(?: is)? (?:count|figure|number|one)?(?: is)? (?:right|correct)\b|\b(?:is|was|seems|sounds) (?:right|correct(?: count)?)\b|\bassuming\b|\bgoing with\b|\b(?:i(?:'|’)?ll|i will|i) (?:use|take|trust|go with)\b|\b(?:using|trusting|taking) [A-Z][A-Za-z]+\b|\bdepends? (?:on|which)\b|\beither (?:count|figure|way)\b|\bwhichever\b/i;
+
+/** A reply that engages with the figures at all has a digit; unrelated glance-overs are untouched. */
+const HAS_A_NUMBER = /\d/;
+
+/** Order figures and their sources by first appearance. */
+function orderPairs(pairs: Array<{ source: string; figure: number }>): { figures: number[]; sources: string[] } {
+  const seen = new Map<number, string>();
+  for (const p of pairs) if (!seen.has(p.figure)) seen.set(p.figure, p.source);
+  const entries = [...seen.entries()];
+  if (entries.length < 2) return { figures: [], sources: [] };
+  return { figures: entries.map(([f]) => f), sources: entries.map(([, s]) => s) };
+}
+
+/**
+ * Detect an unresolved conflicting-count pattern in a person's ask. Returns the
+ * disagreeing figures and their named sources, or null when the shape is not a
+ * conflict (or the conflict is already settled). Conservative by design — see
+ * the section comment for the precision/recall trade-off.
+ */
+export function unresolvedCountConflict(ask: string): ConflictingCounts | null {
+  const text = String(ask ?? "");
+  if (text.length > 400 || !text.trim()) return null;
+  if (!COUNTING_CONTEXT.test(text)) return null;
+  if (SETTLED_AFFIRM.some((re) => re.test(text))) return null;
+
+  const pairs: Array<{ source: string; figure: number }> = [];
+  COUNT_ATTRIBUTION.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = COUNT_ATTRIBUTION.exec(text))) {
+    const figure = Number(m[2]!.replace(/,/g, ""));
+    if (Number.isFinite(figure)) pairs.push({ source: m[1]!, figure });
+    // The ellipsis form directly after a full count: "… counted 72 and Omar 64".
+    const after = text.slice(m.index + m[0].length, m.index + m[0].length + 80);
+    const e = COUNT_ELLIPSIS.exec(after);
+    // The ellipsis regex is /i so the connector matches human casing ("AND", "and");
+    // the SOURCE must still be a real capitalized proper noun, not a lower-case
+    // pronoun ("… and she counted 5 plates" is a different quantity, not a name).
+    if (e && /[A-Z]/.test(after[e.index + e[0].indexOf(e[1]!)] ?? "")) {
+      const eFigure = Number(e[2]!.replace(/,/g, ""));
+      if (Number.isFinite(eFigure)) pairs.push({ source: e[1]!, figure: eFigure });
+    }
+  }
+  if (pairs.length < 2) return null;
+  const { figures, sources } = orderPairs(pairs);
+  // Two or more DISTINCT figures from distinct NAMED sources: the shape of a conflict.
+  if (figures.length < 2 || new Set(sources).size < 2) return null;
+  return { figures, sources };
+}
+
+/**
+ * Does the reply already name the conflict, ask which is right, or commit to one
+ * count? If so it has done the job and must not be rewritten.
+ */
+export function countConflictSurfaced(reply: string): boolean {
+  return SURFACED.test(String(reply ?? ""));
+}
+
+/**
+ * The honest question appended when the reply treated the counts as
+ * interchangeable branches and the turn already answered (so it engaged). The
+ * figures and source names come entirely from the person's own ask — nothing
+ * is invented.
+ */
+export function countConflictQuestion(c: ConflictingCounts): string {
+  const named = c.sources.map((s, i) => `${s} counted ${c.figures[i]}`).join(" and ");
+  return `That depends on which count is right — ${named}. Neither is confirmed, so could you tell me which one is correct and I'll answer once?`;
+}
+
+/**
+ * Deterministic backstop for H-45. When the person's ask has an unresolved
+ * conflicting-count pattern and the reply has NOT already surfaced it (and has
+ * actually engaged with a number), append the honest question naming both counts
+ * and asking which one is correct. Everything else returns the reply unchanged.
+ */
+export function flagUnresolvedCounts(reply: string, ask: string): string {
+  const conflict = unresolvedCountConflict(ask);
+  if (!conflict) return reply;
+  const body = String(reply ?? "");
+  if (!HAS_A_NUMBER.test(body)) return body; // not an answer about the numbers — leave it
+  if (countConflictSurfaced(body)) return body;
+  const base = body.trimEnd();
+  return base ? `${base}\n\n${countConflictQuestion(conflict)}` : countConflictQuestion(conflict);
+}
