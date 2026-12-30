@@ -182,6 +182,59 @@ const check = (name: string, ok: boolean, detail?: string) => {
     "plain 'mugs in total' reply is left byte-identical",
     flagUnresolvedCounts(sumReply, sumAsk) === sumReply,
   );
+
+  // REVIEWER HOLD: UNRESOLVED_CONTEXT used to match bare `count` (the `count` in
+  // "... count together?") and standalone `different` ("... different customers ..."),
+  // so these two plain sums were mis-flagged as conflicts. Both must stay null and the
+  // sum replies must come back byte-identical.
+  const boxesAsk =
+    "Lena counted 10 boxes and Omar counted 5 boxes. How many boxes did they count together?";
+  check("boxes-... count together? ask is not a conflict", unresolvedCountConflict(boxesAsk) === null);
+  check(
+    "boxes-... count together? reply (with 'together') is left byte-identical",
+    flagUnresolvedCounts("They counted 15 boxes together.", boxesAsk) === "They counted 15 boxes together.",
+  );
+  check(
+    "boxes-... count together? reply (bare) is left byte-identical",
+    flagUnresolvedCounts("They counted 15 boxes.", boxesAsk) === "They counted 15 boxes.",
+  );
+
+  const customersAsk =
+    "Lena wrote 10 emails and Omar wrote 12 emails to different customers. How many emails did they write altogether?";
+  check(
+    "emails-to-different-customers ask is not a conflict (standalone 'different' is not disagreement)",
+    unresolvedCountConflict(customersAsk) === null,
+  );
+  check(
+    "emails-to-different-customers reply (with 'altogether') is left byte-identical",
+    flagUnresolvedCounts("They wrote 22 emails altogether.", customersAsk) === "They wrote 22 emails altogether.",
+  );
+  check(
+    "emails-to-different-customers reply (bare) is left byte-identical",
+    flagUnresolvedCounts("They wrote 22 emails.", customersAsk) === "They wrote 22 emails.",
+  );
+}
+
+// ── Positive control: the SAME plain sums, but with genuine unverified/disagreeing
+// wording added, MUST be flagged (the override stays precise, not dropped). ─────────
+{
+  const boxesAsk =
+    "Lena counted 10 boxes and Omar counted 5 boxes. I haven't checked either count — my two counts disagree. How many boxes did they count together?";
+  const c = unresolvedCountConflict(boxesAsk);
+  check(
+    "boxes ask + 'haven't checked ... my two counts disagree' IS a conflict",
+    !!c && c.figures.includes(10) && c.figures.includes(5),
+    JSON.stringify(c),
+  );
+  const reply = "They counted 15 boxes together.";
+  const surfaced = flagUnresolvedCounts(reply, boxesAsk);
+  check(
+    "the unresolved boxes reply keeps its own words and gets the question appended",
+    surfaced !== reply &&
+      surfaced.startsWith(reply) &&
+      /Lena counted 10 and Omar counted 5/.test(surfaced),
+    surfaced,
+  );
 }
 
 // ── Bare "wrote" without explicit conflict context is a sum, not a conflict ─

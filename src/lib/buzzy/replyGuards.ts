@@ -2434,11 +2434,17 @@ const ADDITIVE_TOTAL =
 /**
  * The explicit unresolved-conflict / unverified framing that keeps a two-figure ask a
  * conflict even when a sum word is nearby: "counts ... disagree", "haven't checked",
- * "neither ... verified", "which ... right", "counts/figure". Without any of these a
- * lone "wrote 10 emails, wrote 12 emails" is a generic verb on a sum, not a conflict.
+ * "neither ... verified", "which ... right". This override must ONLY fire on real
+ * disagreement or unverified-count wording — never on the bare generic words `count`,
+ * `counts`, `figure(s)` or standalone `different`, which ride along inside innocuous
+ * plain-sum asks ("... count together?", "... to different customers ..."). Without a
+ * genuine disagreement/unverified marker here, a lone "wrote 10 emails, wrote 12
+ * emails" / "counted 10 boxes, counted 5 boxes" is a generic verb on a sum, not a
+ * conflict. `differ`/`differs` are kept only where anchored to a count noun
+ * ("counts differ"), never standalone.
  */
 const UNRESOLVED_CONTEXT =
-  /\b(?:disagree|disagrees|disagreeing|conflict|conflicting|differ|differs|different|haven'?t\s+checked|havent checked|not\s+(?:yet\s+)?(?:checked|verified)|is\s+checked|was\s+checked|neither[^.]{0,30}?\b(?:checked|verified|confirmed)|which[^.]{0,30}?\b(?:right|correct)|counts?|figures?|unresolved|unverified)\b/i;
+  /\b(?:disagree(?:s|ing)?|disagreement|conflict(?:s|ing)?|counts?\s+differ(?:s| from)?|unresolved|unverified|unconfirmed|have(?:n'?t| not)\s+checked|havent checked|not\s+(?:yet\s+)?(?:checked|verified)|neither[^.]{0,30}?\b(?:checked|verified|confirmed)|which[^.]{0,30}?\b(?:right|correct))\b/i;
 
 /** One person-attributed count lifted out of the ask. */
 interface CountClaim {
