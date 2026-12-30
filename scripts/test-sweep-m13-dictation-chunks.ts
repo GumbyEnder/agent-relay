@@ -38,7 +38,7 @@ const seed = [
 // covers it — that is the guard that 400 (the old value) could not pass.
 const wordsPerSecond = 8;
 const seconds = 60;
-let script: string[] = [];
+const script: string[] = [];
 while (script.join(" ").split(/\s+/).length < wordsPerSecond * seconds) script.push(...seed);
 const transcript = script.join(" ");
 const spokenWords = transcript.split(/\s+/).length;
