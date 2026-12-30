@@ -233,6 +233,86 @@ check(
   "a planning 'design a banner' line is left intact",
 );
 
+// ── W-01 follow-up (buzzygrok #20642): first-person Library saves, adverb gap,
+// compound passive creation-and-save, and clearly past earlier-turn saves. ────
+const FOLLOWUP_DOC = { renderedImage: false, bookPictures: false, renderedDocText: true };
+for (const [label, claim] of [
+  ["(w1) 'I've saved the image to your Library.'", "I've saved the image to your Library."],
+  ["(w2) 'I saved your logo in your Library.'", "I saved your logo in your Library."],
+  ["(w3) 'I've just generated the image.'", "I've just generated the image."],
+  ["(w4) 'Your image has been created and saved.'", "Your image has been created and saved."],
+] as Array<[string, string]>) {
+  check(guardImageDelivery(claim, NO) === HONEST_NO_IMAGE_SENTENCE, label + " (no image, no doc) → honest no-image line");
+  const docOut = guardImageDelivery(claim, FOLLOWUP_DOC);
+  check(!docOut.includes("I've saved") && !docOut.includes("I saved") && !docOut.includes("just generated") && !docOut.includes("created and saved"),
+    label + " (doc turn, existing claimsImage predicate) → false picture claim stripped");
+  check(guardImageDelivery(claim, RENDERED) === claim, label + " (image rendered) → byte-identical");
+}
+
+// Earlier real saves and near-boundary controls stay byte-identical.
+assertIntact("Yesterday I saved your logo in your Library.", "(w5a) clearly past earlier-turn save (Yesterday)");
+assertIntact("Earlier I saved your logo in your Library.", "(w5b) clearly past earlier-turn save (Earlier)");
+assertIntact("I saved the image in a previous turn.", "(w5c) clearly past earlier-turn save (previous turn)");
+assertIntact("Save your logo at 300px.", "(w6a) imperative save");
+assertIntact("Have the banner ready by Friday", "(w6b) imperative ready");
+assertIntact("Day 3: generate a logo for the header", "(w6c) planning day line");
+assertIntact("I've made a checklist for your logo.", "(w6d) checklist planning line");
+assertIntact("I've saved the newsletter plan to your Library.", "(w6e) document save, not an image noun direct object");
+assertIntact("I couldn't generate the image, so nothing was saved.", "(w6f) negated/failed attempt");
+// A bare present-tense past-looking adverb without a clear past marker is NOT exempt:
+check(
+  guardImageDelivery("I've just saved the image to your Library.", NO) === HONEST_NO_IMAGE_SENTENCE,
+  "(w7) 'I've just saved the image to your Library.' (present turn, no past marker) is still caught",
+);
+
+// ── Review HOLD fixes (buzzygrok #20651): past-time exemption scope and
+// document-save nouns. ────────────────────────────────────────────────────
+// (x1) Past markers that belong to another verb (or to generated/created) do
+//      NOT exempt the claim: every one collapses to the honest no-image line.
+for (const [label, claim] of [
+  ["(x1a) past marker on 'sent earlier' does not exempt 'I generated'", "Based on the brief you sent earlier, I generated the image."],
+  ["(x1b) past marker 'last week' does not exempt 'I've created'", "Following up on our conversation last week, I've created a logo."],
+  ["(x1c) 'yesterday' modifying 'discussed' does not exempt 'I saved'", "I saved the image to your Library using the colors we discussed yesterday."],
+  ["(x1d) past marker 'previously' on another clause does not exempt a present save", "As we discussed yesterday, I saved the image to your Library just now."],
+] as Array<[string, string]>) {
+  check(guardImageDelivery(claim, NO) === HONEST_NO_IMAGE_SENTENCE, label + " → honest no-image line (no image/doc)");
+  check(guardImageDelivery(claim, RENDERED) === claim, label + " → byte-identical when an image WAS rendered");
+}
+
+// (x2) Past-time markers that genuinely modify the saving itself still
+//      describe a real earlier save and stay byte-identical with no image.
+for (const s of [
+  "Yesterday I saved your logo in your Library.",
+  "Last week I saved the banner to your Library.",
+  "I previously saved the image to your Library.",
+  "I saved the logo yesterday.",
+  "I saved the image to your Library in a previous turn.",
+]) {
+  assertIntact(s, "(x2) earlier save bound to the saving verb: " + s);
+}
+
+// (x3) Document saves where the image/logo noun modifies a following document
+//      noun (or a possessive 'image's prompt') were preserved on main and must
+//      stay byte-identical here too.
+for (const s of [
+  "I saved the logo description.",
+  "I've saved the image brief to your Library.",
+  "I saved your image's prompt to your Library.",
+  "I saved the banner copy to your Library.",
+  "I've saved the logo notes from our call.",
+]) {
+  assertIntact(s, "(x3) document-save statement: " + s);
+  check(guardImageDelivery(s, FOLLOWUP_DOC) !== "" && guardImageDelivery(s, RENDERED) === s,
+    "(x3b) document-save statement with rendered image untouched: " + s);
+}
+// True image saves (image noun NOT modifying a document noun) are still caught.
+for (const s of [
+  "I saved the logo to your Library.",
+  "I've saved your image in your Library.",
+]) {
+  check(guardImageDelivery(s, NO) === HONEST_NO_IMAGE_SENTENCE, "(x4) true false-save claim still caught: " + s);
+}
+
 // ── a whole turn, hermetically ─────────────────────────────────────────────
 const gateway = createServer((req, res) => {
   let body = "";
