@@ -487,18 +487,30 @@ export function OverviewTopBar({
         )}
       </div>
       <div className="menu-wrap" ref={accountRef}>
-        <button
-          type="button"
-          className={`avatar a-human account-avatar${menuOpen ? " active" : ""}`}
-          title={user?.displayName || user?.primaryEmail || "Account menu"}
-          aria-label="Open account menu"
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          data-testid="afo-account-button"
-          onClick={() => setMenuOpen((o) => !o)}
-        >
-          {accountInitial}
-        </button>
+        <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
+          <button
+            type="button"
+            className={`avatar a-human account-avatar${menuOpen ? " active" : ""}`}
+            title="Open account"
+            aria-label={`Open account${user?.displayName ? ` (${user.displayName})` : ""}`}
+            data-testid="afo-account-button"
+            onClick={() => { setMenuOpen(false); openUserProfile(); }}
+          >
+            {accountInitial}
+          </button>
+          <button
+            type="button"
+            className="chip-btn quiet account-menu-toggle"
+            title="Account menu"
+            aria-label="Open account options menu"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            data-testid="afo-account-menu-button"
+            onClick={() => setMenuOpen((o) => !o)}
+          >
+            <ChevronDown size={12} />
+          </button>
+        </div>
         {menuOpen && (
           <div className="menu-pop right account-pop" role="menu" aria-label="Account menu" data-testid="afo-account-menu">
             <div className="account-head">
