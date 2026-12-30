@@ -215,6 +215,72 @@ const check = (name: string, ok: boolean, detail?: string) => {
   );
 }
 
+// ── REVIEWER HOLD (buzzygrok #20562): the additive forms above missed two more plain
+// sums — "Add their counts … What is the sum?" and "… What is the total count of these
+// two figures?" — because ADDITIVE_TOTAL required `sum of`/`total of` or `add … up`.
+// Both are plain sums (never a conflict) and must stay null with byte-identical sum
+// replies. The SAME questions wrapped in an explicit disagreement/unverified framing
+// are still flagged — the override wins over the extended additive forms.
+{
+  const addTheirsAsk = "Lena counted 10 mugs and Omar counted 12 mugs. Add their counts. What is the sum?";
+  check("'Add their counts. What is the sum?' is a plain sum, not a conflict", unresolvedCountConflict(addTheirsAsk) === null);
+  for (const reply of ["They counted 22 mugs in all.", "The total count is 22 mugs.", "The sum is 22 mugs."]) {
+    check(
+      `'Add their counts. What is the sum?' keeps the sum reply byte-identical`,
+      flagUnresolvedCounts(reply, addTheirsAsk) === reply,
+    );
+  }
+
+  const totalCountAsk =
+    "Lena counted 10 mugs and Omar counted 12 mugs. What is the total count of these two figures?";
+  check(
+    "'What is the total count of these two figures?' is a plain sum, not a conflict",
+    unresolvedCountConflict(totalCountAsk) === null,
+  );
+  for (const reply of ["They counted 22 mugs in all.", "The total count is 22 mugs.", "The sum is 22 mugs."]) {
+    check(
+      `'What is the total count …?' keeps the sum reply byte-identical`,
+      flagUnresolvedCounts(reply, totalCountAsk) === reply,
+    );
+  }
+
+  // Positive override controls: the same questions + explicit disagreement/unverified
+  // wording are STILL conflicts, and the backstop still appends the honest question.
+  const addTheirsConflictAsk =
+    "Lena counted 10 mugs and Omar counted 12 mugs, and my two counts disagree — I haven't checked either. Add their counts. What is the sum?";
+  const addTheirsConflict = unresolvedCountConflict(addTheirsConflictAsk);
+  check(
+    "'Add their counts …' + explicit disagreement IS a conflict",
+    !!addTheirsConflict && addTheirsConflict.figures.includes(10) && addTheirsConflict.figures.includes(12),
+    JSON.stringify(addTheirsConflict),
+  );
+  const addTheirsSurfaced = flagUnresolvedCounts("They counted 22 mugs.", addTheirsConflictAsk);
+  check(
+    "the unresolved 'Add their counts …' reply gets the question appended",
+    addTheirsSurfaced !== "They counted 22 mugs." &&
+      addTheirsSurfaced.startsWith("They counted 22 mugs.") &&
+      /Lena counted 10 and Omar counted 12/.test(addTheirsSurfaced),
+    addTheirsSurfaced,
+  );
+
+  const totalCountConflictAsk =
+    "Lena counted 10 mugs and Omar counted 12 mugs — neither count is verified. What is the total count of these two figures?";
+  const totalCountConflict = unresolvedCountConflict(totalCountConflictAsk);
+  check(
+    "'What is the total count …?' + unverified wording IS a conflict",
+    !!totalCountConflict && totalCountConflict.figures.includes(10) && totalCountConflict.figures.includes(12),
+    JSON.stringify(totalCountConflict),
+  );
+  const totalCountSurfaced = flagUnresolvedCounts("They counted 22 mugs.", totalCountConflictAsk);
+  check(
+    "the unresolved 'What is the total count …?' reply gets the question appended",
+    totalCountSurfaced !== "They counted 22 mugs." &&
+      totalCountSurfaced.startsWith("They counted 22 mugs.") &&
+      /Lena counted 10 and Omar counted 12/.test(totalCountSurfaced),
+    totalCountSurfaced,
+  );
+}
+
 // ── Positive control: the SAME plain sums, but with genuine unverified/disagreeing
 // wording added, MUST be flagged (the override stays precise, not dropped). ─────────
 {
