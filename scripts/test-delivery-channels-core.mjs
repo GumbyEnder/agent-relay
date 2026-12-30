@@ -631,6 +631,76 @@ assert.ok(
   "every attempt row carries a status",
 );
 
+// ── email branch: mailGate allowlist/cap + single-use approval consumption ──
+// Scoped BZ_MAIL_DELIVERY=1 with NO mail transport configured: mailGate refusals
+// stop before the transport and a winning email consumes the approval before
+// deliverOutboundMail can report transport_not_configured — zero real sends.
+{
+  const carol = "u_c596_carol";
+  await person(carol);
+  await sql.query(
+    "INSERT INTO bz_entitlements (user_id, plan) VALUES ($1, 'pro') ON CONFLICT (user_id) DO UPDATE SET plan = 'pro'",
+    [carol],
+  );
+  process.env.BZ_MAIL_DELIVERY = "1";
+  const savedMailEnv = { RESEND_API_KEY: process.env.RESEND_API_KEY, SMTP_URL: process.env.SMTP_URL, SMTP_HOST: process.env.SMTP_HOST };
+  delete process.env.RESEND_API_KEY; delete process.env.SMTP_URL; delete process.env.SMTP_HOST;
+  try {
+    const askedBefore = asked.length;
+    const stranger = "not-in-contacts@example.test";
+    const strangerApproval = await approvedAction(carol, stranger, { kind: "email" });
+    const refusedGate = await runDelivery(sql, carol, {
+      channel: "email",
+      target: stranger,
+      draftRef: strangerApproval.draftRef,
+      approvalRef: strangerApproval.out,
+      text: APPROVED_TEXT,
+      idempotencyKey: "mail-gate-stranger-1",
+    });
+    assert.equal(refusedGate.ok, false, "unlisted email recipient is refused");
+    assert.equal(refusedGate.code, "not_on_allowlist", `mailGate code surfaced, got ${refusedGate.code}`);
+    const stillApproved = await sql.query(
+      "SELECT status FROM buzzy_outbound_actions WHERE id = $1",
+      [strangerApproval.out],
+    );
+    assert.equal(stillApproved[0].status, "approved", "mailGate refusal does NOT spend the approval");
+    assert.equal(asked.length, askedBefore, "mailGate refusal touches the network zero times");
+
+    // Allowlisted self-recipient: mailGate passes, email must CONSUME the approval
+    // before the transport. With no provider env configured the transport refuses
+    // offline with transport_not_configured, and the row is now status='sent'.
+    const selfEmail = `${carol}@example.test`;
+    const selfApproval = await approvedAction(carol, selfEmail, { kind: "email" });
+    const firstSend = await runDelivery(sql, carol, {
+      channel: "email",
+      target: selfEmail,
+      draftRef: selfApproval.draftRef,
+      approvalRef: selfApproval.out,
+      text: APPROVED_TEXT,
+      idempotencyKey: "mail-self-first-1",
+    });
+    assert.equal(firstSend.code, "transport_not_configured", `transport reached once after gate+consume, got ${firstSend.code}`);
+    const spentRow = await sql.query(
+      "SELECT status FROM buzzy_outbound_actions WHERE id = $1",
+      [selfApproval.out],
+    );
+    assert.equal(spentRow[0].status, "sent", "email consumed the approval before sending");
+    const secondSend = await runDelivery(sql, carol, {
+      channel: "email",
+      target: selfEmail,
+      draftRef: selfApproval.draftRef,
+      approvalRef: selfApproval.out,
+      text: APPROVED_TEXT,
+      idempotencyKey: "mail-self-second-2",
+    });
+    assert.equal(secondSend.ok, false, "second call with a NEW idempotency key cannot reuse the email approval");
+    assert.equal(asked.length, askedBefore, "email gate+consume path touched the network zero times");
+  } finally {
+    delete process.env.BZ_MAIL_DELIVERY;
+    for (const [k, v] of Object.entries(savedMailEnv)) { if (v !== undefined) process.env[k] = v; }
+  }
+}
+
 stub.close();
 console.log(
   "PASS test-delivery-channels-core: gate, masking, seal, atomic idempotency, flags, single-use approval, SSRF, concurrency, honesty stubs, chat-unreachable",

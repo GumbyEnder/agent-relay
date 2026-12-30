@@ -45,7 +45,7 @@
 import { createHmac } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { deliverOutboundMail } from "./mailSender";
-import { deliveryEnabledFor } from "./mailGate";
+import { deliveryEnabledFor, mailGate, recordMailSent } from "./mailGate";
 import { activeAccount, secretOf, type Channel } from "./connectedAccounts";
 import { cleanDeliveryUrl } from "./deliveryGuard";
 
@@ -484,12 +484,56 @@ export async function runDelivery(
       );
       return { ok: false, code: "delivery_off", error: attempt.reason, attempt };
     }
+    // Same mailGate door as /api/buzzy/outbound (chat.nitro.ts): plan ceiling,
+    // rolling-24 h cap and confirmed-contact allowlist. A gate refusal never
+    // spends the approval — the owner can add the contact or wait out the cap.
+    const userRows = await sql<{ email: string | null }>`
+      SELECT email FROM "user" WHERE id = ${userId} LIMIT 1
+    `;
+    const gate = await mailGate(sql, {
+      userId,
+      to: target,
+      selfAddress: userRows[0]?.email ?? null,
+    });
+    if (!gate.ok) {
+      const code = String(gate.code ?? "not_on_allowlist");
+      const reason = gate.error ?? "the mail gate refused this send";
+      const attempt = await finalizeAttempt(
+        sql,
+        userId,
+        { ...input, target },
+        key,
+        "not_approved",
+        code,
+        reason,
+        0,
+      );
+      return { ok: false, code, error: reason, attempt };
+    }
+    // Single-use approval: spend it atomically before the send, exactly as the
+    // Slack and webhook branches do, so a fresh idempotency key cannot reuse it.
+    const consumed = await consumeApproval(sql, userId, input.approvalRef!);
+    if (!consumed.won) {
+      const attempt = await finalizeAttempt(
+        sql,
+        userId,
+        { ...input, target },
+        key,
+        "failed",
+        "approval_used",
+        "that approval was already spent",
+        0,
+      );
+      return { ok: false, code: "approval_used", error: attempt.reason, attempt };
+    }
+    const started = Date.now();
     const send = await deliverOutboundMail({
       to: target,
       subject: subject || "A document from BeeZilla",
-      text,
+      text: consumed.content || text,
     });
     if (send.ok) {
+      await recordMailSent(sql, { userId, ms: Date.now() - started });
       const attempt = await finalizeAttempt(
         sql,
         userId,
