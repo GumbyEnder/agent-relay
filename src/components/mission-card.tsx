@@ -14,6 +14,7 @@ export function MissionCard({
   onSelect,
   onOpen,
   onAdvanceReady,
+  onDragStart,
   boardName,
 }: {
   mission: Mission;
@@ -43,7 +44,12 @@ export function MissionCard({
 
   return (
     <article
-      draggable={false}
+      draggable
+      onDragStart={(e) => {
+        e.dataTransfer.setData("text/mission-id", mission.id);
+        e.dataTransfer.effectAllowed = "move";
+        onDragStart?.(e);
+      }}
       tabIndex={0}
       onClick={(e) => {
         if ((e.target as HTMLElement).closest("[data-card-action]")) return;
@@ -125,7 +131,9 @@ export function MissionCard({
               <span className="truncate">{agent.name}</span>
             </>
           ) : (
-            <span className="text-fg-subtle">Ready to claim</span>
+            <span className="text-fg-subtle">
+              {mission.column === "done" ? "Unassigned" : "Ready to claim"}
+            </span>
           )}
         </div>
         <span className="inline-flex shrink-0 items-center gap-1 tabular">

@@ -460,3 +460,41 @@ body.show-detail .detail { width:470px; }
   .afo-root .run-pr { grid-column: 5; } .afo-root .run-meta .cost { grid-column: 6; }
   .afo-root .queue-split { grid-template-columns: 1fr; }
 }
+
+/* Top bar: round-2 additions (More menu, mobile view menu, Missions filter). */
+.afo-root .board-label { max-width: 180px; }
+.afo-root .brand-name { }
+.afo-root .more-btn { width: 28px; height: 28px; flex: none; display: inline-flex; align-items: center; justify-content: center; }
+.afo-root .more-pop { min-width: 200px; }
+.afo-root .menu-badge { margin-left: auto; min-width: 18px; height: 18px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); font-size: 10px; display: inline-flex; align-items: center; justify-content: center; padding: 0 5px; }
+.afo-root .stale-item { color: var(--amber); }
+.afo-root .stale-item svg { color: var(--amber); }
+.afo-root .filter-wrap { position: relative; }
+.afo-root .filter-btn { width: 28px; height: 28px; flex: none; display: inline-flex; align-items: center; justify-content: center; }
+.afo-root .filter-pop { width: 272px; max-height: 420px; }
+.afo-root .search-input { width: 100%; background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 6px 8px; font-size: 12px; outline: none; margin-bottom: 4px; }
+.afo-root .nav-toggle { display: none; }
+.afo-root .nav-toggle-divider { display: none; }
+
+@media (max-width: 640px) {
+  .afo-root .topbar { padding: 0 10px; gap: 6px; }
+  .afo-root .brand-name { display: none; }
+  .afo-root .nav { display: none; }
+  .afo-root .nav-toggle { display: block; }
+  .afo-root .nav-toggle-divider { display: inline-block; }
+  .afo-root .nav-toggle-btn { }
+  /* Search becomes an icon-only affordance on mobile (palette still opens). */
+  .afo-root .search { width: 30px; height: 30px; padding: 0 0 0 7px; justify-content: flex-start; min-width: 0; }
+  .afo-root .search span:first-of-type, .afo-root .search kbd { display: none; }
+  .afo-root .top-divider { margin: 0 3px; }
+  .afo-root .board-label { max-width: 72px; }
+  .afo-root .account-avatar { margin-left: 2px; }
+  /* Overview folds to a single vertical column with no horizontal overflow. */
+  .afo-root .page-head { flex-wrap: wrap; gap: 8px; }
+  .afo-root .attention-grid { grid-template-columns: minmax(0,1fr); }
+  .afo-root .lower { grid-template-columns: minmax(0,1fr); }
+  .afo-root .queue-split { grid-template-columns: minmax(0,1fr); }
+  .afo-root .workspace { min-height: 0; }
+  .afo-root main { padding: 16px; }
+}
+

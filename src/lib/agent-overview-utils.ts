@@ -128,10 +128,10 @@ export function extractPullRequest(
 
 /** CI badge only when CI state is explicitly tagged — never invented. */
 export function extractCiStatus(
-  m: Pick<Mission, "tags">,
+  m: Pick<Mission, "tags" | "artifacts">,
 ): { label: string; tone: "pass" | "pending" | "fail" } | null {
-  for (const tag of m.tags ?? []) {
-    const t = tag.toLowerCase();
+  const detected = [...(m.tags ?? []), ...(m.artifacts ?? [])].map((t) => t.toLowerCase());
+  for (const t of detected) {
     if (["ci:passing", "ci:pass", "ci:success", "checks:passing"].includes(t)) {
       return { label: "Checks passing", tone: "pass" };
     }
@@ -251,6 +251,7 @@ export interface OverviewTimelineItem {
 interface InternalTlItem extends OverviewTimelineItem {
   kindTag: string;
   toColumn?: MissionColumn;
+  fromColumn?: MissionColumn | null;
 }
 
 function stripAgentPrefix(text: string, agentName: string): string {
@@ -294,6 +295,7 @@ export function buildOverviewTimeline(opts: {
         comment: false,
         kindTag: "escalation-history",
         toColumn: h.toColumn,
+        fromColumn: h.fromColumn,
       });
       continue;
     }
@@ -320,6 +322,7 @@ export function buildOverviewTimeline(opts: {
       comment: false,
       kindTag: "history",
       toColumn: h.toColumn,
+      fromColumn: h.fromColumn,
     });
   }
 
@@ -450,6 +453,56 @@ export function buildOverviewTimeline(opts: {
     if (last) continue;
     out.push(it);
   }
-  out.sort((a, b) => b.at - a.at);
-  return out.map(({ id, at, agentName, text, body, comment }) => ({ id, at, agentName, text, body, comment }));
+
+  // Second pass — collapse the remaining same-event pairs the existing dedupe
+  // misses (reviewer re-review of #965): a single physical event surfaced both
+  // as a history transition and as an event row. Each rule only fires on a
+  // matching counterpart within a short time window, so distinct legitimate
+  // transitions (bulk accept, an unrelated later move) are never merged.
+  const dup = 180_000;
+  const replyText = (it: InternalTlItem) =>
+    it.text.replace(/^human\s*replied\s*[·:]\s*/i, "").replace(/[·:]\s*/i, " ").trim();
+  const filtered: InternalTlItem[] = [];
+  for (const it of out) {
+    // Delivery → the matching transition into Review/Done is the same action.
+    if (
+      it.kindTag === "history" &&
+      (it.toColumn === "review" || it.toColumn === "done") &&
+      out.some(
+        (o) =>
+          o.kindTag === "delivery" &&
+          o.agentName === it.agentName &&
+          Math.abs(o.at - it.at) < dup,
+      )
+    ) {
+      continue;
+    }
+    // mission_created → the history row with no fromColumn ("New → …") is the
+    // same creation, not a real move by someone.
+    if (
+      it.kindTag === "history" &&
+      it.fromColumn == null &&
+      out.some((o) => o.kindTag === "mission_created" && Math.abs(o.at - it.at) < dup)
+    ) {
+      continue;
+    }
+    // A human reply moves the mission needs_human → running AND logs the reply;
+    // drop the transition row when it carries the same reply text the event does.
+    if (
+      it.kindTag === "history" &&
+      it.fromColumn === "needs_human" &&
+      it.toColumn === "running" &&
+      out.some(
+        (o) =>
+          o.kindTag === "human_reply" &&
+          Math.abs(o.at - it.at) < dup &&
+          replyText(o) === (it.body ?? ""),
+      )
+    ) {
+      continue;
+    }
+    filtered.push(it);
+  }
+  filtered.sort((a, b) => b.at - a.at);
+  return filtered.map(({ id, at, agentName, text, body, comment }) => ({ id, at, agentName, text, body, comment }));
 }

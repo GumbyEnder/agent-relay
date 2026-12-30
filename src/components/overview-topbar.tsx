@@ -1,11 +1,35 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, HelpCircle, Moon, Plus, Search, Sun } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  Download,
+  HelpCircle,
+  Menu,
+  Moon,
+  MoreHorizontal,
+  Plus,
+  Radio,
+  Search,
+  Shield,
+  SlidersHorizontal,
+  Sun,
+} from "lucide-react";
 import { useBoard } from "@/lib/store";
 import { isActiveAgent, isNoiseAgent } from "@/lib/agent-overview-utils";
 import { ALL_BOARDS_ID, isAllBoardsScope } from "@/lib/board-scope";
 import { useCurrentUser } from "@/lib/auth/use-current-user";
+import type { Agent, Priority } from "@/lib/types";
 
-export type AfoNavView = "overview" | "board" | "agents" | "live";
+export type AfoNavView =
+  | "overview"
+  | "board"
+  | "agents"
+  | "live"
+  | "calls"
+  | "analytics"
+  | "journal"
+  | "protocol"
+  | "feedback";
 
 export function openCommandPalette() {
   window.dispatchEvent(new CustomEvent("ar:open-command-palette"));
@@ -14,25 +38,73 @@ export function openCommandPalette() {
 export function OverviewTopBar({
   activeView,
   onSelectView,
+  onSelectBoard,
   theme,
   onToggleTheme,
   onNewMission,
+  canNewMission = true,
   onOpenHelp,
+  onNewBoard,
+  canCreateBoard = true,
+  onExportAuditCsv,
+  adminUrl,
+  isAdmin,
+  hasFeedbackTab,
+  openCalls,
+  staleRunningCount,
+  onOpenStale,
+  search,
+  setSearch,
+  filterTag,
+  setFilterTag,
+  filterPriority,
+  setFilterPriority,
+  filterAgentId,
+  setFilterAgent,
+  agents,
+  isBoardView,
 }: {
   activeView: AfoNavView | null;
   onSelectView: (v: AfoNavView) => void;
+  onSelectBoard: (id: string) => void;
   theme: "dark" | "light";
   onToggleTheme: () => void;
   onNewMission: () => void;
+  canNewMission?: boolean;
   onOpenHelp: () => void;
+  onNewBoard?: () => void;
+  canCreateBoard?: boolean;
+  onExportAuditCsv?: () => void;
+  adminUrl?: string | null;
+  isAdmin?: boolean;
+  hasFeedbackTab?: boolean;
+  openCalls?: number;
+  staleRunningCount?: number;
+  onOpenStale?: () => void;
+  search?: string;
+  setSearch?: (q: string) => void;
+  filterTag?: string | null;
+  setFilterTag?: (t: string | null) => void;
+  filterPriority?: Priority | null;
+  setFilterPriority?: (p: Priority | null) => void;
+  filterAgentId?: string | null;
+  setFilterAgent?: (id: string | null) => void;
+  agents?: Agent[];
+  isBoardView?: boolean;
 }) {
-  const { projects, selectedProjectId, setSelectedProjectId, agents, openUserProfile } = useBoard();
+  const { projects, selectedProjectId, openUserProfile } = useBoard();
   const user = useCurrentUser();
   const [boardOpen, setBoardOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false); // account menu
+  const [moreOpen, setMoreOpen] = useState(false); // "More" board-tools menu
+  const [navOpen, setNavOpen] = useState(false); // mobile nav menu
+  const [filterOpen, setFilterOpen] = useState(false); // Missions filter popover
   const [now, setNow] = useState(() => Date.now());
   const boardRef = useRef<HTMLDivElement>(null);
   const accountRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLDivElement>(null);
+  const navRef = useRef<HTMLDivElement>(null);
+  const filterRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 30_000);
@@ -43,11 +115,17 @@ export function OverviewTopBar({
     const onDown = (e: MouseEvent) => {
       if (boardRef.current && !boardRef.current.contains(e.target as Node)) setBoardOpen(false);
       if (accountRef.current && !accountRef.current.contains(e.target as Node)) setMenuOpen(false);
+      if (moreRef.current && !moreRef.current.contains(e.target as Node)) setMoreOpen(false);
+      if (navRef.current && !navRef.current.contains(e.target as Node)) setNavOpen(false);
+      if (filterRef.current && !filterRef.current.contains(e.target as Node)) setFilterOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setBoardOpen(false);
         setMenuOpen(false);
+        setMoreOpen(false);
+        setNavOpen(false);
+        setFilterOpen(false);
       }
     };
     document.addEventListener("mousedown", onDown);
@@ -70,19 +148,27 @@ export function OverviewTopBar({
   const activeAgents = useMemo(
     () =>
       agents
-        .filter((a) => isActiveAgent(a, now))
+        ?.filter((a) => isActiveAgent(a, now))
         .sort((a, b) => b.lastHeartbeat - a.lastHeartbeat)
-        .slice(0, 5),
+        .slice(0, 5) ?? [],
     [agents, now],
   );
   const inactiveCount = useMemo(
-    () => agents.filter((a) => !isNoiseAgent(a) && !isActiveAgent(a, now)).length,
+    () =>
+      (agents ?? []).filter((a) => !isNoiseAgent(a) && !isActiveAgent(a, now)).length,
     [agents, now],
   );
 
   const switchBoard = (id: string) => {
-    setSelectedProjectId(id);
+    onSelectBoard(id);
     setBoardOpen(false);
+  };
+
+  const closeMenus = () => {
+    setBoardOpen(false);
+    setMoreOpen(false);
+    setNavOpen(false);
+    setFilterOpen(false);
   };
 
   const accountInitial = (
@@ -98,6 +184,31 @@ export function OverviewTopBar({
     { id: "live", label: "Activity" },
   ];
 
+  // View tabs folded into "More" (regained top-bar parity without a tall header):
+  // Calls, Analytics, Journal, Protocol, and (admin-only) Feedback.
+  const moreViewItems: { id: AfoNavView; label: string }[] = [
+    { id: "calls", label: "Calls" },
+    { id: "analytics", label: "Analytics" },
+    { id: "journal", label: "Journal" },
+    { id: "protocol", label: "Protocol" },
+    ...(hasFeedbackTab ? [{ id: "feedback" as const, label: "Feedback" }] : []),
+  ];
+
+  const renderNav = (item: { id: AfoNavView; label: string }, close?: boolean) => (
+    <button
+      key={item.id}
+      type="button"
+      onClick={() => {
+        if (close) closeMenus();
+        onSelectView(item.id);
+      }}
+      className={activeView === item.id ? "active" : ""}
+      aria-current={activeView === item.id ? "page" : undefined}
+    >
+      {item.label}
+    </button>
+  );
+
   return (
     <header className="topbar" data-testid="afo-topbar">
       <div className="brand">
@@ -105,7 +216,7 @@ export function OverviewTopBar({
           <rect x="2" y="3" width="20" height="18" rx="5" style={{ fill: "var(--text)", stroke: "none" }} />
           <path d="M8 7v10M12 7v6M16 7v10" style={{ stroke: "var(--bg)", strokeWidth: 2 }} />
         </svg>
-        Dev Boards
+        <span className="brand-name">Dev Boards</span>
       </div>
       <span className="slash">/</span>
       <div className="menu-wrap" ref={boardRef}>
@@ -116,7 +227,7 @@ export function OverviewTopBar({
           aria-haspopup="menu"
           onClick={() => setBoardOpen((o) => !o)}
         >
-          <span className="ellipsis" style={{ maxWidth: 180 }}>{boardLabel}</span>
+          <span className="ellipsis board-label">{boardLabel}</span>
           <ChevronDown size={13} />
         </button>
         {boardOpen && (
@@ -151,19 +262,115 @@ export function OverviewTopBar({
       </div>
       <span className="top-divider" />
       <nav className="nav" aria-label="Board views">
-        {navItems.map((n) => (
-          <button
-            key={n.id}
-            type="button"
-            onClick={() => onSelectView(n.id)}
-            className={activeView === n.id ? "active" : ""}
-            aria-current={activeView === n.id ? "page" : undefined}
-          >
-            {n.label}
-          </button>
-        ))}
+        {navItems.map((n) => renderNav(n))}
       </nav>
+      {/* Mobile: nav tabs collapse into this compact menu so the bar never overflows. */}
+      <span className="top-divider nav-toggle-divider" />
+      <div className="menu-wrap nav-toggle" ref={navRef}>
+        <button
+          type="button"
+          className="icon-btn nav-toggle-btn"
+          aria-label="Open view menu"
+          aria-haspopup="menu"
+          aria-expanded={navOpen}
+          onClick={() => setNavOpen((o) => !o)}
+        >
+          <Menu size={15} />
+        </button>
+        {navOpen && (
+          <div className="menu-pop" role="menu" aria-label="Views">
+            {navItems.map((n) => (
+              <button
+                key={n.id}
+                type="button"
+                role="menuitem"
+                className={`menu-item ${activeView === n.id ? "active" : ""}`}
+                onClick={() => {
+                  closeMenus();
+                  onSelectView(n.id);
+                }}
+              >
+                {n.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
       <div className="spacer" />
+      {isBoardView && setSearch && setFilterTag && setFilterPriority && setFilterAgent && agents && (
+        <div className="menu-wrap filter-wrap" ref={filterRef}>
+          <button
+            type="button"
+            className="icon-btn filter-btn"
+            aria-label="Missions filters"
+            aria-haspopup="menu"
+            aria-expanded={filterOpen}
+            title="Missions search and filters"
+            onClick={() => setFilterOpen((o) => !o)}
+          >
+            <SlidersHorizontal size={15} />
+          </button>
+          {filterOpen && (
+            <div className="menu-pop filter-pop" role="menu" aria-label="Missions filters">
+              <div className="menu-label">Search</div>
+              <input
+                className="search-input"
+                placeholder="Search missions…"
+                aria-label="Search missions"
+                value={search ?? ""}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              <div className="menu-label">Tag</div>
+              <input
+                className="search-input"
+                placeholder="Filter by tag"
+                aria-label="Filter by tag"
+                value={filterTag ?? ""}
+                onChange={(e) => setFilterTag(e.target.value || null)}
+              />
+              <div className="menu-label">Priority</div>
+              <div className="filter-row">
+                {(["p0", "p1", "p2", "p3"] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    className={`chip-btn ${filterPriority === p ? "on" : ""}`}
+                    onClick={() => setFilterPriority(filterPriority === p ? null : p)}
+                  >
+                    {p.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+              <div className="menu-label">Agent</div>
+              <select
+                className="search-input"
+                aria-label="Filter by agent"
+                value={filterAgentId ?? ""}
+                onChange={(e) => setFilterAgent(e.target.value || null)}
+              >
+                <option value="">Any agent</option>
+                {(agents ?? []).map((a) => (
+                  <option key={a.id} value={a.id}>{a.name}</option>
+                ))}
+              </select>
+              <div className="filter-row" style={{ marginTop: 10 }}>
+                <button
+                  type="button"
+                  className="chip-btn"
+                  onClick={() => {
+                    setSearch("");
+                    setFilterTag(null);
+                    setFilterPriority(null);
+                    setFilterAgent(null);
+                  }}
+                >
+                  Clear filters
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
       <button type="button" className="search" onClick={openCommandPalette} title="Search or run a command (⌘K)">
         <Search />
         <span>Search or run a command</span>
@@ -188,6 +395,97 @@ export function OverviewTopBar({
           {activeAgents.length} active
         </span>
       </button>
+      {/* "More" — board tools + secondary view tabs restored from the old shell. */}
+      <div className="menu-wrap" ref={moreRef}>
+        <button
+          type="button"
+          className={`icon-btn more-btn${moreOpen ? " active" : ""}`}
+          aria-label="More menu"
+          aria-haspopup="menu"
+          aria-expanded={moreOpen}
+          data-testid="afo-more-button"
+          onClick={() => setMoreOpen((o) => !o)}
+        >
+          <MoreHorizontal size={16} />
+        </button>
+        {moreOpen && (
+          <div className="menu-pop right more-pop" role="menu" aria-label="More" data-testid="afo-more-menu">
+            {typeof staleRunningCount === "number" && staleRunningCount > 0 && (
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item stale-item"
+                onClick={() => {
+                  setMoreOpen(false);
+                  onOpenStale?.();
+                }}
+                title="Running missions past heartbeat SLA"
+              >
+                <Radio size={13} />
+                {staleRunningCount} stale running
+              </button>
+            )}
+            {moreViewItems.map((v) => (
+              <button
+                key={v.id}
+                type="button"
+                role="menuitem"
+                className={`menu-item ${activeView === v.id ? "active" : ""}`}
+                data-testid={`more-nav-${v.id}`}
+                onClick={() => {
+                  setMoreOpen(false);
+                  onSelectView(v.id);
+                }}
+              >
+                {v.label}
+                {v.id === "calls" && (openCalls ?? 0) > 0 && (
+                  <span className="menu-badge">{openCalls}</span>
+                )}
+              </button>
+            ))}
+            {onNewBoard && canCreateBoard && (
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item"
+                data-testid="more-new-board"
+                onClick={() => {
+                  setMoreOpen(false);
+                  onNewBoard();
+                }}
+              >
+                <Plus size={13} /> New board
+              </button>
+            )}
+            {onExportAuditCsv && (
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item"
+                data-testid="more-audit-csv"
+                onClick={() => {
+                  setMoreOpen(false);
+                  onExportAuditCsv();
+                }}
+              >
+                <Download size={13} /> Audit CSV
+              </button>
+            )}
+            {isAdmin && adminUrl && (
+              <a
+                href={adminUrl}
+                target="_blank"
+                rel="noreferrer"
+                role="menuitem"
+                className="menu-item"
+                onClick={() => setMoreOpen(false)}
+              >
+                <Shield size={13} /> Admin
+              </a>
+            )}
+          </div>
+        )}
+      </div>
       <div className="menu-wrap" ref={accountRef}>
         <button
           type="button"
@@ -213,9 +511,11 @@ export function OverviewTopBar({
             <button type="button" className="menu-item" onClick={() => { setMenuOpen(false); onToggleTheme(); }} data-testid="afo-account-theme">
               {theme === "dark" ? <Sun size={13} /> : <Moon size={13} />} Switch to {theme === "dark" ? "Light" : "Dark"}
             </button>
-            <button type="button" className="menu-item" onClick={() => { setMenuOpen(false); onNewMission(); }}>
-              <Plus size={13} /> New mission
-            </button>
+            {canNewMission && (
+              <button type="button" className="menu-item" onClick={() => { setMenuOpen(false); onNewMission(); }} data-testid="afo-account-new-mission">
+                <Plus size={13} /> New mission
+              </button>
+            )}
             <button type="button" className="menu-item" onClick={() => { setMenuOpen(false); onOpenHelp(); }}>
               <HelpCircle size={13} /> Help &amp; shortcuts
             </button>

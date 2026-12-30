@@ -21,7 +21,7 @@ import {
 import { Toaster, toast } from "sonner";
 import { ActivityFeed } from "@/components/activity-feed";
 import { AgentFirstOverview } from "@/components/agent-first-overview";
-import { OverviewTopBar } from "@/components/overview-topbar";
+import { OverviewTopBar, openCommandPalette } from "@/components/overview-topbar";
 import { AdminPortal } from "@/components/admin-portal";
 import { AgentProfilePanel } from "@/components/agent-profile-panel";
 import { AgentsPanel } from "@/components/agents-panel";
@@ -222,7 +222,12 @@ export function AppShell({
     if (match && match.id !== selectedProjectId) {
       setSelectedProjectId(match.id);
     }
-  }, [initialProjectSlug, projects, selectedProjectId, setSelectedProjectId]);
+    // Note: selectedProjectId is intentionally NOT a dependency. The URL is the
+    // authority only on load / when the ?project= param itself changes; once the
+    // operator switches boards via the top bar we update both store and URL, and
+    // re-running this effect on every selection change would revert that switch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialProjectSlug, projects, setSelectedProjectId]);
 
   useEffect(() => {
     void useBoard
@@ -253,8 +258,8 @@ export function AppShell({
       }
       e.preventDefault();
       if (action === "focus_search") {
-        const el = document.querySelector<HTMLInputElement>("input[placeholder^='Search']");
-        el?.focus();
+        // The command palette is the only search now; `/` opens it.
+        openCommandPalette();
         return;
       }
       if (action === "open_board") selectView("board");
@@ -383,6 +388,65 @@ export function AppShell({
     });
   };
 
+  // Top-bar board switcher: update the store AND the URL so the choice sticks
+  // (refresh/back/forward land on the same board) and does not get reverted by
+  // the ?project= effect above.
+  const selectBoard = (id: string) => {
+    setSelectedProjectId(id);
+    if (isAllBoardsScope(id)) {
+      void navigate({ to: "/", search: (prev) => ({ ...prev, project: "all" }) });
+      return;
+    }
+    const p = projects.find((x) => x.id === id);
+    void navigate({
+      to: "/",
+      search: (prev) => ({
+        ...prev,
+        project: p?.slug && p.slug !== "default" ? p.slug : undefined,
+      }),
+    });
+  };
+
+  const onOpenNewBoard = () => {
+    setNewBoardName("");
+    setNewBoardOpen(true);
+  };
+
+  // Audit CSV export — restored from the old header (it lives in the More menu now).
+  const onExportAuditCsv = async () => {
+    try {
+      const body = await agentApi.exportHistory({
+        projectId: isAllBoardsScope(selectedProjectId)
+          ? undefined
+          : (selectedProjectId ?? undefined),
+        format: "csv",
+      });
+      const text = typeof body === "string" ? body : JSON.stringify(body);
+      const blob = new Blob([text], { type: "text/csv" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `history-${Date.now()}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success("History CSV exported");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "export failed");
+    }
+  };
+
+  const onOpenStale = () => {
+    selectView("board");
+    setFilterPriority(null);
+    const first = staleRunning[0];
+    if (first) {
+      openPanel("mission", first.id);
+      toast.message(
+        `${staleRunning.length} stale Running (>${Math.round(DEFAULT_STALE_HEARTBEAT_MS / 60_000)}m without heartbeat)`,
+      );
+    }
+  };
+
   const onTheme = (id: ThemeId) => {
     setTheme(applyTheme(id));
     setThemeOpen(false);
@@ -455,21 +519,76 @@ export function AppShell({
           else closePanel();
         }}
       />
+      {newBoardOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setNewBoardOpen(false)}>
+          <div
+            className="w-full max-w-md space-y-3 rounded-[var(--radius-lg)] border border-border bg-bg-elevated p-4 shadow-[var(--shadow-panel)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-sm font-semibold text-fg">Create a separate board</h2>
+            <p className="text-[11px] text-fg-muted">
+              Most work stays on one board — only add another when you need isolation.
+            </p>
+            <Input
+              autoFocus
+              placeholder="Board name"
+              value={newBoardName}
+              onChange={(e) => setNewBoardName(e.target.value)}
+              className="h-8 text-xs"
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setNewBoardOpen(false);
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void submitNewBoard();
+                }
+              }}
+            />
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                className="h-8 flex-1 text-[11px]"
+                disabled={newBoardBusy || !newBoardName.trim()}
+                onClick={() => void submitNewBoard()}
+              >
+                {newBoardBusy ? "…" : "Create board"}
+              </Button>
+              <Button size="sm" variant="ghost" className="h-8 text-[11px]" onClick={() => setNewBoardOpen(false)}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="afo-root afo-topbar-slot" data-theme={theme === "light" ? "light" : "dark"}>
         <OverviewTopBar
-          activeView={
-            mainView === "overview" ? "overview"
-              : mainView === "board" ? "board"
-                : mainView === "agents" ? "agents"
-                  : mainView === "live" ? "live"
-                    : null
-          }
-          onSelectView={(v) => selectView(v)}
+          activeView={mainView as "overview" | "board" | "agents" | "live" | "calls" | "analytics" | "journal" | "protocol" | "feedback"}
+          onSelectView={(v) => selectView(v as MainView)}
+          onSelectBoard={selectBoard}
           theme={theme === "light" ? "light" : "dark"}
           onToggleTheme={() => onTheme(theme === "light" ? "dark" : "light")}
           onNewMission={() => openNewMission("inbox")}
+          canNewMission={can("write_board")}
           onOpenHelp={() => (panel === "help" ? closePanel() : openPanel("help"))}
+          onNewBoard={onOpenNewBoard}
+          canCreateBoard={can("write_board")}
+          onExportAuditCsv={() => void onExportAuditCsv()}
+          adminUrl={adminPublicUrl()}
+          isAdmin={role === "admin"}
+          hasFeedbackTab={role === "admin"}
+          openCalls={openCalls}
+          staleRunningCount={staleRunning.length}
+          onOpenStale={onOpenStale}
+          search={search}
+          setSearch={setSearch}
+          filterTag={filterTag}
+          setFilterTag={setFilterTag}
+          filterPriority={filterPriority}
+          setFilterPriority={setFilterPriority}
+          filterAgentId={filterAgentId}
+          setFilterAgent={setFilterAgent}
+          agents={agents}
+          isBoardView={mainView === "board"}
         />
       </div>
 

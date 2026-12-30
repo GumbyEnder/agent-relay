@@ -120,4 +120,54 @@ const joinedTl = JSON.stringify(tl);
 assert.ok(!joinedTl.includes("Hold for credentials"), "option lines must not appear in timeline body");
 assert.ok(!joinedTl.includes("Needs human ·"), "escalation prefix stripped");
 
+// Gap 8 (round 2): a ci:* artifact feeds the badge even though the chip is hidden.
+assert.equal(extractCiStatus({ tags: ["ui"], artifacts: ["https://example.pr/1", "ci:failing"] })?.tone, "fail");
+assert.equal(extractCiStatus({ tags: [], artifacts: ["ci:pending"] })?.tone, "pending");
+assert.equal(extractCiStatus({ tags: [], artifacts: ["https://example.pr/1"] }), null, "plain artifact is not CI state");
+
+// Round 2: review-time duplicates collapse to a single row.
+
+// 1. Delivered = the same event as the Running → Review transition.
+const tlDelivered = buildOverviewTimeline({
+  missionId: "m2",
+  missionTitle: "Ship report",
+  events: [{ id: "evd1", missionId: "m2", agentId: "a1", kind: "delivery" as const, message: "Delivered for review · Ship report", at: now - 100_000 }],
+  history: [{ id: "hd1", missionId: "m2", actorId: "a1", actorName: "frodo", actorKind: "agent", fromColumn: "running", toColumn: "review", at: now - 99_700, note: "move → review" }],
+  resolveAgentName: (id) => (id === "a1" ? "frodo" : undefined),
+});
+assert.equal(tlDelivered.length, 1, `delivery must dedupe with transition, got ${JSON.stringify(tlDelivered)}`);
+assert.ok(tlDelivered[0]!.text.toLowerCase().includes("delivered"), "keep the delivery row");
+
+// 2. New → Ready is the same event as Created.
+const tlCreated = buildOverviewTimeline({
+  missionId: "m3",
+  missionTitle: "Scaffold",
+  events: [{ id: "evc1", missionId: "m3", agentId: null, kind: "mission_created" as const, message: "Mission queued in Ready for any harness", at: now - 100_000 }],
+  history: [{ id: "hc1", missionId: "m3", actorId: "system", actorName: "seed", actorKind: "system", fromColumn: null, toColumn: "ready", at: now - 99_500, note: "Seeded mission state" }],
+  resolveAgentName: () => undefined,
+});
+assert.equal(tlCreated.length, 1, `created must dedupe with New→Ready history, got ${JSON.stringify(tlCreated)}`);
+assert.ok(tlCreated[0]!.text.toLowerCase().includes("queued"), "keep the created row");
+
+// 3. A human reply moves needs_human → running AND logs the reply — one row.
+const tlReply = buildOverviewTimeline({
+  missionId: "m4",
+  missionTitle: "Fix latency",
+  events: [{ id: "evr1", missionId: "m4", agentId: "a1", kind: "human_reply" as const, message: "Human replied · Use the 6h timeout", at: now - 100_000 }],
+  history: [{ id: "hr1", missionId: "m4", actorId: "operator", actorName: "operator", actorKind: "operator", fromColumn: "needs_human", toColumn: "running", at: now - 99_600, note: "Use the 6h timeout" }],
+  resolveAgentName: (id) => (id === "a1" ? "frodo" : undefined),
+});
+assert.equal(tlReply.length, 1, `human reply must dedupe with needs_human→running, got ${JSON.stringify(tlReply)}`);
+assert.ok(tlReply[0]!.text.toLowerCase().includes("human replied"), "keep the human reply row");
+
+// Distinct legitimate history transitions are NOT merged when no matching
+// delivery/created/reply exists (bulk accept to Done by an operator, no event).
+const tlBulk = buildOverviewTimeline({
+  missionId: "m5",
+  events: [],
+  history: [{ id: "hb1", missionId: "m5", actorId: "op", actorName: "operator", actorKind: "operator", fromColumn: "review", toColumn: "done", at: now - 100_000, note: "bulk accept" }],
+});
+assert.equal(tlBulk.length, 1, "operator bulk accept to Done without a delivery stays a single row");
+assert.ok(tlBulk[0]!.text.includes("Review → Done"), tlBulk[0]!.text);
+
 console.log("agent-overview utils: all assertions passed");

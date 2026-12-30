@@ -122,7 +122,7 @@ export function BoardColumn({
   return (
     <section
       className={cn(
-        "flex w-[min(86vw,280px)] shrink-0 flex-col rounded-[var(--radius-lg)] bg-bg/40 transition-shadow sm:w-[280px]",
+        "flex min-h-0 w-[min(86vw,280px)] shrink-0 flex-col overflow-hidden rounded-[var(--radius-lg)] bg-bg/40 transition-shadow sm:w-[280px]",
         dragOver && "ring-2 ring-[var(--color-status-ready)] bg-[color-mix(in_oklab,var(--color-status-ready)_8%,transparent)]",
       )}
       onDragOver={(e) => {
@@ -230,7 +230,7 @@ export function BoardColumn({
 
       <div
         className={cn(
-          "flex min-h-[120px] flex-1 flex-col gap-2 overflow-y-auto px-1 pb-3 scrollbar-thin",
+          "flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-1 pb-3 scrollbar-thin",
         )}
       >
         {(columnId === "done" ? missions.slice(0, doneLimit) : missions).map((m) => (
