@@ -119,7 +119,8 @@ import { withoutPlaceholderExamples } from "./placeholderText";
 import { turnStageFor } from "./turnStage";
 import { SLOT_IDS, STATEMENT_IDS, REQUIRED_SLOTS, DEEPENING_IDS, classifyJobType, TYPE_DRAFT_HINTS, EXPERT_SUGGESTIONS } from "./questions";
 import { getSql, type Sql } from "@/lib/db";
-import { getBrandKit, brandForRender, type RenderBrand } from "./profile";
+import { getBrandKit, getProfile, brandForRender, type RenderBrand } from "./profile";
+import { looksLikeInvoice, settleInvoiceDraft } from "./invoiceGuard";
 import { DbMemory } from "./memory";
 import {
   extractRememberedFact,
@@ -4247,6 +4248,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // person CAN be pointed at the Library row, so the honest-emptied-reply
   // guard must not deny a save that an earlier turn really made.
   const recalledLibraryDocs: { title: string; jobId: string }[] = [];
+  // H-23: the titles search_my_work recalled THIS turn, at function scope for
+  // the same reason as the array above — the H-23 invoice guard reads them
+  // AFTER the tool loop's catch, and `searchWorkFound` itself lives inside
+  // the loop's block. Titles only: an invoice's From line may never carry a
+  // recalled document title, so the guard needs to know what was recalled.
+  const searchWorkTitlesThisTurn: string[] = [];
   try {
     // BZ-F012 / BZ-F041 / BZ-F043: versioned, reasoned model-selection policy.
     // The operator's saved controls are read here (ownership-scoped to this
@@ -4920,6 +4927,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
                   // #880: remember what was found — the reply guard holds the
                   // final answer against these titles.
                   searchWorkFound.push({ title: h.title, type: h.type });
+                  // H-23: same titles at function scope for the invoice guard.
+                  searchWorkTitlesThisTurn.push(h.title);
                   // #922: a recalled document with a job behind it is linkable —
                   // remember it so the reply can point at the Library row
                   // instead of the emptied-reply disclaimer denying the save.
@@ -6726,6 +6735,63 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       console.warn("[buzzy/complaint] removed the invented current-date line(s) from the note:", noteSettled.stripped.join(" | "));
     }
   }
+  // H-23: when an under-specified invoice turns into an ask, this flag rides
+  // saveTurnNoDelivery so no draft banner, job row, document version or file
+  // card is persisted for an invoice the guard refused to write.
+  let invoiceUnderSpecifiedAsk = false;
+  // ── H-23: an invoice's From line is the owner's words or their confirmed
+  // profile — never a title search_my_work recalled — and an under-specified
+  // invoice asks for the missing job/client details instead of printing
+  // blanks. Live failure: an under-specified "write an invoice" shipped a
+  // From line reading "THE NEW US SAFETY STANDARD FOR CEILINGS" (a document
+  // title the search had recalled) with placeholder fields ([Client Name],
+  // [Your Company], TBD). Neither shape is caught anywhere else:
+  // withoutPlaceholderExamples only trims an "e.g." clause inside brackets,
+  // and stripBracketBlanks only runs on a printable turn. The guard is
+  // scoped to invoice-marked surfaces (invoiceGuard.ts) — a letter or
+  // minutes that opens "From: Dana" is untouched, and no existing
+  // owner-words / anti-placeholder guard is weakened.
+  {
+    const invoiceSurface = renderedDocText ?? cleanReply;
+    if (looksLikeInvoice(invoiceSurface)) {
+      // Sender evidence is ONLY the owner's own words plus confirmed
+      // profile/company facts — tool results (search_my_work titles
+      // included) are never evidence; they ride along as searchTitles so
+      // a recalled title on the From line is reported, not trusted.
+      let profileText = "";
+      try {
+        const profile = await getProfile(sql, userId);
+        profileText = Object.values(profile.fields).map((f) => f.value).join("\n");
+      } catch { /* a profile that cannot be read is not sender evidence */ }
+      const companyText = [companyName ?? "", ...(companyFacts ?? []).map((f) => `${f.label} ${f.value}`)].join("\n");
+      const invoiceOwnerText = [ownerWordsForRepair, ...discoveryInOwnerText, profileText, companyText].join("\n");
+      const settled = settleInvoiceDraft(invoiceSurface, {
+        ownerWords: invoiceOwnerText,
+        searchTitles: searchWorkTitlesThisTurn,
+      });
+      if (settled.strippedSenders.length) {
+        console.warn(
+          "[buzzy/invoice] removed sender line(s) the owner never stated:",
+          settled.strippedSenders.join(" | "),
+          settled.searchTitleSenders.length ? `(recalled search title: ${settled.searchTitleSenders.join(" | ")})` : "",
+        );
+        noteGuard(trace, "invoice_sender_provenance");
+      }
+      if (settled.underSpecified && settled.ask) {
+        console.warn(
+          "[buzzy/invoice] under-specified invoice — the reply is the ask for the missing facts:",
+          (settled.missing.length ? settled.missing : settled.strippedSenders).join(", "),
+        );
+        noteGuard(trace, "invoice_under_specified");
+        invoiceUnderSpecifiedAsk = true;
+        renderedDocText = null;
+        cleanReply = settled.ask;
+      } else if (settled.text !== invoiceSurface) {
+        if (renderedDocText !== null) renderedDocText = settled.text;
+        else cleanReply = settled.text;
+      }
+    }
+  }
   // ── CR-62 (#740): every date, figure and citation is checked against its source ──
   // The guards below are a REPAIR layer: they fix known shapes (a weekday beside a
   // date, a total near the calculator's result, an unearned citation line, a bracket
@@ -7505,7 +7571,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     !renderedInfographic &&
     !renderedAudio &&
     !renderedImage;
-  const saveTurnNoDelivery = refusedSaveTurn || memorySaveTurn;
+  const saveTurnNoDelivery = refusedSaveTurn || memorySaveTurn || invoiceUnderSpecifiedAsk;
   // Draft only on a turn that actually delivers: see deliversThisTurn above
   // (a confirming turn on a full brief, an explicit ask, a render, a revision).
   // An audio-only turn delivers media, so it skips the draft/approval path
