@@ -149,12 +149,18 @@
     } else if (!paperAmount && invented.length) {
       items.push({
         tone: "wrong",
-        text:
-          "No price was on the " +
-          noun +
-          ", so none was written. This draft names " +
-          moneyList(invented) +
-          ", and nobody supplied that number.",
+        // A chat-born draft has no paper (hasPaper false): say what is actually
+        // true instead of blaming a sheet the owner never handed over. The block
+        // and the "$X, and nobody supplied that number" verdict are unchanged.
+        text: hasPaper
+          ? "No price was on the " +
+            noun +
+            ", so none was written. This draft names " +
+            moneyList(invented) +
+            ", and nobody supplied that number."
+          : "You did not state a price. This draft names " +
+            moneyList(invented) +
+            ", and nobody supplied that number.",
       });
     } else if (!paperAmount) {
       items.push({
