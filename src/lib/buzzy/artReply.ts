@@ -132,10 +132,21 @@ function claimsImageInThisReply(sentence: string): boolean {
 
 export function guardImageDelivery(
   reply: string,
-  evidence: { renderedImage: boolean; bookPictures: boolean; renderedDocText: boolean; artRefusal?: { error: string } | null },
+  evidence: { renderedImage: boolean; bookPictures: boolean; renderedDocText: boolean; artRefusal?: { error: string } | null; planningTurn?: boolean },
 ): string {
   if (evidence.renderedImage) return reply;
   if (evidence.bookPictures) {
+    return (reply.match(SENTENCE) ?? []).some(claimsImageInThisReply)
+      ? withoutImageClaims(reply, claimsImageInThisReply) : reply;
+  }
+  // W-01 (#20328): a planning turn — plan_dates computed the milestone dates the
+  // reply quotes — is not an attachment turn. Its milestones name picture-ish
+  // deliverables as FUTURE work ("Day 3: have the banner ready", "save the logo"),
+  // which the loose claimsImage() reads as a false attachment claim and the old
+  // fallback then replaced with the whole plan by an image apology. On a planning
+  // turn only an actual attachment claim ("attached … below", "here is your
+  // image") is stripped; the plan itself always survives.
+  if (evidence.planningTurn) {
     return (reply.match(SENTENCE) ?? []).some(claimsImageInThisReply)
       ? withoutImageClaims(reply, claimsImageInThisReply) : reply;
   }

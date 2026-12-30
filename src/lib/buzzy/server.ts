@@ -3097,6 +3097,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   let musicRefusal: { code: string; error: string } | null = null;
   let renderedImage: { url: string; name: string; bytes: number; type: string } | null = null;
   let artRefusal: { code: string; error: string } | null = null;
+  // W-01 (#20328): true once plan_dates succeeded this turn. A planning turn's
+  // reply quotes computed milestone dates and names picture-ish deliverables as
+  // future work; the image-delivery guard must not read those as false attachment
+  // claims and replace the plan with the standalone-image apology.
+  let planDatesRan = false;
   // The 3D model this turn started, or why it could not be started.
   let model3dTask: { taskId: string } | null = null;
   /** What the 3D model is made from, in words for the reply ("their picture “Ark Titan”"). */
@@ -4762,6 +4767,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
                 errorCode: "bad_plan",
               };
             }
+            planDatesRan = true;
             return { message: plan.text, bytes: plan.text.length, path: "plan" };
           }
           if (tc.name === "calendar_dates") {
@@ -6376,6 +6382,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   const bookPictures = bookOwnsTurn && bookResult?.mediaProgress?.pictures === true;
   finalReply = guardImageDelivery(finalReply, {
     renderedImage: Boolean(renderedImage), renderedDocText: Boolean(renderedDocText), artRefusal, bookPictures,
+    planningTurn: planDatesRan,
   });
   // The mirror of the refusals: claimsImage deliberately skips a sentence that says
   // "can't", because "I can't see the file" is not a claim. But when the harness
