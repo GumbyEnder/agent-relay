@@ -97,6 +97,22 @@ export function isStaleMission(
   return classifyMissionHealth(m, nowMs, policy) === "stale";
 }
 
+/**
+ * Dot tone for a mission heartbeat indicator. A stale heartbeat (older than the
+ * policy threshold, even hundreds of days old) must never paint the green live dot.
+ */
+export function heartbeatDotTone(
+  m: MissionHealthInput,
+  nowMs: number,
+  policy: StalePolicy = DEFAULT_STALE_POLICY,
+): "ok" | "warn" | "bad" | "muted" {
+  const h = classifyMissionHealth(m, nowMs, policy);
+  if (h === "stale") return "warn";
+  if (h === "orphaned") return "bad";
+  if (h === "ok") return "ok";
+  return "muted";
+}
+
 /** Running (or policy columns) missions past the threshold — reclaim candidates. */
 export function listStaleMissions<T extends Mission>(
   missions: T[],

@@ -334,6 +334,8 @@ export const agentApi = {
   removeAgent: async (_id: string) => {
     /* not exposed */
   },
+  comment: (missionId: string, note: string, agent = "operator") =>
+    req("POST", `/missions/${missionId}/comment`, { note, agent }),
   history: (missionId: string) =>
     req<{ ok: true; history: MissionHistoryEntry[] }>(
       "GET",
