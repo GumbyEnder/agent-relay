@@ -7322,6 +7322,18 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       cleanReply = withoutDeliveryClaims(cleanReply);
     }
     cleanReply = flagUnresolvedCounts(cleanReply, message);
+    // H-44 (#995) expense-dedupe check on the late retry too (#20726 item 4,
+    // #20749 item 2): if #995 lands, a regenerated wrong total is corrected
+    // against the owner's own invoice rows by the exact same guard as the
+    // first pass — no artifact turns, and no second retry.
+    {
+      const artifactProduced = !!(renderedDocument || renderedInfographic || renderedAudio || renderedImage || renderedDocText);
+      if (!artifactProduced) {
+        const settled = settleExpenseDedupReply(cleanReply, message);
+        noteGuardIfChanged(trace, "expense_dedup_by_invoice", cleanReply, settled);
+        cleanReply = settled;
+      }
+    }
     if (rememberAttempt && !rememberedThisTurn && rememberRefusal) {
       cleanReply = refusalReply(rememberAttempt.kind, cleanReply, rememberRefusal);
     }

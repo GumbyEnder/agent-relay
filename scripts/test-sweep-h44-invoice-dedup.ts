@@ -338,6 +338,31 @@ console.log("\npure helper — #20726 item 4: dedupe DECLINES (curly apostrophe 
   check(dedup.asksToCountRepeatedOnce("Don\u2019t deduplicate these invoices; just count every line.") === false, "curly-apostrophe decline with an every-line tail stays declined");
   check(dedup.asksToCountRepeatedOnce("Please do not count duplicates twice, count each line.") === false, "\"do not count duplicates twice\" is an every-line ask, not a dedupe ask");
 
+  // Review #20749 item 2: four more non-requests (skip / avoid / "Should I…" /
+  // "…is not necessary") must NOT return true or rewrite $90.00 -> $70.00.
+  // Rows per the review: K-104 $20 twice, K-105 $30, K-106 $20.
+  const mReview2 = (first: string) =>
+    `${first}\nK-104 rent $20.00\nK-105 food $30.00\nK-104 rent $20.00\nK-106 taxi $20.00`;
+  for (const first of [
+    "Skip deduplicating these invoices.",
+    "Avoid deduplicating these invoices.",
+    "Should I deduplicate these invoices?",
+    "Deduplicating these invoices is not necessary.",
+  ]) {
+    const msg = mReview2(first);
+    check(dedup.asksToCountRepeatedOnce(msg) === false, `non-request "${first}" -> asksToCountRepeatedOnce=false`);
+    check(dedup.settleExpenseDedupReply("The total is $90.00.", msg) === "The total is $90.00.", `non-request "${first}" leaves "The total is $90.00." byte-identical`);
+  }
+  // Affirmative bare-dedup imperatives still count as dedupe asks.
+  for (const pos of [
+    "Deduplicate these invoices and give me the total:",
+    "Please deduplicate these invoices:",
+    "Can you deduplicate these invoices?",
+    "  Please deduplicate these invoices and total them",
+  ]) {
+    check(dedup.asksToCountRepeatedOnce(mReview2(pos)) === true, `affirmative ask "${pos.trim()}" still asks for dedupe`);
+  }
+
   // Positive dedupe asks still fire (the decline mask must not swallow them).
   const mPos = "Count repeated invoices only once and give me the total:\nK-104 rent $20.00\nK-105 food $30.00\nK-104 rent $20.00\nK-106 taxi $20.00";
   check(dedup.asksToCountRepeatedOnce(mPos) === true, "a positive once-count ask still asks for dedupe");
@@ -473,6 +498,16 @@ check(
   );
   check(/renderedDocument/.test(block) && /renderedDocText/.test(block), "the artifact skip consults the rendered-document flags");
   check(blockAt < settleAt, "the guard block has a local scope");
+}
+
+{
+  // Late-retry path (#20749 item 2): settleExpenseDedupReply must also run
+  // inside guardLateRetryReply before it returns.
+  const guardStart = serverSource.indexOf("const guardLateRetryReply =");
+  const guardEnd = serverSource.indexOf("return { text: cleanReply, invoiceAsk, fallbackOnly };", guardStart);
+  const guardBody = guardStart >= 0 && guardEnd > guardStart ? serverSource.slice(guardStart, guardEnd) : "";
+  check(guardBody.includes("settleExpenseDedupReply(cleanReply, message)"), "guardLateRetryReply also settles expense-dedup replies");
+  check(guardBody.includes('noteGuardIfChanged(trace, "expense_dedup_by_invoice"'), "the late-retry dedupe pass is traced under expense_dedup_by_invoice");
 }
 
 console.log("\npurity pins in expenseDedup.ts");

@@ -510,6 +510,34 @@ scenario.retry = RETRY_WITH_INTERNAL_IDS_AND_EMBED;
   check(serverSource994.includes("function cleanModelReplySurface(") && serverSource994.includes("async function settleInvoiceForSurface("), "8f: shared scrub and shared invoice-settle functions exist");
 }
 
+// 8g. #20749 item 2: an ACTUAL late retry whose regenerated body states the
+// wrong expense total ($90.00 counting K-104 twice) is settled by the H-44
+// expense-dedupe hook inside guardLateRetryReply before delivery and storage,
+// spending the shared retry budget exactly once and never running a second
+// regeneration. Rows: K-104 $20.00 twice, K-105 $30.00, K-106 $20.00
+// (every line = $90.00; K-104 counted once = $70.00).
+scenario.main = "CITE: https://vibe.us/blog/meeting-action-items-tracker/";
+scenario.retry = "The total is $90.00.";
+{
+  const msg = [
+    "Look up guidance on expense deduplication and count repeated invoices only once, give me the total:",
+    "K-104 rent $20.00",
+    "K-105 food $30.00",
+    "K-104 rent $20.00",
+    "K-106 taxi $20.00",
+  ].join("\n");
+  const { turn, extra } = await turnFor("u_h01b_8g", msg);
+  check(turn.ok === true, `8g: the settled late-retry total ships (code=${String(turn.code ?? "")}, err=${String(turn.error ?? "")})`);
+  check(extra === 1, `8g: a REAL late retry ran (extra=${extra}, must be exactly 1)`);
+  check(String(turn.reply).includes("$70.00") && !String(turn.reply).includes("$90.00"), `8g: regenerated wrong $90.00 was corrected to $70.00 on the late-retry path (got ${JSON.stringify(turn.reply)})`);
+  const saved8g = await sql.query<Record<string, any>>(
+    "SELECT content FROM buzzy_chat_messages WHERE user_id = 'u_h01b_8g' AND role = 'assistant'",
+    [],
+  );
+  check(saved8g.length === 1 && String(saved8g[0]?.content ?? "").includes("$70.00") && !String(saved8g[0]?.content ?? "").includes("$90.00"), "8g: the persisted assistant row holds the deduped $70.00, not the retry's $90.00");
+}
+scenario.retry = PROSE_ANSWER;
+
 // ── 7. source pins: the wiring the suite depends on ─────────────────────────
 console.log("\nsource pins in server.ts");
 const serverSource = readFileSync(new URL("../src/lib/buzzy/server.ts", import.meta.url), "utf8");

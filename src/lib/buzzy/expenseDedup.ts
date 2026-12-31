@@ -180,14 +180,20 @@ export function asksToCountRepeatedOnce(message: string): boolean {
   // declined phrase out of the text — not just the "do not/don't" prefix — so
   // the removed phrase cannot leave "only once"/"count" cues or a leftover
   // "deduplicat*" fragment behind to re-arm the checks below. Covers:
-  //   do not / don't / never / without / no need to / not
+  //   do not / don't / never / without / no need to / not / skip / avoid
   //   [count|treat|use|...] dedup* | duplicate* | treat ... as one | count ... once
-  const DECLINE = /\b(?:do\s+not|don't|dont|never|without|no\s+need\s+to|not)\b\s*(?:[^.\n;!?]{0,40}?\s+)?(?:de-?duplicat\w*|dedup\w*|duplicat\w*|treat[^.\n;!?]{0,30}?\bas\s+one\b|count[^.\n;!?]{0,30}?\bonce\b)/gi;
-  const text = raw.replace(DECLINE, " ");
+  const DECLINE = /\b(?:do\s+not|don't|dont|never|without|no\s+need\s+to|not|skip|avoid)\b\s*(?:[^.\n;!?]{0,40}?\s+)?(?:de-?duplicat\w*|dedup\w*|duplicat\w*|treat[^.\n;!?]{0,30}?\bas\s+one\b|count[^.\n;!?]{0,30}?\bonce\b)/gi;
+  let text = raw.replace(DECLINE, " ");
+  // Postposed declines ("Deduplicating these invoices is not necessary") are
+  // likewise non-requests: mask the whole clause up to sentence end.
+  text = text.replace(/\b(?:de-?duplicat\w*|dedup\w*|duplicat\w*)[^.\n;!?]{0,60}?\b(?:is|are|was)\s+not\s+(?:necessary|needed|required)\b[^.\n!?]*[.!?]?/gi, " ");
   // "count duplicates twice / every line / separately" is an every-line ask.
   if (/\b(?:count|total|include|treat|keep)\w*\s+(?:duplicat\w*|dedup\w*|repeats?)\s+(?:twice|again|separately|every\s+line|in\s+full)\b/i.test(text)) return false;
   if (/\b(?:count|include|keep)\s+(?:every|all|each)\b/i.test(text) && !ONCE_CUE.test(text)) return false;
-  if (/\bde-?duplicat\w*|dedup\b/i.test(text)) return true;
+  // The bare dedup* branch requires an AFFIRMATIVE request — an imperative at
+  // the start of a clause/line (optionally "please" or "can/could/would you"),
+  // never a bare mention ("Should I deduplicate...?", questions, or prose).
+  if (/^[ \t]*(?:please[ \t]+)?(?:(?:can|could|would)[ \t]+you[ \t]+)?(?:de-?duplicat\w*|dedup\w*)\b/im.test(text)) return true;
   return REPEAT_CUE.test(text) && ONCE_CUE.test(text) && SUM_VERB.test(text);
 }
 
