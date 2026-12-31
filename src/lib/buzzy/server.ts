@@ -1691,23 +1691,25 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       for (const q of journeyDiscovery) {
         if (jobDiscoverySkipped.has(q.id)) discovery_skipped.push(q.id);
       }
-      // #20641: when the extractor replaced a form-tagged value, also prune that
-      // slot's key from persisted data.discovery_form so later turns don't reload
-      // the stale tag onto the model-written value. Never persist the live
+      // #20641 + #20680 follow-up: when the extractor replaced a form-tagged value,
+      // prune that slot's key from persisted data.discovery_form in the SAME single
+      // UPDATE as the discovery write. Two separate UPDATEs could commit the new
+      // discovery while a failed second UPDATE left the stale discovery_form tag
+      // behind; `||` overwrites the top-level discovery_form key identically to
+      // jsonb_set(..., create_missing=true). Never persist the live
       // jobDiscoveryForm set (BRIEF2 stored-date trap above).
+      const nextPersistedFormTags = jobDiscoveryFormRevoked.size
+        ? withoutRevokedDiscoveryFormTags(persistedDiscoveryFormKeys, jobDiscoveryFormRevoked)
+        : null;
+      const patch: Record<string, unknown> = { discovery, statements, discovery_skipped };
+      if (nextPersistedFormTags) patch.discovery_form = nextPersistedFormTags;
       await sql`
         UPDATE buzzy_jobs
-        SET data = COALESCE(data, '{}'::jsonb) || ${JSON.stringify({ discovery, statements, discovery_skipped })}::jsonb,
+        SET data = COALESCE(data, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb,
             updated_at = now()
         WHERE id = ${jobId} AND user_id = ${userId}
       `;
-      if (jobDiscoveryFormRevoked.size) {
-        const nextPersistedFormTags = withoutRevokedDiscoveryFormTags(persistedDiscoveryFormKeys, jobDiscoveryFormRevoked);
-        await sql`
-          UPDATE buzzy_jobs
-          SET data = jsonb_set(COALESCE(data, '{}'::jsonb), '{discovery_form}', ${JSON.stringify(nextPersistedFormTags)}::jsonb, true)
-          WHERE id = ${jobId} AND user_id = ${userId}
-        `;
+      if (nextPersistedFormTags) {
         persistedDiscoveryFormKeys.clear();
         for (const k of nextPersistedFormTags) persistedDiscoveryFormKeys.add(k);
         jobDiscoveryFormRevoked.clear();
