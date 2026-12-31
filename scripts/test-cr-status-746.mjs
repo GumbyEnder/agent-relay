@@ -22,8 +22,8 @@
  *
  * Wiring note: this probe IS wired into `test:ci` (appended by the 2026-12-31 status PR;
  * the package.json-owning lane landed via PR #975). See docs/CR60-67-STATUS.md,
- * "test:ci wiring". On a shallow checkout (CI `fetch-depth: 1`) the git-history checks
- * are SKIPPED — see SHALLOW below.
+ * "test:ci wiring". CI uses `fetch-depth: 0` so git-history checks always run there;
+ * only a LOCAL shallow checkout skips them with a loud message — see SHALLOW below.
  *
  * Usage: node scripts/test-cr-status-746.mjs
  */
@@ -47,13 +47,12 @@ function gitOk(args) {
   }
 }
 
-// CI checks out with `fetch-depth: 1` (shallow). The git-history assertions below
-// (closing-commit ancestry, per-commit file lists, `git log --grep`) cannot be
-// satisfied when those commits are not in the local object store. On a shallow
-// checkout those checks are reported SKIPPED — loudly, never silently passed —
-// while every disk-existence and `test:ci`-wiring check still runs at full
-// strength. On a full checkout (the local audit, any deeper CI) SHALLOW is false
-// and every check runs exactly as before.
+// The git-history assertions below (closing-commit ancestry, per-commit file
+// lists, `git log --grep`) require full history. CI checks out with `fetch-depth: 0`
+// (buzzygrok #20809: CI must verify closure evidence, never skip it). If CI is ever
+// run on a shallow checkout anyway, FAIL loudly instead of skipping. Only a LOCAL
+// shallow checkout reports history checks as SKIPPED — loudly, never silently —
+// while every disk-existence and `test:ci`-wiring check still runs at full strength.
 const SHALLOW = (() => {
   try {
     return git(["rev-parse", "--is-shallow-repository"]).trim() === "true";
@@ -61,6 +60,13 @@ const SHALLOW = (() => {
     return false;
   }
 })();
+const IN_CI = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
+if (SHALLOW && IN_CI) {
+  console.error("PROBE FAIL — CI checkout is shallow (git rev-parse --is-shallow-repository=true).");
+  console.error("Closure git-history checks (ancestry, per-commit files, git log --grep) cannot be skipped in CI.");
+  console.error("Use actions/checkout with `fetch-depth: 0` in the job running this probe.");
+  process.exit(1);
+}
 let historySkipped = 0;
 let grepSkipped = 0;
 
