@@ -413,7 +413,7 @@ console.log("\nsource pins — the correction routing is complaint-scoped");
     "the targeted slot leaves the extractor's already-captured guard for that turn — the others stay guarded",
   );
   check(
-    serverSrc.includes('const goMakesSomething = step.kind === "go" && assessment.size !== "small" && !orchestrating && !browserGo && !scheduleAsk && !scheduleJobAsk;') && serverSrc.includes('if (complaintCorrectionSlot) assessment.size = "small";'),
+    serverSrc.includes('const goMakesSomething = !complaintCorrectionSlot && step.kind === "go" && assessment.size !== "small" && !orchestrating && !browserGo && !scheduleAsk && !scheduleJobAsk;') && !serverSrc.includes("assessment.size = \"small\""),
     "a correction turn does not open the generic document gate (the journey's own deliverable door stays the only way)",
   );
   check(
