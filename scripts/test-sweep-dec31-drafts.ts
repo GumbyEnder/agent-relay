@@ -84,6 +84,70 @@ const serverSrc = readFileSync(new URL("../src/lib/buzzy/server.ts", import.meta
 check("server.ts wires settleDraftAddressee and settleDraftNegativeFacts into cleanReply chain",
   /settleDraftAddressee\(cleanReply/.test(serverSrc) && /settleDraftNegativeFacts\(/.test(serverSrc));
 
+// ── #20926-5 (buzzygrok): three reproduced regressions on PR #1005 + controls ──
+const isDraftAsk = ns.isOutboundDraftAsk as undefined | ((m: string) => boolean);
+const omitTopics = ns.omittedMentionTopics as undefined | ((m: string) => Set<string>);
+
+if (settleAddressee) {
+  // (a) the model already greeted the named customer recipient correctly — keep it.
+  const namedRecipientAsk = "Write a message to my customer Lena explaining that I arranged a visit to the plumber.";
+  const good = "Hi Lena,\n\nI arranged a visit to the plumber for you. Talk soon!";
+  const ra = settleAddressee(good, namedRecipientAsk);
+  check("5a named customer recipient 'Lena' keeps the model's 'Hi Lena,' greeting", ra.text === good && ra.fired.length === 0, ra.text);
+
+  // Named-recipient variants: "customer Priya" / "client Marcus" keep their greetings.
+  const priya = settleAddressee("Hi Priya,\n\nYour order is on the way.", "Write a reply to customer Priya about her order status.");
+  check("5a variant 'customer Priya' keeps 'Hi Priya,'", priya.text.startsWith("Hi Priya,") && priya.fired.length === 0, priya.text);
+  const marcus = settleAddressee("Hi Marcus,\n\nHere is the invoice you asked for.", "Write a message to client Marcus with the invoice.");
+  check("5a variant 'client Marcus' keeps 'Hi Marcus,'", marcus.text.startsWith("Hi Marcus,") && marcus.fired.length === 0, marcus.text);
+
+  // Control: H-51's original defect still fixed — customer named in notes, recipient is the role.
+  const h51Still = settleAddressee("Hi Lena,\n\nThere's a leaking kitchen sink pipe at 48 Birch Lane — can you come take a look?", H51_ASK);
+  check("5a control: original H-51 (customer in notes, plumber is recipient) still rewritten", !h51Still.text.startsWith("Hi Lena") && h51Still.fired.includes("draft_addressee"), h51Still.text);
+}
+
+if (settleNeg) {
+  // (b) a translation is not a draft — no English negative-fact sentence prepended.
+  const translateAsk = "Translate into Spanish: Hi Sam, we're sorry for the delay. Note: order 7731 hasn't shipped.";
+  const spanish = "Hola Sam, sentimos el retraso. El pedido 7731 aún no se ha enviado.";
+  const rb = settleNeg(spanish, translateAsk);
+  check("5b translation reply gets no prepended English 'Order 7731 hasn't shipped yet.'", rb.text === spanish && rb.fired.length === 0, rb.text);
+
+  // (b) an explanation ask is not a draft either.
+  const explainAsk = "Explain to me what the note means: order 7731 hasn't shipped.";
+  const explained = "The note means the seller has not yet dispatched order 7731.";
+  const re2 = settleNeg(explained, explainAsk);
+  check("5b explanation reply untouched", re2.text === explained && re2.fired.length === 0, re2.text);
+
+  // (c) explicit omit instruction suppresses the shipping negative fact.
+  const omitAsk = "Write a reply to Sam. Order 7731 hasn't shipped. Do not mention shipping or delivery details; I'll handle that by phone.";
+  const rc = settleNeg("Hi Sam,\n\nThanks for your patience — I'm looking into it now.", omitAsk);
+  check("5c 'do not mention shipping' suppresses the shipping sentence", !/hasn't shipped/i.test(rc.text) && rc.fired.length === 0, rc.text);
+
+  // (c) the guard must not override the model honoring the omit instruction.
+  const rcHonored = settleNeg("Hi Sam,\n\nThanks for your patience. I'll confirm the rest by phone.", omitAsk);
+  check("5c model honoring the omit instruction is not overridden", rcHonored.text === "Hi Sam,\n\nThanks for your patience. I'll confirm the rest by phone." && rcHonored.fired.length === 0, rcHonored.text);
+
+  // Positive control: a normal customer reply draft about order 7731 (no omit
+  // instruction) still gets H-42's grounded-fact treatment.
+  const normalAsk = "Write a reply to my customer Sam about order 7731. Notes: the order hasn't shipped.";
+  const rp = settleNeg("Hi Sam,\n\nThanks for your patience — I'm checking on it now.", normalAsk);
+  check("5 control: normal draft about order 7731 still gets grounded negative fact", /Order 7731 hasn't shipped yet\./.test(rp.text) && rp.fired.includes("draft_negative_facts"), rp.text);
+
+  // Positive control: omit instruction on shipping does NOT suppress the discount fact.
+  const discOmitAsk = "Write a reply to my customer. Notes: no 20% discount was approved. Do not mention shipping or delivery details.";
+  const rd = settleNeg("Hi,\n\nThanks for your patience.", discOmitAsk);
+  check("5 control: discount fact still stated when only shipping is omitted", /No 20% discount has been approved/.test(rd.text) && !/hasn't shipped|delivery date/i.test(rd.text), rd.text);
+}
+
+if (isDraftAsk && omitTopics) {
+  check("5b isOutboundDraftAsk: translation ask is not a draft", isDraftAsk("Translate into Spanish: Hi Sam, we're sorry for the delay. Note: order 7731 hasn't shipped.") === false);
+  check("5b isOutboundDraftAsk: explanation ask is not a draft", isDraftAsk("Explain what this note means: order 7731 hasn't shipped.") === false);
+  check("5b isOutboundDraftAsk: genuine draft ask is a draft", isDraftAsk("Write a reply to Sam about order 7731.") === true);
+  check("5c omittedMentionTopics detects 'Do not mention shipping or delivery'", omitTopics("Do not mention shipping or delivery details; I'll handle that by phone.").has("shipping"));
+  check("5c omittedMentionTopics empty without an omit instruction", omitTopics("Write a reply to Sam. Order 7731 hasn't shipped.").size === 0);
+}
+
 if (failures) {
   console.error(`\n${failures} check(s) failed`);
   process.exit(1);

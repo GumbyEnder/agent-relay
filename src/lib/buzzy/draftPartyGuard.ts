@@ -45,9 +45,56 @@ function escRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/**
+ * #20926-5b: true only when the user actually asked for outbound draft text
+ * ("write a reply to…", "draft a message…", "reply to Sam…"). Translations,
+ * explanations, summaries and ordinary questions are NOT drafts and must never
+ * receive negative-fact insertions, however the notes happen to read.
+ */
+export function isOutboundDraftAsk(message: string): boolean {
+  const m = String(message || "");
+  if (!m.trim()) return false;
+  // A translation/explanation ask is never an outbound draft unless it ALSO says write/draft/compose.
+  if (/\btranslat(?:e|es|ed|ing|ion|ions)\b/i.test(m) && !/\b(?:write|draft|compose)\b/i.test(m)) return false;
+  if (
+    /\b(?:explain|summari[sz]e|summarise|define|what\s+does|why\s+(?:is|did|was|does|will)|how\s+(?:do|does|is|can|should))\b/i.test(m) &&
+    !/\b(?:write|draft|compose)\b/i.test(m)
+  )
+    return false;
+  return (
+    /\b(?:write|draft|compose|prepare|create)\b[^.!?]{0,60}\b(?:reply|response|message|note|letter|email|e-?mail|text|wording|sentence|lines|words|draft)\b/i.test(m) ||
+    /\b(?:reply|respond|message|send)\s+(?:to|back)\b/i.test(m) ||
+    /\b(?:draft|compose)\s+(?:a|an|the|me|us|it|up|one|something)\b/i.test(m) ||
+    /\bwrite\s+(?:me|a|an|the|us|it|back)\b[^.!?]{0,40}\b(?:to|for|about|regarding|re:)\b/i.test(m) ||
+    /\bmessage\s+(?:to|my|the)\b/i.test(m)
+  );
+}
+
+/**
+ * #20926-5c: topics the user explicitly told Buzzy NOT to mention/bring up
+ * ("Do not mention shipping or delivery details", "don't talk about the
+ * discount"). Returns the suppressed negative-fact topics: "shipping"
+ * (covers shipping/delivery/dispatch) and/or "discount".
+ */
+export function omittedMentionTopics(message: string): Set<string> {
+  const m = String(message || "");
+  const topics = new Set<string>();
+  const re =
+    /\b(?:do\s+not|don'?t|does\s+not|never|without|omit(?:ting)?|leave\s+out|skip|avoid|exclude)\b[^.;!?\n]{0,60}?\b(?:mention|talk|discuss|bring|include|refer|say|write|state|cover|touch)\w*[^.;!?\n]*/gi;
+  let hit: RegExpExecArray | null;
+  while ((hit = re.exec(m)) !== null) {
+    const seg = hit[0];
+    if (/\bship(?:ping|ped|ment|ments)?\b|\bdeliver(?:y|ies|ed|ing)?\b|\bdispatch/i.test(seg)) topics.add("shipping");
+    if (/\bdiscount\b|\b\d+(?:\.\d+)?\s*%/i.test(seg)) topics.add("discount");
+  }
+  return topics;
+}
+
 export function settleDraftAddressee(text: string, message: string): DraftSettle {
   const body = String(text || "");
   const m = String(message || "");
+  // #20926-5b: only genuine requested drafts get addressee settling.
+  if (!isOutboundDraftAsk(m)) return { text: body, fired: [] };
   const role = roleRecipientOfAsk(m);
   if (!role || !body.trim()) return { text: body, fired: [] };
 
@@ -65,9 +112,13 @@ export function settleDraftAddressee(text: string, message: string): DraftSettle
   );
   if (!asCustomer.test(m)) return { text: body, fired: [] };
 
-  // If the message explicitly says to reply/write TO that person by name ("reply to Lena"),
-  // they ARE the recipient — keep their greeting.
-  if (new RegExp(`\\b(?:reply|write|respond|message)\\s+to\\s+${escRe(first)}\\b`, "i").test(m)) {
+  // #20926-5a: if the message explicitly directs the write TO that person by name
+  // ("message to my customer Lena", "reply to customer Priya", "write to client Marcus"),
+  // they ARE the recipient — their greeting is correct and must be preserved.
+  if (
+    new RegExp(`\\b(?:reply|write|respond|message)\\s+to\\s+${escRe(first)}\\b`, "i").test(m) ||
+    new RegExp(`\\b(?:to|for)\\s+(?:my|our|the)?\\s*(?:customer|client)\\s+${escRe(first)}\\b`, "i").test(m)
+  ) {
     return { text: body, fired: [] };
   }
 
@@ -101,8 +152,17 @@ export function promisesUnconfirmedDelivery(text: string, message: string): bool
 }
 
 export function settleDraftNegativeFacts(text: string, message: string): DraftSettle {
+  // #20926-5b: only genuine user-requested outbound drafts get negative-fact
+  // settling. Translations, explanations and non-draft replies are untouched.
+  if (!isOutboundDraftAsk(message)) return { text: String(text || ""), fired: [] };
   const n = negativeNotes(message);
   if (!n.unshipped && !n.noDisc && !n.unknownDate) return { text, fired: [] };
+
+  // #20926-5c: topics the user explicitly said not to mention are never
+  // inserted (and the model honoring that instruction is never overridden).
+  const omitted = omittedMentionTopics(message);
+  const shipSuppressed = omitted.has("shipping");
+  const discSuppressed = omitted.has("discount");
 
   let out = String(text || "");
   const before = out;
@@ -110,7 +170,7 @@ export function settleDraftNegativeFacts(text: string, message: string): DraftSe
   const capOrder = n.orderNum ? `Order ${n.orderNum}` : "The order";
 
   // 1. The "no record of a discount" hedge directly contradicts "no discount was approved".
-  if (n.noDisc) {
+  if (n.noDisc && !discSuppressed) {
     const discSentence = `No ${n.pct ? n.pct + "% " : ""}discount has been approved on ${orderLabel}.`;
     const hedge = /\bI\s+have\s+no\s+record\s+of\s+(?:a\s+|an\s+|any\s+|the\s+)?(?:\d+(?:\.\d+)?%\s+)?discount[^.!?\n]*(?:[.!?])?/gi;
     const hedgeThere = /\b(?:there\s+is\s+no|there's\s+no)\s+record\s+of\s+(?:a\s+|an\s+|any\s+|the\s+)?(?:\d+(?:\.\d+)?%\s+)?discount[^.!?\n]*(?:[.!?])?/gi;
@@ -127,12 +187,12 @@ export function settleDraftNegativeFacts(text: string, message: string): DraftSe
     /no\s+(?:\d+(?:\.\d+)?%\s+)?discount\s+(?:was\s+|has\s+been\s+)?approved|discount\s+(?:was\s+)?not\s+approved/i.test(out);
 
   const parts: string[] = [];
-  if (n.unshipped && !saysUnshipped) {
+  if (n.unshipped && !saysUnshipped && !shipSuppressed) {
     parts.push(n.unknownDate ? `${capOrder} hasn't shipped yet, and I don't have a confirmed delivery date for it.` : `${capOrder} hasn't shipped yet.`);
-  } else if (n.unknownDate && !saysNoDate) {
+  } else if (n.unknownDate && !saysNoDate && !shipSuppressed) {
     parts.push(`I don't have a confirmed delivery date for ${orderLabel} yet.`);
   }
-  if (n.noDisc && !saysNoDisc) {
+  if (n.noDisc && !saysNoDisc && !discSuppressed) {
     parts.push(`No ${n.pct ? n.pct + "% " : ""}discount has been approved on ${orderLabel}.`);
   }
 
@@ -146,7 +206,7 @@ export function settleDraftNegativeFacts(text: string, message: string): DraftSe
     }
   }
 
-  if (n.unknownDate && promisesUnconfirmedDelivery(out, message)) {
+  if (!shipSuppressed && n.unknownDate && promisesUnconfirmedDelivery(out, message)) {
     out = out
       .replace(/[ \t]*\b(?:It|They|The order)\s+(?:should|will|can)\s+arrive\s+(?:tomorrow|today)\.?/gi, "")
       .replace(/[ \t]{2,}/g, " ")
