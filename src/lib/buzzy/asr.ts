@@ -66,6 +66,91 @@ const ASR_SYSTEM =
 const ASR_USER_TEXT = "Transcribe the audio verbatim.";
 
 /**
+ * High-confidence local detector for a clip that is ONLY stationary broadband
+ * noise (pink/white noise) or a steady tone — no speech bursts, no pauses.
+ *
+ * Why (Daily E2E #20887, M-11/M-12 family): given loud stationary noise, the
+ * multimodal ASR model invents a stock sentence ("I'm going to be a little bit
+ * late."). Asking it about pure noise at all can only lose words in the composer.
+ * For real WAV/PCM16 clips whose 20 ms short-time RMS envelope is nearly constant
+ * (coefficient of variation <= 0.30 and P90/P10 <= 2.2 — pink noise measures
+ * ~0.18–0.24 and 1.6–1.8, whereas speech with syllable bursts measures ~0.8–1.2 and
+ * P90/P10 well above 4), we return SILENCE locally in 0 ms with no model call.
+ *
+ * Conservative on purpose: speech over noise still modulates and passes to the
+ * model; invalid headers (and the all-zero synthetic buffers in tests) return
+ * false; non-WAV formats are never inspected here. Does NOT claim to catch speech
+ * buried under pink noise — that path still goes to the transcriber.
+ */
+export function isStationaryNoiseWav(audio: Uint8Array): boolean {
+  try {
+    if (audio.byteLength < 1000) return false;
+    const dv = new DataView(audio.buffer, audio.byteOffset, audio.byteLength);
+    const str4 = (off: number) => String.fromCharCode(audio[off]!, audio[off + 1]!, audio[off + 2]!, audio[off + 3]!);
+    if (str4(0) !== "RIFF" || str4(8) !== "WAVE") return false;
+
+    let fmtSeen = false;
+    let pcmFormat = false;
+    let channels = 0;
+    let sampleRate = 0;
+    let bits = 0;
+    let dataOff = -1;
+    let dataLen = 0;
+    let off = 12;
+    while (off + 8 <= audio.byteLength) {
+      const id = str4(off);
+      const size = dv.getUint32(off + 4, true);
+      const body = off + 8;
+      if (id === "fmt " && body + 16 <= audio.byteLength) {
+        fmtSeen = true;
+        pcmFormat = dv.getUint16(body, true) === 1;
+        channels = dv.getUint16(body + 2, true);
+        sampleRate = dv.getUint32(body + 4, true);
+        bits = dv.getUint16(body + 14, true);
+      } else if (id === "data") {
+        dataOff = body;
+        dataLen = Math.min(size, audio.byteLength - body);
+        break;
+      }
+      off = body + size + (size % 2);
+    }
+    if (!fmtSeen || !pcmFormat || bits !== 16 || (channels !== 1 && channels !== 2)) return false;
+    if (dataOff < 0 || sampleRate < 8000 || sampleRate > 48000) return false;
+
+    const bytesPerSample = 2 * channels;
+    const totalSamples = Math.floor(dataLen / bytesPerSample);
+    if (totalSamples < sampleRate * 0.5) return false; // under 0.5 s — leave to normal path
+
+    const frameLen = Math.max(1, Math.round(sampleRate * 0.02)); // 20 ms
+    const frameCount = Math.floor(totalSamples / frameLen);
+    if (frameCount < 20) return false;
+    const rms: number[] = [];
+    for (let f = 0; f < frameCount; f++) {
+      let sumSq = 0;
+      const base = dataOff + f * frameLen * bytesPerSample;
+      for (let i = 0; i < frameLen; i++) {
+        const p = base + i * bytesPerSample;
+        const s = dv.getInt16(p, true) / 32768;
+        sumSq += s * s;
+      }
+      rms.push(Math.sqrt(sumSq / frameLen));
+    }
+    const mean = rms.reduce((a, b) => a + b, 0) / rms.length;
+    if (mean < 0.003 || mean > 0.98) return false; // digital silence / clipping floor untouched
+    const sorted = [...rms].sort((a, b) => a - b);
+    const p10 = sorted[Math.floor(rms.length * 0.1)]!;
+    const p90 = sorted[Math.floor(rms.length * 0.9)]!;
+    const ratio = p90 / Math.max(p10, 1e-4);
+    if (ratio > 2.2) return false;
+    const sd = Math.sqrt(rms.reduce((s, v) => s + (v - mean) * (v - mean), 0) / rms.length);
+    const cv = sd / mean;
+    return cv <= 0.3;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Correct ASR text only, after silence filtering. Keep in sync with Talk's
  * brandName: require a Be/Bee prefix (not bare "Zil" or "Zilla"), allow the
  * heard "Bezella", clipped "Beezill" and misheard "Beezillic" (M-06 daily
@@ -198,6 +283,11 @@ export async function transcribeAudio(
 
   const url = BASE_URL.replace(/\/+$/, "") + "/chat/completions";
   const started = Date.now();
+  // Pure stationary noise / steady tone never reaches the model: no speech can be
+  // transcribed from it, and asking only invites a hallucinated stock sentence.
+  if (format === "wav" && isStationaryNoiseWav(audio)) {
+    return { text: "", ms: Date.now() - started, model: ASR_MODEL };
+  }
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${API_KEY}` },
