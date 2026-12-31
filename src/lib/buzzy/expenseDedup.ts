@@ -234,7 +234,7 @@ export function asksToCountRepeatedOnce(message: string): boolean {
   // qualifies — questions about behaviour ("Is it better to count…?"), gerunds
   // and declines, and past descriptions ("I already counted…") never fire.
   const POLITE_PREFIX = /^(?:can|could|would)[ \t]+you[ \t]+(?:please[ \t]+)?/i;
-  for (const seg of instructionText.split(/[.!?;:,\n]+/)) {
+  for (const seg of instructionText.split(/[.!?;:,\n]+|\s+and\s+/i)) {
     const trimmed = seg.trim();
     if (!trimmed) continue;
     const head = trimmed.replace(POLITE_PREFIX, "").replace(/^[ \t]*please[ \t]+/i, "");
