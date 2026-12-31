@@ -6001,7 +6001,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     // rather than storing junk in the owner's Library.
     const TOOL_ECHO = /^\s*(read_web_page|web_search|fetch_website|lookup_market_rate|search_knowledge|search_inspiration|open_item|search_my_work|read_table|schedule_job|run_orchestration|calculate|plan_dates|calendar_dates|render_document|render_infographic|render_sheet|render_presentation|draw_board|use_browser|check_paper|check_paper_dates|check_paper_money|check_paper_parties|write_paper_cards|compare_paper_versions|ask_bzilla|ask_agent|make_agent)\s*[:(]/i;
     const URL_ONLY = /^\s*https?:\/\/\S+\s*$/i;
-    if (reply.toolCalls.length === 0 && (TOOL_ECHO.test(reply.content) || URL_ONLY.test(reply.content))) {
+    // #20786: on a links-only ask ("just the link, nothing else") the bare URL is
+    // the requested deliverable, not a tool artifact — retrying it only regenerates
+    // prose nobody asked for (live evidence: reviewer message #20786 item 2). The
+    // exemption covers URL_ONLY alone: a tool-name echo is an artifact whatever the
+    // ask was, so TOOL_ECHO still retries and still fails honestly.
+    const linksOnlyAsk = askedOnlyForLinksOrSources(message);
+    const replyIsDegenerate = (content: string) =>
+      TOOL_ECHO.test(content) || (URL_ONLY.test(content) && !linksOnlyAsk);
+    if (reply.toolCalls.length === 0 && replyIsDegenerate(reply.content)) {
       console.warn("[buzzy/chat] tool echo in reply — asking for prose once");
       noteGuard(trace, "tool_echo_retry");
       reply = await chatCompletionFull(
@@ -6011,7 +6019,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       // T-16: the echoed reply's call was real spend — note it before the
       // retry replaces it (15665 §2).
       noteMainCall(reply);
-      if (reply.toolCalls.length === 0 && (TOOL_ECHO.test(reply.content) || URL_ONLY.test(reply.content))) {
+      if (reply.toolCalls.length === 0 && replyIsDegenerate(reply.content)) {
         console.error("[buzzy/chat] reply stayed a tool echo after retry");
         replySpan.fail("It only echoed a tool call, so there is no answer");
         return {

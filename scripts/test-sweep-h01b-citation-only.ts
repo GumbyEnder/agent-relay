@@ -336,6 +336,97 @@ scenario.retry = PROSE_ANSWER;
 console.log("\nbudget ceiling");
 check(gw.retry <= 3, `total extra generations across all turns is bounded by the per-turn budget (got ${gw.retry} over 3 lookup turns)`);
 
+// ── 9. #20786 item 2: a links-only ask that gets a BARE URL ships the URL ───
+// Live bug: on "Reply with just the link … and nothing else", the first reply
+// was the bare URL itself (23 chars, https://www.python.org/) — the URL_ONLY
+// half of the tool-echo guard treated the requested deliverable as a tool
+// artifact and ran a second generation that delivered unsolicited prose. The
+// fix exempts URL_ONLY (not TOOL_ECHO) when askedOnlyForLinksOrSources is true.
+const EXACT_LIVE_PROMPT =
+  "Search the web for the Python programming language official website. Reply with just the link to the official website and nothing else. Don't create or save anything.";
+const BARE_URL = "https://www.python.org/";
+const SUBSTANCE_ASK =
+  "Look up the latest guidance on running better one-on-one meetings and tell me the key points.";
+console.log("\n#20786 — the exact live prompt is a links-only ask");
+check(
+  guards.askedOnlyForLinksOrSources(EXACT_LIVE_PROMPT) === true,
+  "askedOnlyForLinksOrSources(EXACT_LIVE_PROMPT) === true (link noun, 'just', no substance word)",
+);
+
+// 9a. Requested bare link: the URL ships untouched, with ZERO extra generations.
+console.log("\nchatLoop — #20786: a requested bare link ships without another generation");
+scenario.main = BARE_URL;
+scenario.retry = PROSE_ANSWER; // any accidental retry would show up here
+{
+  const { turn, extra, main } = await turnFor("u_h01b_9a", EXACT_LIVE_PROMPT);
+  check(turn.ok === true, `9a: the turn answered (code=${String(turn.code ?? "")} err=${String(turn.error ?? "")})`);
+  check(String(turn.reply).trim() === BARE_URL, `9a: the delivered reply is the bare URL itself (got ${JSON.stringify(turn.reply)})`);
+  check(!String(turn.reply).includes("official website of"), "9a: the regenerated prose never appeared");
+  check(extra === 0, `9a: ZERO retry generations were spent (got ${extra})`);
+  check(main === 1, `9a: exactly ONE main generation ran (got ${main})`);
+  const rows = await sql.query<Record<string, any>>(
+    "SELECT content FROM buzzy_chat_messages WHERE user_id = 'u_h01b_9a' AND role = 'assistant'",
+    [],
+  );
+  check(rows.length === 1, "9a: exactly one assistant row was persisted");
+  check(String(rows[0]?.content ?? "").trim() === BARE_URL, `9a: the persisted assistant row is the bare URL (got ${JSON.stringify(rows[0]?.content)})`);
+}
+
+// 9b. Unrequested bare link on a substance ask: the URL_ONLY retry STILL fires.
+console.log("\nchatLoop — #20786: an unrequested bare link is still retried into prose");
+scenario.main = BARE_URL;
+scenario.retry = PROSE_ANSWER;
+{
+  const { turn, extra, main } = await turnFor("u_h01b_9b", SUBSTANCE_ASK);
+  check(turn.ok === true, `9b: the turn answered after the retry (err=${String(turn.error ?? "")})`);
+  check(String(turn.reply) === PROSE_ANSWER, `9b: the retry's prose ships (got ${JSON.stringify(turn.reply)})`);
+  check(extra === 1, `9b: the URL_ONLY retry still fired exactly once (got ${extra})`);
+  check(main === 1, `9b: one main generation ran (got ${main})`);
+}
+
+// 9c. …and if the retry is a bare URL again, the turn still fails honestly.
+scenario.main = BARE_URL;
+scenario.retry = BARE_URL;
+{
+  const { turn, extra } = await turnFor("u_h01b_9c", SUBSTANCE_ASK);
+  check(turn.ok === false, "9c: the turn failed");
+  check(turn.code === "empty_reply", `9c: the failure code is empty_reply (got ${String(turn.code)})`);
+  check(turn.reply === "", "9c: the failed turn returns an empty reply");
+  check(extra === 1, `9c: the retry ran once and the failure is honest (got ${extra})`);
+  const assistantRows = await countRows("SELECT count(*)::int AS n FROM buzzy_chat_messages WHERE user_id = 'u_h01b_9c' AND role = 'assistant'");
+  check(assistantRows === 0, "9c: no assistant chat row was persisted");
+}
+
+// 9d. TOOL_ECHO is NOT exempted by a links-only ask: a tool-name echo still retries.
+console.log("\nchatLoop — #20786: TOOL_ECHO still retries on a links-only ask");
+scenario.main = "web_search: python official website"; // TOOL_ECHO match, not URL_ONLY
+scenario.retry = PROSE_ANSWER;
+{
+  const { turn, extra, main } = await turnFor("u_h01b_9d", EXACT_LIVE_PROMPT);
+  check(turn.ok === true, `9d: the turn answered after the retry (err=${String(turn.error ?? "")})`);
+  check(String(turn.reply) === PROSE_ANSWER, `9d: the regenerated prose ships (got ${JSON.stringify(turn.reply)})`);
+  check(extra === 1, `9d: TOOL_ECHO retried despite the links-only ask (got ${extra})`);
+  check(main === 1, `9d: one main generation ran (got ${main})`);
+}
+
+// 9e. source pin: the URL_ONLY exemption is wired through the shared predicate
+// at BOTH the initial trigger and the post-retry failure condition.
+{
+  const serverSrc9 = readFileSync(new URL("../src/lib/buzzy/server.ts", import.meta.url), "utf8");
+  check(
+    serverSrc9.includes("const linksOnlyAsk = askedOnlyForLinksOrSources(message);"),
+    "9e: linksOnlyAsk is computed once from the user message",
+  );
+  check(
+    (serverSrc9.match(/replyIsDegenerate\(reply\.content\)/g) ?? []).length === 2,
+    "9e: both the trigger and the post-retry failure use the shared replyIsDegenerate predicate",
+  );
+  check(
+    /TOOL_ECHO\.test\(content\) \|\| \(URL_ONLY\.test\(content\) && !linksOnlyAsk\)/.test(serverSrc9),
+    "9e: only URL_ONLY is exempted — TOOL_ECHO is untouched",
+  );
+}
+
 // ── 8. #20701 item 3: a late backstop retry passes the SAME final-reply guards ──
 // The backstop assigns regenerated.content AFTER the normal guard chain ran on
 // the first answer. A fabricated file/image-save claim, unverified figure or
