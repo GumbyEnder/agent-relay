@@ -324,3 +324,59 @@ export function settleInvoiceDraft(text: string, opts: InvoiceSettleOptions): In
 
   return { text: settledText, strippedSenders, searchTitleSenders, missing, underSpecified, ask };
 }
+
+// ── Pre-turn under-specified invoice ask (H-23 Daily E2E #20887) ─────────────
+
+/** The make/send verb + "invoice" shape (not a question ABOUT an invoice). */
+const INVOICE_WRITE_ASK_RE =
+  /\b(?:send|write|draft|make|create|prepare|generate|bill|issue)\b[^.!?\n]{0,30}\binvoices?\b/i;
+
+/**
+ * A fresh request to write/send an invoice that leaves client, job/work or amount
+ * unspecified ("send an invoice to the client for the job we finished last week").
+ *
+ * Intercepted BEFORE oneMode's interview: otherwise oneMode sizes "send an
+ * invoice…" as a medium, irreversible door, and a remembered "ask" preference (or
+ * offer) answers with OPENING_QUESTIONS[0] — "What problem are you trying to
+ * solve?" — plus a model suggestion drawn from old company memory (SKYX…).
+ *
+ * Returns the missing facts as human answer-phrases ("which client it's for"),
+ * or [] when the ask is specified enough to draft, or is about an existing
+ * numbered invoice / arithmetic on an invoice.
+ */
+export function underSpecifiedInvoiceMissing(message: string): string[] {
+  const m = String(message || "").trim();
+  if (m.length < 8 || !INVOICE_WRITE_ASK_RE.test(m)) return [];
+  // A leading information question ("How do I write an invoice…") is a how-to, not an invoice to produce.
+  if (/^\s*(?:how|what|what's|when|where|why|which)\b/i.test(m) && !/^\s*(?:can|could|would)\s+you\b/i.test(m)) return [];
+  // Referring to a specific existing invoice number is not a blank new-invoice ask.
+  if (/\binvoices?\s*(?:#|no\.?|number)\s*\d+/i.test(m)) return [];
+
+  const hasAmount = /(?:[$£€]\s?\d|\b\d[\d,]*(?:\.\d+)?\s?(?:dollars?|bucks?|usd|eur|gbp)\b)/i.test(m);
+  // A named client right after "to"/"for" ("to Acme Corp", "for Lena Ortiz"), or
+  // any capitalized multi-word name in the request that is not generic words.
+  const genericParty = /\b(?:to|for)\s+(?:the|a)\s+(?:client|customer)\b/i.test(m);
+  const namedAfterPrep =
+    /\b(?:to|for)\s+(?!the\b|a\b|an\b|our\b|my\b)([A-Z][\w'.-]*(?:\s+[A-Z][\w'.-]*){0,3})\b/.test(m) &&
+    !/\b(?:to|for)\s+(?:Client|Customer|Boss)\b/.test(m);
+  const hasClient = !genericParty && namedAfterPrep;
+
+  const genericJob =
+    /\bfor\s+(?:the\s+|a\s+)?job(?:\s+(?:we|i|they)\b|\s*(?:[.,!?]|$))/i.test(m) ||
+    /\b(?:the|this|that)\s+job\s+(?:we|i|they)\b/i.test(m);
+  const namesWork =
+    !genericJob &&
+    /\bfor\s+(?!the\s+job\b)(?!job\b)(?!the\s+amount\b)(?!amount\b)(?:the\s+|a\s+)?[a-z][a-z'-]{2,}/i.test(m);
+
+  const missing: string[] = [];
+  if (!hasClient) missing.push("which client it's for");
+  if (!namesWork || genericJob) missing.push("which job or work it bills for");
+  if (!hasAmount) missing.push("what amount to charge");
+  return missing;
+}
+
+/** Deterministic ask for the missing invoice facts; nothing is sent without approval. */
+export function invoiceMissingQuestion(missing: string[]): string {
+  const items = missing.length ? missing : ["which client it's for", "which job or work it bills for", "what amount to charge"];
+  return `Before I write the invoice, tell me ${joinList(items)}. Nothing is sent until you approve it.`;
+}

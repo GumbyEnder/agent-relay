@@ -121,7 +121,7 @@ import { turnStageFor } from "./turnStage";
 import { SLOT_IDS, STATEMENT_IDS, REQUIRED_SLOTS, DEEPENING_IDS, classifyJobType, TYPE_DRAFT_HINTS, EXPERT_SUGGESTIONS } from "./questions";
 import { getSql, type Sql } from "@/lib/db";
 import { getBrandKit, getProfile, brandForRender, type RenderBrand } from "./profile";
-import { looksLikeInvoice, settleInvoiceDraft } from "./invoiceGuard";
+import { looksLikeInvoice, settleInvoiceDraft, underSpecifiedInvoiceMissing, invoiceMissingQuestion } from "./invoiceGuard";
 import { DbMemory } from "./memory";
 import {
   extractRememberedFact,
@@ -2381,6 +2381,18 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // Somebody who isn't counted for because of what they said about themselves gets a kind answer, not a job offered.
   const notCounted = !!(beatAsked || askedAfter) && !beat && !breathing;
   if (notCounted) [step, oneState] = [{ kind: "go", how: "fresh" }, null];
+  // H-23 (Daily E2E #20887): an invoice ask missing its client, job or amount stops
+  // on those specific facts — never the generic interview opener, whose model
+  // suggestion reads old company/client memory (SKYX…) and has nothing to do with
+  // this invoice. No _one_mode interview state is left behind, and the follow-up
+  // answer flows as an ordinary turn with the full thread in history.
+  const invoiceMissing = !req.passedDown ? underSpecifiedInvoiceMissing(message) : [];
+  const invoiceStop: string[] | null = invoiceMissing.length ? invoiceMissing : null;
+  if (invoiceStop) {
+    step = { kind: "offer" };
+    oneState = null;
+    noteGuard(trace, "invoice_missing_facts_ask");
+  }
   let carry = decided.carry === true;
   let asked: { q: string; suggested: string } | null = null;
   if (step.kind === "ask" && oneState) {
@@ -2450,16 +2462,18 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     // the reminder that nothing is sent without approval — not the generic
     // offer, which named none of them 5 of 5 times. Other doors keep the offer.
     const doorStop = step.kind === "offer" && assessment.performsDoor ? doorFields(message) : null;
-    const replyText =
-      step.kind === "offer"
+    const replyText = invoiceStop
+      ? invoiceMissingQuestion(invoiceStop)
+      : step.kind === "offer"
         ? doorStop
           ? doorFieldQuestion(doorStop)
           : OFFER_TEXT
         : step.kind === "budget"
           ? questionText(BUDGET_QUESTION, budgetSuggestion(tier))
           : questionText(asked!.q, asked!.suggested);
-    const options =
-      step.kind === "offer" ? (doorStop ? [] : OFFER_OPTIONS) : step.kind === "budget" ? budgetOptions(tier) : questionOptions(asked!.suggested);
+    const options = invoiceStop
+      ? []
+      : step.kind === "offer" ? (doorStop ? [] : OFFER_OPTIONS) : step.kind === "budget" ? budgetOptions(tier) : questionOptions(asked!.suggested);
     await sql`
       INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content)
       VALUES (${userId}, ${jobId}, ${turnSessionId}, 'user', ${message})
@@ -2498,7 +2512,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       // carries no buttons — the offer's two choices do not fit it, and the
       // answer they type is "more detail" in the state machine (never a second
       // offer; the draft gate still holds the send).
-      ...(doorStop ? {} : { choice: { kind: step.kind === "offer" ? "offer" : "question", options, note: WAITING_NOTE } }),
+      ...(doorStop || invoiceStop ? {} : { choice: { kind: step.kind === "offer" ? "offer" : "question", options, note: WAITING_NOTE } }),
       oneMode: { step: step.kind, why: oneModeWhy },
       timings: {
         extractMs,

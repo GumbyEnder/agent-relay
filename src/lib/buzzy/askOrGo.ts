@@ -727,12 +727,53 @@ export function startsNewRequest(message: string, pending = ""): boolean {
   return !String(pending).toLowerCase().includes(noun);
 }
 
+/**
+ * Comparing concrete options with every figure already in the words ("compare
+ * these three vendor quotes…", H-02): analysis of numbers already given, not a
+ * request to build a quote document or a contract. Sizing it on the noun
+ * "quotes"/"contract" made a sum comparison look like medium real work.
+ */
+export function isGivenNumbersComparison(message: string): boolean {
+  const m = String(message || "").trim();
+  if (!/\bcompare\b|\bcomparison\b/i.test(m)) return false;
+  const numbers = m.match(/(?:^|[^\w.])\d[\d,]*(?:\.\d+)?/g) ?? [];
+  if (numbers.length < 3) return false;
+  if (IMPERATIVE.test(m) || DOOR_VERB.test(m)) return false;
+  return true;
+}
+
+/**
+ * Words where `order` names a thing already bought/placed rather than the verb
+ * of ordering ("an order", "Order placed", "order 7731") — kept out of the door
+ * regex for a turn that is really asking a question about it. "order a $5
+ * coffee" and "place an order" are untouched and stay doors.
+ */
+function withoutNounOrderReferences(text: string): string {
+  return String(text || "")
+    .replace(/\border\b(?=\s*(?:#?\d|placed\b|approved\b|received\b|confirmed\b))/gi, (s) => " ".repeat(s.length))
+    .replace(/(?<!\bplace )(?<!\bplaces )\b(?:an|the)\s+orders?\b/gi, (s) => " ".repeat(s.length));
+}
+
+/** The surface read by the can't-undo regex: noun-order references and a
+ *  `plan … to launch` purpose clause blanked (planning a launch performs none). */
+function doorReadingSurface(text: string): string {
+  return withoutNounOrderReferences(text).replace(
+    /(\b(?:plan|planning)\b[^.!?\n]{0,50}?)\bto\s+launch\b/gi,
+    (_full, pre: string) => pre + " ".repeat("to launch".length),
+  );
+}
+
 export function assessRequest(message: string, ctx: AssessContext = {}): Assessment {
   const m = String(message || "").trim();
   const why: string[] = [];
   // H-47: a self-contained arithmetic question — every operand in the words — is a
   // question to answer, whatever nouns or clauses surround the numbers.
   const arithmetic = isSelfContainedArithmetic(m);
+  // A budget-allocation sub-question ("… I have $1,250 and 3 stores. How much
+  // should I spend on ads?") inside a strategy request stays real work (H-47 sweep),
+  // so only a non-allocation information question sizes the turn as a question.
+  const infoQuestion = hasInformationQuestion(m) && !ALLOCATION_QUESTION.test(m);
+  const comparison = isGivenNumbersComparison(m);
 
   // ── Size ──
   let size: Size;
@@ -742,12 +783,17 @@ export function assessRequest(message: string, ctx: AssessContext = {}): Assessm
   } else if (ctx.hasDraft) {
     size = "small";
     why.push("a change to the draft on file");
-  } else if (QUESTION.test(m)) {
+  } else if (QUESTION.test(m) || infoQuestion) {
+    // A real question at the end of context ("… lease … runs 18 months. when does
+    // it end?") is still a question to answer, not the project noun before it.
     size = "small";
     why.push("a question to answer");
   } else if (arithmetic) {
     size = "small";
     why.push("a question to answer: arithmetic on numbers already given");
+  } else if (comparison) {
+    size = "small";
+    why.push("a comparison of figures already given");
   } else {
     const object = objectSize(m);
     if (object) {
@@ -758,7 +804,7 @@ export function assessRequest(message: string, ctx: AssessContext = {}): Assessm
       why.push(size === "medium" ? "a long request" : "a short request");
     }
   }
-  if (size !== "large" && !ctx.makerLane && !ctx.hasDraft && !QUESTION.test(m) && !arithmetic && MULTI_PART.test(m)) {
+  if (size !== "large" && !ctx.makerLane && !ctx.hasDraft && !QUESTION.test(m) && !infoQuestion && !arithmetic && !comparison && MULTI_PART.test(m)) {
     size = bump(size);
     why.push("several parts");
   }
@@ -798,14 +844,15 @@ export function assessRequest(message: string, ctx: AssessContext = {}): Assessm
   // right amount?") nor the leading channel verb (a "send" still performs).
   const startQuestion = QUESTION.test(m);
   const narrationFree = withoutNarratedPayment(moneyText);
+  const doorSurface = doorReadingSurface(narrationFree);
   const embeddedQuestion =
-    hasInformationQuestion(m) && !IRREVERSIBLE.test(withoutQuestionSentences(narrationFree));
+    hasInformationQuestion(m) && !IRREVERSIBLE.test(doorReadingSurface(withoutQuestionSentences(narrationFree)));
   // H-47: a self-contained arithmetic question is a question to answer — the
   // numbers are the person's own and the answer is a sum, so it is never read as
   // a door (isSelfContainedArithmetic already excludes messages performing one).
   const question = startQuestion || embeddedQuestion || arithmetic;
   const doorVerb = startQuestion ? null : (m.match(DOOR_VERB)?.[1] ?? null);
-  const irreversible = doorVerb !== null || (!question && IRREVERSIBLE.test(narrationFree));
+  const irreversible = doorVerb !== null || (!question && IRREVERSIBLE.test(doorSurface));
   if (irreversible) why.push("cannot be taken back: " + (doorVerb ?? narrationFree.match(IRREVERSIBLE)?.[0]));
   // A door described inside work that makes something ("write a tweet announcing
   // our sale", "draft the email") is not performed here: the deliverable is a draft
@@ -840,6 +887,13 @@ export function assessRequest(message: string, ctx: AssessContext = {}): Assessm
   if (namesTheFactsAnInterviewAsks(m)) {
     p *= 0.5;
     why.push("names the facts the questions would ask");
+  }
+  // W-01 (#20887): a short plan whose own shape is dictated in the request
+  // ("one-week project", "milestones by day", "single next action") leaves the
+  // interview's questions nothing to dig out — halve P(misread) like CR-55.
+  if (/\b(?:milestones? by day|by day|day-by-day|day by day)\b/i.test(m) && /\bnext action\b/i.test(m)) {
+    p *= 0.5;
+    why.push("names the plan's exact shape");
   }
   const words = m.split(/\s+/).filter(Boolean).length;
   if (words > 40) p *= 0.8;
