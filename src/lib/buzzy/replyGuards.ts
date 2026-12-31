@@ -2867,10 +2867,12 @@ const TRAILING_PREP = /\s+(?:to|of|at|in|on|with|by|from)$/i;
 const OF_TAIL_RE = /^\s+of\s+((?:[a-z0-9][\w-]*)(?:\s+[a-z0-9][\w-]*){0,5})/i;
 
 /**
- * Words that stop the "of" tail extension — conjunctions and relative pronouns.
+ * Words that stop the "of" tail extension — conjunctions and relative words.
  * A stop word that starts a new clause ends the rewrite span BEFORE it
- * (#20926 item 6); a stop word that only coordinates nouns inside the object
- * keeps the candidate skipped so the guard never emits broken grammar.
+ * (#20926 item 6); a RELATIVE word's clause modifies the of-object and is
+ * dropped WITH the tail (#20949 item 6); a stop word that only coordinates
+ * nouns inside the object keeps the candidate skipped so the guard never
+ * emits broken grammar.
  */
 const OF_TAIL_STOP = new Set([
   "and", "or", "but", "nor", "yet", "so", "that", "which", "who", "whom",
@@ -2878,11 +2880,106 @@ const OF_TAIL_STOP = new Set([
 ]);
 
 /**
- * Unambiguous finite verbs that mark clause-like content after a tail boundary
- * (#20926 item 6). Deverbative nouns that commonly sit in an of-object are
- * deliberately absent ("cost", "spend", "review", "check", "track", "monitor",
- * "need"), so noun coordination ("of sales and marketing spend") is never
- * mistaken for a clause and keeps the safe skip.
+ * Relative words that attach a clause to the of-object — "of sales THAT keep
+ * rising", "of sales, WHICH keep rising" (#20949 item 6). The clause modifies
+ * the object, so once the "of <object>" tail is rewritten the clause dangles
+ * ("…in check that keep rising" is not English): the clause is dropped WITH
+ * the tail and the sentence ends at "Keep costs in check."
+ */
+const RELATIVE_WORD = new Set(["that", "which", "who", "whom", "whose", "when", "where"]);
+
+/** Matches a comma-separated non-restrictive relative clause (", which keep rising"). */
+const NON_RESTRICTIVE_RELATIVE = new RegExp(`^\\s*,\\s*(${[...RELATIVE_WORD].join("|")})\\b`, "i");
+
+/**
+ * A threshold+percentage target — "under 10%", "over 5%", "below 30%",
+ * "less than 12%", "no more than 8%", "over 20 per cent".
+ *
+ * Its presence after a boundary word marks a SEPARATE clause with its own
+ * unsourced figure (#20949 item 6): "and maintain rent under 10%",
+ * "and avoid waste over 5%". This is the general structural rule — the
+ * boundary is read from the clause's own figure, not from a verb lookup.
+ */
+const THRESHOLD_TARGET = /\b(?:below|under|above|over|less than|no more than)\s+\d+(?:\.\d+)?\s*(?:%|per\s?cent)/i;
+
+/**
+ * A threshold+percentage target, matchAll form (#20949 item 6). Used only to
+ * locate the unsourced figures a coordinate imperative clause carries; the
+ * clause itself is then read STRUCTURALLY (coordClauseIsImperative), never by
+ * looking its verb up in an allowlist.
+ */
+const COORD_THRESHOLD_RE = /\b(?:below|under|above|over|less than|no more than)\s+\d+(?:\.\d+)?\s*(?:%|per\s?cent)/gi;
+/** Coordinating conjunctions that can open a coordinate clause. */
+const CONJUNCTION_RE = /\b(?:and|or|but|so|yet|nor)\b/gi;
+
+/**
+ * Subject markers that rule out an imperative read: a determiner, possessive,
+ * or pronoun in a clause's FIRST position means a subject-led descriptive
+ * clause ("the market grew", "it fell"), never a subject-less imperative
+ * ("avoid waste"). (#20949 item 6.)
+ */
+const IMPERATIVE_SUBJECT_WORD = new Set([
+  "the", "a", "an", "this", "that", "these", "those",
+  "my", "your", "his", "her", "its", "our", "their",
+  "it", "they", "he", "she", "we", "you", "i", "there",
+]);
+
+/**
+ * Finite / past-tense verbs that rule out an imperative read ANYWHERE in the
+ * clause: be / have / do forms, modals, and past-tense irregulars mark a
+ * descriptive clause ("margins fell", "revenue is", "costs have risen"), not
+ * an imperative. Base-form imperatives (avoid, reduce, cut, …) are absent by
+ * design — this set excludes descriptive clauses, it is not a list of verbs
+ * the guard is allowed to rewrite. (#20949 item 6.)
+ */
+const IMPERATIVE_FINITE_VERB = new Set([
+  "is", "are", "was", "were", "be", "been", "being",
+  "has", "have", "had", "does", "did",
+  "will", "would", "can", "could", "shall", "should", "may", "might", "must",
+  "rose", "fell", "grew", "came", "went", "got", "took", "ran", "saw", "made",
+  "found", "kept", "held", "left", "lost", "met", "sent", "spent", "built",
+  "bought", "brought", "thought", "taught", "caught", "sold", "told", "stood",
+]);
+
+/**
+ * True when the 2-3 words leading from a coordinating conjunction into a
+ * threshold form a subject-less IMPERATIVE ("avoid waste", "reduce inventory",
+ * "cut overhead") rather than a descriptive clause. Structural, not a verb
+ * allowlist: the clause must not start with a subject (determiner / pronoun)
+ * and must contain no finite or past-tense verb — the two signatures of a
+ * clause that is reporting something instead of instructing. (#20949 item 6.)
+ */
+function coordClauseIsImperative(leadWords: string[]): boolean {
+  if (leadWords.length < 2 || leadWords.length > 3) return false;
+  const first = leadWords[0]!.toLowerCase().replace(/[^\w-]/g, "");
+  if (IMPERATIVE_SUBJECT_WORD.has(first)) return false;
+  return !leadWords.some((w) => {
+    const lw = w.toLowerCase().replace(/[^\w-]/g, "");
+    return IMPERATIVE_FINITE_VERB.has(lw) || (lw.length > 2 && lw.endsWith("ed"));
+  });
+}
+
+/**
+ * Closed-class clause openers: a pronoun or a modal starts a verb phrase and
+ * can never head a noun coordination ("and it keeps rising", "and they can
+ * exceed 30%"). Function words, not content verbs — listing them is not a
+ * verb allowlist (#20949 item 6). The demonstratives (this/these/that/those)
+ * are deliberately absent: they double as determiners, so "and this quarter's
+ * costs" is a noun phrase, not a clause — their clause uses ("and this is
+ * due") are caught by the finite-verb fallback below.
+ */
+const CLAUSE_PRONOUN = new Set(["it", "they", "he", "she", "we", "you", "i", "there"]);
+const CLAUSE_MODAL = new Set(["will", "would", "can", "could", "shall", "should", "may", "might", "must"]);
+
+/**
+ * Unambiguous finite verbs — the FALLBACK clause signal for content without a
+ * figure, pronoun or modal ("because rent is high", "since margins fall").
+ * Deverbative nouns that commonly sit in an of-object are deliberately absent
+ * ("cost", "spend", "review", "check", "track", "monitor", "need"), so noun
+ * coordination ("of sales and marketing spend") is never mistaken for a clause
+ * and keeps the safe skip. Since #20949 item 6 this list is a backstop, not the
+ * mechanism: the structural signals (a verb-led threshold target, a pronoun or
+ * modal opener) carry every clause boundary on their own.
  */
 const CLAUSE_VERB = new Set([
   "is", "are", "was", "were", "be", "been",
@@ -2897,13 +2994,52 @@ const CLAUSE_VERB = new Set([
   "rose", "fell", "grew", "came", "went", "got", "took", "ran",
 ]);
 
-/** True when the words right after a tail boundary word carry a clause. */
+/**
+ * True when the words right after a tail boundary word carry a clause
+ * (#20949 item 6). Structural first, verb list last:
+ *   (a) another unsourced % target in a VERB-LED clause — the threshold must
+ *       have a verb + object before it ("and maintain rent under 10%",
+ *       "and avoid waste over 5%"); a bare noun before the figure
+ *       ("…and marketing over 12%") is a noun phrase, not a clause;
+ *   (b) a pronoun or modal opener — a function word heading a verb phrase;
+ *   (c) fallback: a finite verb in the opening words.
+ * Noun coordination ("of sales and marketing", "of costs or expenses",
+ * "of food and beverage") is a short noun phrase with no figure, no function
+ * word and no finite verb, so it fails all three and keeps the safe skip.
+ */
 function tailBoundaryStartsClause(rest: string): boolean {
-  return rest
-    .toLowerCase()
-    .split(/\s+/)
+  const target = THRESHOLD_TARGET.exec(rest);
+  if (target) {
+    // The figure must belong to a clause, not to a noun phrase: an imperative
+    // carries a verb + object before its threshold ("avoid waste over 5%"),
+    // while a coordinated noun does not ("marketing over 12%").
+    const before = rest.slice(0, target.index).trim();
+    if (before.split(/\s+/).filter(Boolean).length >= 2) return true;
+  }
+  const words = rest.trim().toLowerCase().split(/\s+/);
+  const first = (words[0] ?? "").replace(/[^\w]/g, "");
+  if (words.length > 1 && (CLAUSE_PRONOUN.has(first) || CLAUSE_MODAL.has(first))) return true;
+  return words
     .slice(0, 4)
     .some((w) => CLAUSE_VERB.has(w.replace(/[^\w-]/g, "")));
+}
+
+/**
+ * Where a relative clause that starts just after `from` ends — the position
+ * the rewrite span must reach so the clause is dropped WITH the of-object it
+ * modifies (#20949 item 6). The clause runs to the end of the piece, or stops
+ * before:
+ *   - sentence-ending punctuation (a "." inside a decimal number is not one),
+ *   - a comma that a coordinating conjunction follows — ", and keep rent…"
+ *     opens an independent clause, and the comma survives with it,
+ *   - ";" or ":".
+ */
+const RELATIVE_CLAUSE_END = /(?<!\d)[.!?](?!\d)|,\s*(?:and|but|or|so|yet|nor)\b|[;:]/;
+
+function relativeClauseEnd(sentence: string, from: number): number {
+  const rest = sentence.slice(from);
+  const m = RELATIVE_CLAUSE_END.exec(rest);
+  return m ? from + m.index : sentence.length;
 }
 
 /** The result of analyzing the text after a prescriptive percentage for an "of" tail. */
@@ -2935,6 +3071,14 @@ interface OfTailResult {
  * capture at all ("of $500", "of —the stores") or one that runs past the
  * capture window leaves a fragment either way and is skipped too — the
  * guard's rule is that it never emits "in check of …" (#20878 item 3, case 1).
+ *
+ * A RELATIVE word's clause modifies the of-object, so cutting before it would
+ * leave the dangling "…in check that keep rising" (#20949 item 6). Those
+ * clauses are dropped WITH the tail — the span runs to the end of the relative
+ * clause (sentence end, an independent ", and …" clause, or ;/:) — so the
+ * result reads naturally: "Keep costs under 20% of sales that keep rising." →
+ * "Keep costs in check." A comma-separated non-restrictive clause
+ * ("of sales, which keep rising") attaches the same way and is dropped too.
  */
 function analyzeOfTail(sentence: string, end: number): OfTailResult {
   const afterMatch = sentence.slice(end);
@@ -2954,6 +3098,14 @@ function analyzeOfTail(sentence: string, end: number): OfTailResult {
     if (boundary) {
       const boundaryStart = end + (m[0].length - m[1].length) + boundary.index;
       const rest = sentence.slice(boundaryStart + boundary[0].length);
+      if (RELATIVE_WORD.has(boundary[0]!.toLowerCase())) {
+        // #20949 item 6: the relative clause belongs to the of-object, so it
+        // goes WITH the tail instead of dangling after "in check".
+        return {
+          end: relativeClauseEnd(sentence, boundaryStart + boundary[0].length),
+          skip: false,
+        };
+      }
       if (tailBoundaryStartsClause(rest)) {
         // Walk the span end back over the whitespace so the replacement never
         // glues the next word onto "in check" / "closely".
@@ -2964,10 +3116,19 @@ function analyzeOfTail(sentence: string, end: number): OfTailResult {
     }
     return { end, skip: true };
   }
+  const remainder = afterMatch.slice(m[0].length);
+  // #20949 item 6: ", which keep rising" is a non-restrictive clause on the
+  // of-object — dropped with the tail so it cannot dangle after "in check".
+  const nonRestrictive = remainder.match(NON_RESTRICTIVE_RELATIVE);
+  if (nonRestrictive) {
+    return {
+      end: relativeClauseEnd(sentence, end + m[0].length + nonRestrictive[0].length),
+      skip: false,
+    };
+  }
   // The capture window is bounded; if another word (or a cut percentage sign)
   // follows it, the tail is longer than the span and consuming it would leave
   // a fragment behind.
-  const remainder = afterMatch.slice(m[0].length);
   if (/^\s*[a-z0-9%]/i.test(remainder)) return { end, skip: true };
   return { end: end + m[0].length, skip: false };
 }
@@ -2993,6 +3154,10 @@ interface PercentCandidate {
  */
 function collectPercentCandidates(sentence: string): PercentCandidate[] {
   const out: PercentCandidate[] = [];
+  // #20949 item 6: the coordinate-imperative pass below only fires in a
+  // sentence that already carries a prescriptive benchmark candidate — the
+  // coordinate clause of an advice sentence inherits its prescriptive force.
+  let sawPrescriptive = false;
   for (const m of sentence.matchAll(PRESCRIPTIVE_BENCHMARK)) {
     const end = m.index! + m[0].length;
     // A discount word inside the phrase or right after it ("keep discounts
@@ -3010,6 +3175,7 @@ function collectPercentCandidates(sentence: string): PercentCandidate[] {
       if (!tailMatch) continue;
       const tailEnd = analyzeOfTail(sentence, end);
       if (tailEnd.skip) continue;
+      sawPrescriptive = true;
       out.push({
         start: m.index! + tailMatch.index,
         end: tailEnd.end,
@@ -3031,6 +3197,7 @@ function collectPercentCandidates(sentence: string): PercentCandidate[] {
     // ("Keep waste to under 5%" → "Keep waste in check", never
     // "Keep waste to in check").
     const base = m[0].replace(THRESHOLD_TAIL, "").replace(TRAILING_PREP, "");
+    sawPrescriptive = true;
     out.push({ start: m.index!, end: tail.end, replacement: `${base} in check`, phrase: m[0] });
   }
   for (const m of sentence.matchAll(GROUP_STATISTIC)) {
@@ -3042,6 +3209,52 @@ function collectPercentCandidates(sentence: string): PercentCandidate[] {
     const startsSentence = !before || /[.!?:]$/.test(before);
     const replacement = startsSentence || /^[A-Z]/.test(m[0]) ? "A share of" : "a share of";
     out.push({ start: m.index!, end: m.index! + head[0].length, replacement, phrase: m[0] });
+  }
+  // #20949 item 6: a coordinate imperative clause carries its own unsourced
+  // figure ("…and avoid waste over 5%."). Its verb is not a prescriptive one,
+  // so the pass above never sees it — but the figure is still an unsourced
+  // benchmark and must not survive. Recognised STRUCTURALLY (no verb
+  // allowlist): a coordinating conjunction, 2-3 lead words into the threshold,
+  // no subject marker first ("the market grew" is descriptive), no finite or
+  // past-tense verb anywhere in the lead ("margins fell" is descriptive) —
+  // the signature of a subject-less imperative. The rewrite drops the threshold
+  // tail and keeps the clause's wording ("…and avoid waste over 5%." →
+  // "…and avoid waste."), preserving the second clause. Requires a
+  // prescriptive candidate in the same sentence; a figure the owner or
+  // evidence grounds is left untouched (see candidateIsGrounded).
+  if (sawPrescriptive) {
+    for (const m of sentence.matchAll(COORD_THRESHOLD_RE)) {
+      const thrStart = m.index!;
+      const thrEnd = thrStart + m[0].length;
+      // Already a candidate of its own (prescriptive or group-statistic)?
+      if (out.some((c) => thrStart < c.end && thrEnd > c.start)) continue;
+      // Words between the LAST coordinating conjunction and the threshold.
+      const conjs = [...sentence.slice(0, thrStart).matchAll(CONJUNCTION_RE)];
+      const lead = conjs[conjs.length - 1];
+      if (!lead) continue;
+      const leadWords = sentence
+        .slice(lead.index! + lead[0].length, thrStart)
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+      if (!coordClauseIsImperative(leadWords)) continue;
+      // A noun-coordination tail ("… over 5% of revenue and costs") is the
+      // same safe-skip case as above — leave the whole figure alone.
+      const tailEnd = analyzeOfTail(sentence, thrEnd);
+      if (tailEnd.skip) continue;
+      let dropStart = thrStart;
+      while (dropStart > 0 && /\s/.test(sentence[dropStart - 1]!)) dropStart -= 1;
+      // Grounding phrase: the clause's object plus the figure, so the subject
+      // stems come from the object alone (the imperative verb is not a
+      // subject) — "waste over 5%" grounds on waste + 5, not on "avoid".
+      const subject = leadWords.slice(1).join(" ");
+      out.push({
+        start: dropStart,
+        end: tailEnd.end,
+        replacement: "",
+        phrase: subject ? `${subject} ${m[0]}` : m[0],
+      });
+    }
   }
   out.sort((a, b) => a.start - b.start);
   const kept: PercentCandidate[] = [];

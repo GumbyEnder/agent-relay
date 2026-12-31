@@ -274,10 +274,12 @@ const BAKERY_ASK = "Find the three most common reasons small bakeries fail and g
   const commaClause = settleUnsourcedPercentages("Keep costs under 20% of sales, and keep rent under 10%.", { ownerText: "tips" });
   check(commaClause === "Keep costs in check, and keep rent in check.", `comma + and boundary (got ${JSON.stringify(commaClause)})`);
 
-  // A relative word followed by clause-like content is a boundary too: the
-  // figure is removed and the clause survives verbatim after the rewrite.
+  // #20949 item 6: a restrictive relative clause attached to the of-object is
+  // dropped WITH the tail. Cutting before "that" left the dangling
+  // "Keep costs in check that keep rising." — the natural result removes the
+  // unsourced figure and the relative modifier together.
   const relative = settleUnsourcedPercentages("Keep costs under 20% of sales that keep rising.", { ownerText: "tips" });
-  check(relative === "Keep costs in check that keep rising.", `relative-clause boundary (got ${JSON.stringify(relative)})`);
+  check(relative === "Keep costs in check.", `relative-clause boundary drops the modifier (got ${JSON.stringify(relative)})`);
 
   // A subordinator clause is a boundary too.
   const subClause = settleUnsourcedPercentages("Keep costs under 20% of sales because rent is high.", { ownerText: "tips" });
@@ -288,6 +290,110 @@ const BAKERY_ASK = "Find the three most common reasons small bakeries fail and g
   // figure stays instead (the safe skip).
   const coord = "Keep costs under 20% of sales and marketing.";
   check(settleUnsourcedPercentages(coord, { ownerText: "tips" }) === coord, `noun coordination keeps the figure (got ${JSON.stringify(settleUnsourcedPercentages(coord, { ownerText: "tips" }))})`);
+
+  // #20949 item 6: the clause boundary is STRUCTURAL, not a verb allowlist.
+  // "Keep X below P% of Y and <verb> Z over/under Q%." rewrites BOTH unsourced
+  // figures across the full verb matrix; the second clause's wording is
+  // preserved ("avoid waste", never "avoid waste in check", never dropped
+  // wholesale). Prescriptive verbs (maintain, keep) take the "in check"
+  // rewrite; other imperatives drop the unsourced threshold tail.
+  const matrix: Array<[string, string]> = [
+    ["maintain rent under 10%", "Keep costs in check and maintain rent in check."],
+    ["avoid waste over 5%", "Keep costs in check and avoid waste."],
+    ["reduce inventory over 15%", "Keep costs in check and reduce inventory."],
+    ["limit hours over 12%", "Keep costs in check and limit hours."],
+    ["cap shipping over 4%", "Keep costs in check and cap shipping."],
+    ["keep rent over 10%", "Keep costs in check and keep rent in check."],
+    ["hold rent over 10%", "Keep costs in check and hold rent."],
+    ["push margin over 30%", "Keep costs in check and push margin."],
+    ["drive growth over 40%", "Keep costs in check and drive growth."],
+    ["minimize waste under 3%", "Keep costs in check and minimize waste."],
+    ["maximize yield over 90%", "Keep costs in check and maximize yield."],
+    ["cut overhead over 8%", "Keep costs in check and cut overhead."],
+    ["trim spend below 12%", "Keep costs in check and trim spend."],
+    ["boost sales over 25%", "Keep costs in check and boost sales."],
+    ["grow revenue over 50%", "Keep costs in check and grow revenue."],
+    ["shrink waste under 2%", "Keep costs in check and shrink waste."],
+  ];
+  for (const [second, expected] of matrix) {
+    const input = `Keep costs under 20% of sales and ${second}.`;
+    const got = settleUnsourcedPercentages(input, { ownerText: "tips" });
+    check(got === expected, `#20949 item 6 matrix "${second}" (got ${JSON.stringify(got)})`);
+    check(!/\d+%/.test(got), `#20949 item 6 matrix "${second}": both figures gone (got ${JSON.stringify(got)})`);
+    check(!/ {2,}/.test(got), `#20949 item 6 matrix "${second}": no double spaces (got ${JSON.stringify(got)})`);
+    check(settleUnsourcedPercentages(got, { ownerText: "tips" }) === got, `#20949 item 6 matrix "${second}" idempotent`);
+  }
+
+  // The exact strings from #20949 item 6, verbatim.
+  const exact1 = settleUnsourcedPercentages("Keep costs under 20% of sales and maintain rent under 10%.", { ownerText: "tips" });
+  check(exact1 === "Keep costs in check and maintain rent in check.", `#20949 item 6 exact string 1 (got ${JSON.stringify(exact1)})`);
+  const exact2 = settleUnsourcedPercentages("Keep food costs below 30% of revenue and avoid waste over 5%.", { ownerText: "tips" });
+  check(exact2 === "Keep food costs in check and avoid waste.", `#20949 item 6 exact string 2 (got ${JSON.stringify(exact2)})`);
+  check(!/\d+%/.test(exact2), `#20949 item 6 exact string 2: 30% and 5% both gone (got ${JSON.stringify(exact2)})`);
+  check(
+    settleUnsourcedPercentages(exact1, { ownerText: "tips" }) === exact1 &&
+      settleUnsourcedPercentages(exact2, { ownerText: "tips" }) === exact2,
+    "#20949 item 6 exact strings idempotent",
+  );
+
+  // Non-restrictive and other relative words: the modifier drops WITH the
+  // tail, never dangling after "in check".
+  for (const input of [
+    "Keep costs under 20% of sales, which keep rising.",
+    "Keep costs under 20% of sales who keep rising.",
+    "Keep costs under 20% of sales whose managers keep rising.",
+    "Keep costs under 20% of sales when margins fall.",
+    "Keep costs under 20% of sales where rent is high.",
+  ]) {
+    const got = settleUnsourcedPercentages(input, { ownerText: "tips" });
+    check(got === "Keep costs in check.", `relative word drops with tail: ${JSON.stringify(input)} (got ${JSON.stringify(got)})`);
+    check(!/in check (that|which|who|whose|when|where)\b/.test(got), `never dangles "in check <relative>" (got ${JSON.stringify(got)})`);
+    check(settleUnsourcedPercentages(got, { ownerText: "tips" }) === got, `relative-word rewrite idempotent (${JSON.stringify(input)})`);
+  }
+
+  // A relative clause followed by another independent percentage clause: the
+  // comma survives with the independent clause and both figures go.
+  const relClause = settleUnsourcedPercentages("Keep costs under 20% of sales that keep rising, and keep rent under 10%.", { ownerText: "tips" });
+  check(relClause === "Keep costs in check, and keep rent in check.", `relative clause + independent clause (got ${JSON.stringify(relClause)})`);
+  check(!/\d+%/.test(relClause), `relative clause + independent clause: both figures gone (got ${JSON.stringify(relClause)})`);
+  check(settleUnsourcedPercentages(relClause, { ownerText: "tips" }) === relClause, "relative + independent clause idempotent");
+
+  // Descriptive coordinate clauses are NOT rewritten — the structural test
+  // reads the clause, it does not match a verb list: a subject-led clause
+  // ("the market grew") or a finite/past-tense verb ("margins fell",
+  // "revenue is") keeps its figure while the prescriptive clause still
+  // rewrites.
+  for (const [input, descriptive] of [
+    ["Keep costs under 20% of sales and the market grew over 5%.", "the market grew over 5%"],
+    ["Keep costs under 20% of sales and margins fell over 5%.", "margins fell over 5%"],
+    ["Keep costs under 20% of sales and revenue is over 30%.", "revenue is over 30%"],
+  ] as const) {
+    const got = settleUnsourcedPercentages(input, { ownerText: "tips" });
+    check(got === `Keep costs in check and ${descriptive}.`, `descriptive coordinate clause untouched (got ${JSON.stringify(got)})`);
+    check(settleUnsourcedPercentages(got, { ownerText: "tips" }) === got, `descriptive-clause control idempotent (${JSON.stringify(input)})`);
+  }
+
+  // Noun coordination stays safe for every control the review pinned — no
+  // "in check of", no "and marketing in check".
+  for (const coordInput of [
+    "Keep costs under 20% of costs or expenses.",
+    "Keep costs under 20% of sales and marketing spend.",
+    "Keep costs under 20% of food and beverage.",
+    "Keep costs under 20% of sales or marketing spend.",
+  ]) {
+    const got = settleUnsourcedPercentages(coordInput, { ownerText: "tips" });
+    check(got === coordInput, `noun coordination control unchanged (got ${JSON.stringify(got)})`);
+    check(!got.includes("in check"), `noun coordination never rewrites (got ${JSON.stringify(got)})`);
+  }
+
+  // Grounding: the coordinate figure the owner supports is left standing
+  // (subject-scoped — an unrelated 5% does not ground it); the unsourced one
+  // still rewrites.
+  const grounded = settleUnsourcedPercentages("Keep food costs below 30% of revenue and avoid waste over 5%.", { ownerText: "waste over 5% is the owner's own target" });
+  check(grounded === "Keep food costs in check and avoid waste over 5%.", `grounded coordinate figure preserved (got ${JSON.stringify(grounded)})`);
+  check(settleUnsourcedPercentages(grounded, { ownerText: "waste over 5% is the owner's own target" }) === grounded, "grounded coordinate case idempotent");
+  const ungrounded = settleUnsourcedPercentages("Keep food costs below 30% of revenue and avoid waste over 5%.", { ownerText: "sales grew over 5% last year" });
+  check(ungrounded === "Keep food costs in check and avoid waste.", `unrelated 5% does not ground waste (got ${JSON.stringify(ungrounded)})`);
 
   // Whitespace and fixpoint: the boundary rewrite is stable — f(x) == f(f(x)) —
   // and leaves no double spaces or glued words behind.
