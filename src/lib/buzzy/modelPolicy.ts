@@ -82,12 +82,16 @@ function isFast(e: CatalogEntry): boolean {
   return FAST_HINT.test(e.label);
 }
 
-/** Total declared price per million tokens. Undefined when either side is absent. */
+/**
+ * Total declared price per million tokens. Undefined unless BOTH sides of the
+ * price map are declared — a half-priced entry has no honest total, and the
+ * `cheapest` control must refuse rather than treat the missing side as $0.
+ */
 function declaredPrice(e: CatalogEntry): number | undefined {
   const inP = e.priceInPerMTok;
   const outP = e.priceOutPerMTok;
-  if (typeof inP !== "number" && typeof outP !== "number") return undefined;
-  return (typeof inP === "number" ? inP : 0) + (typeof outP === "number" ? outP : 0);
+  if (typeof inP !== "number" || typeof outP !== "number") return undefined;
+  return inP + outP;
 }
 
 export interface SelectModelOptions {
