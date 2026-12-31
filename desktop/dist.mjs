@@ -42,9 +42,23 @@ function run(cmd, args, opts = {}) {
   execFileSync(cmd, args, { cwd: ROOT, stdio: "inherit", ...opts });
 }
 
-function stage() {
+function stage(opts = {}) {
   rmSync(STAGE, { recursive: true, force: true });
   mkdirSync(APP, { recursive: true });
+
+  // `vite build` skips npm's `prebuild` hooks, so run the private-recipe sync
+  // explicitly here — otherwise dist.mjs silently bundles whatever src/lib/private/
+  // last held (a credential-less `pretypecheck` or `npm run build` leaves stubs
+  // that make /api/recipes answer 503). Release packaging (`all`) and
+  // BZ_REQUIRE_PRIVATE=1 refuse stub fallback outright; CI's smoke `stage`
+  // stays explicit about which mode it synced.
+  const requirePrivate = Boolean(opts.requirePrivate) || process.env.BZ_REQUIRE_PRIVATE === "1";
+  run(process.execPath, ["scripts/sync-private.mjs", ...(requirePrivate ? ["--require-private"] : [])]);
+  if (requirePrivate) {
+    run(process.execPath, ["scripts/sync-private.mjs", "--check", "--require-private"]);
+  }
+  run(process.execPath, ["scripts/assert-no-private-modules.mjs"]);
+  run(process.execPath, ["scripts/build-orchestration-client.mjs"]);
 
   // Always rebuild. `vite build` takes under a second here, and skipping it when
   // `.output` merely EXISTS ships whatever was built last — that is how the
@@ -361,7 +375,7 @@ function du(dir) {
 }
 
 const mode = process.argv[2] ?? "stage";
-if (mode === "stage" || mode === "all") stage();
+if (mode === "stage" || mode === "all") stage({ requirePrivate: mode === "all" });
 if (mode === "all") {
   // Signing is a key, not a code change: without a certificate the build must still
   // succeed (and say so), because a developer machine has no cert. With one set,
