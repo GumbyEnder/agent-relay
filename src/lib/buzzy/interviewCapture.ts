@@ -153,6 +153,16 @@ const FRAME_FILLER = new Set([
 ]);
 
 /**
+ * #20753: the correction-opener shape, extracted from isNonAnswer so the
+ * complaint correction-targeting helper (complaintResolution.ts) can share
+ * the ONE definition — an "Actually, …" turn is a non-answer for verbatim
+ * capture AND the only shape that may unlock a single form-tagged slot.
+ * Byte-identical to the regex isNonAnswer has always used.
+ */
+export const CORRECTION_OPENER_RE =
+  /^(?:(?:sorry|oops|pardon|oh|ah|wait|hold on)[,!]?\s+)?(?:actually\b|i meant\b|i mean\b|i correct|correction\b|that'?s wrong|that is wrong|wrong,|scratch that|let me (?:rephrase|correct|say|redo)\b|not quite|close,? but\b|i take that back\b|no,?\s+(?:actually|i meant|it was|it'?s not|that'?s not|the answer|rather)\b)/i;
+
+/**
  * An explicit skip — the whole message is the owner declining to answer the
  * question now ("skip", "next", "pass", "move on", "I don't know yet", "nothing
  * to add"). Unlike a question back or a correction, a skip CONSUMES the slot it
@@ -281,7 +291,10 @@ export function isNonAnswer(text: string): boolean {
   // holds a value, never to the slot being asked now. An apology interjection
   // ("Sorry, I meant…") prefixes it. Bare "no," is NOT a marker — "No, the roof
   // leaked as well" adds information and is an answer (17095 item 1).
-  if (/^(?:(?:sorry|oops|pardon|oh|ah|wait|hold on)[,!]?\s+)?(?:actually\b|i meant\b|i mean\b|i correct|correction\b|that'?s wrong|that is wrong|wrong,|scratch that|let me (?:rephrase|correct|say|redo)\b|not quite|close,? but\b|i take that back\b|no,?\s+(?:actually|i meant|it was|it'?s not|that'?s not|the answer|rather)\b)/i.test(t)) return true;
+  // #20753: the pattern is the shared CORRECTION_OPENER_RE (byte-identical) so
+  // the complaint correction-targeting helper unlocks exactly the turns this
+  // guard treats as corrections.
+  if (CORRECTION_OPENER_RE.test(t)) return true;
 
   // ── Small talk — the off-topic turns an interview actually gets. A trailing
   // "there"/"my friend" does not make it a greeting plus an answer ("hello
