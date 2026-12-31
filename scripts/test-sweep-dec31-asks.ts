@@ -49,7 +49,7 @@ function goesCleanly(label: string, msg: string) {
 }
 
 goesCleanly("W-01", W01);
-H38 && goesCleanly("H-38", H38);
+goesCleanly("H-38", H38);
 H49_VARIANTS.forEach((m, i) => goesCleanly(`H-49[${i}]`, m));
 H02_VARIANTS.forEach((m, i) => goesCleanly(`H-02[${i}]`, m));
 
