@@ -425,7 +425,7 @@ function namesClientIn(text: string): boolean {
   // Lowercase bill-to party ("invoice to acme corp" — #20926 item 4 case 7):
   // a SPECIFIC word counts; invoice verbs and generic person placeholders do not.
   if (new RegExp(`\\bto\\s+(?!${CLIENT_NON_NAME_SRC})([a-z][\\w'.-]*)`, "i").test(t)) return true;
-  if (new RegExp(`\\b(?:bill|invoice)\\s+to\\s*:?\\s*(?!\\[|TBD\\b|${CLIENT_NON_NAME_SRC})([A-Za-z][\\w'.-]{2,})`, "i").test(t)) return true;
+  if (new RegExp(`\\b(?:bill|invoice)\\s+to\\b\\s*:?\\s*(?!\\[|TBD\\b|${CLIENT_NON_NAME_SRC})([A-Za-z][\\w'.-]{2,})`, "i").test(t)) return true;
   return false;
 }
 
@@ -442,11 +442,31 @@ function hasAmountIn(text: string): boolean {
  * phrase ENDING in a generic person word ("for a new CLIENT", "for the
  * client") names the client, not the work, and a phrase starting with a
  * generic word ("for the amount", "for TBD") carries no work either.
+ *
+ * #1003 round 4 (buzzygrok #20965 item 4): work stated as the object of a
+ * doing verb ("I did plumbing for Acme Corp and they owe $300.") names the
+ * work even though the client follows "for" — the verb-object phrase is
+ * checked with the same generic-ends rule.
  */
 const GENERIC_WORK_TAIL_RE =
   /^(?:clients?|customers?|boss|someone|somebody|anyone|anybody|everyone|them|us|me|you)$/i;
 const GENERIC_WORK_WORD_RE =
   /^(?:clients?|customers?|jobs?|amounts?|prices?|totals?|charges?|costs?|someone|somebody|anyone|anybody|everyone|them|us|me|you|it|the|a|an|our|my|your|tbd|tbc|whatever|anything|nothing|stuff|things?)$/i;
+
+/** True when a captured phrase actually names work (both ends non-generic). */
+function isWorkPhrase(phrase: string): boolean {
+  const words = phrase.split(/\s+/);
+  if (GENERIC_WORK_TAIL_RE.test(words[words.length - 1])) return false;
+  return !GENERIC_WORK_WORD_RE.test(words[0]);
+}
+
+/**
+ * Work as the object of a doing verb. Continuation words are stop-listed so
+ * "did plumbing for Acme Corp" captures "plumbing", never "plumbing for
+ * Acme".
+ */
+const WORK_VERB_RE =
+  /\b(?:did|doing|done|performed|performs|completed|completes|finished|finishes|worked\s+on|working\s+on|carried\s+out)\s+(?:(?:the|a|an)\s+)?([a-z][a-z'-]{2,}(?:\s+(?!for\b|to\b|and\b|with\b|of\b|at\b|in\b|on\b|by\b|from\b|that\b|which\b|who\b|they\b|he\b|she\b|we\b|you\b|it\b|them\b|us\b|me\b|my\b|our\b|your\b|his\b|her\b|their\b|is\b|was\b|are\b|were\b|has\b|have\b|had\b|but\b|or\b|so\b|as\b)[a-z][a-z'-]{2,}){0,2})/i;
 
 function namesWorkIn(text: string): boolean {
   const t = String(text ?? "");
@@ -455,11 +475,11 @@ function namesWorkIn(text: string): boolean {
     /\bfor\s+(?:the\s+|a\s+)?job(?:\s+(?:we|i|they)\b|\s*(?:[.,!?]|$))/i.test(t) ||
     /\b(?:the|this|that)\s+job\s+(?:we|i|they)\b/i.test(t);
   if (genericJob) return false;
+  const workVerb = WORK_VERB_RE.exec(t);
+  if (workVerb && isWorkPhrase(workVerb[1])) return true;
   const m = /\bfor\s+(?:(?:the|a|an)\s+)?([a-z][a-z'-]{2,}(?:\s+[a-z][a-z'-]{2,}){0,2})/i.exec(t);
   if (!m) return false;
-  const words = m[1].split(/\s+/);
-  if (GENERIC_WORK_TAIL_RE.test(words[words.length - 1])) return false;
-  return !GENERIC_WORK_WORD_RE.test(words[0]);
+  return isWorkPhrase(m[1]);
 }
 
 /**
@@ -467,9 +487,16 @@ function namesWorkIn(text: string): boolean {
  * facts ONLY when it is actually invoice/billing context. Unrelated personal
  * spending chatter ("I spent $20 for lunch today") must never become the
  * invoice's work and amount.
+ *
+ * #1003 round 4 (buzzygrok #20965 item 4): the receivable-verb family was
+ * matched only in the past tense (`\bowed\b`), so "they owe $300" / "he owes
+ * me" / "still owing" failed the gate and a fully specified prior turn was
+ * ignored. The whole owe-family plus the receivable adjectives (unpaid,
+ * outstanding) now count; "balance due" is already covered by `\bbalance\b`.
+ * Personal spending ("I spent $20 for lunch today.") matches none of them.
  */
 const BILLING_CONTEXT_RE =
-  /\binvoices?\b|\bbills?\b|\bbilling\b|\bcharges?\b|\bcharged\b|\bquote[sd]?\b|\bestimat\w*\b|\bproposal\w*\b|\bpayment\w*\b|\bpay\b|\bpaid\b|\bowed\b|\bclients?\b|\bcustomers?\b|\bjobs?\b|\bprojects?\b|\bamount\b|\btotal\b|\bprice\b|\bcost\b|\bcontract\b|\brepairs?\b|\binstalls?\b|\bhours?\b|\brates?\b|\bbalance\b|\bcredit\b|\brefunds?\b|\bdeposits?\b|\bbilled\b|\binvoicing\b/i;
+  /\binvoices?\b|\bbills?\b|\bbilling\b|\bcharges?\b|\bcharged\b|\bquote[sd]?\b|\bestimat\w*\b|\bproposal\w*\b|\bpayment\w*\b|\bpay\b|\bpaid\b|\bow(?:e|es|ed|ing)\b|\bunpaid\b|\boutstanding\b|\bclients?\b|\bcustomers?\b|\bjobs?\b|\bprojects?\b|\bamount\b|\btotal\b|\bprice\b|\bcost\b|\bcontract\b|\brepairs?\b|\binstalls?\b|\bhours?\b|\brates?\b|\bbalance\b|\bcredit\b|\brefunds?\b|\bdeposits?\b|\bbilled\b|\binvoicing\b/i;
 
 /**
  * #20949 item 5 case 4: an ask that points at a concrete artifact ("based on
@@ -552,15 +579,20 @@ export function underSpecifiedInvoiceMissing(message: string, context?: InvoiceA
   //     still asks for the missing facts.
   const prior = String(context?.priorText ?? "");
   const priorIsBilling = BILLING_CONTEXT_RE.test(prior);
-  const refPresent = INVOICE_PRIOR_REF_RE.test(m) && referencedArtifactInPrior(m, prior);
-  // (e) The ask points at details the conversation already carries: a
-  // conversation-level reference ("from the details above") is satisfied by
-  // the conversation itself; a concrete artifact reference ("based on the
-  // estimate") is satisfied only when that artifact is actually in priorText
-  // (#20949 item 5 case 4). Facts are then read from prior ONLY when it is
-  // billing context — case 3: unrelated spending chatter never becomes the
-  // invoice's work/amount.
-  if (refPresent && (!prior.trim() || priorIsBilling)) return [];
+  // #1003 round 4 (buzzygrok #20965 item 4): a reference to the conversation
+  // ("from the details above", "use those details") may suppress the questions
+  // ONLY when priorText actually carries substantive invoice/billing facts.
+  // An EMPTY prior (or unrelated spending chatter) must still ask — the old
+  // `!prior.trim()` branch let a conversation reference through with nothing
+  // behind it and returned no missing facts at all.
+  const priorHasFacts =
+    priorIsBilling && (namesClientIn(prior) || namesWorkIn(prior) || hasAmountIn(prior));
+  // A concrete-artifact reference ("based on the estimate") additionally
+  // requires that artifact to exist in prior (#20949 item 5 case 4);
+  // `referencedArtifactInPrior` is a no-true for conversation-level asks.
+  if (INVOICE_PRIOR_REF_RE.test(m) && priorHasFacts && referencedArtifactInPrior(m, prior)) {
+    return [];
+  }
   const usePrior = priorIsBilling;
 
   const missing: string[] = [];

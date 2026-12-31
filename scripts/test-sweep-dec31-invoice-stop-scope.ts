@@ -25,17 +25,20 @@ function check(name: string, cond: unknown, detail = "") {
 }
 
 // ── The seven reproduced false interceptions: NONE may be intercepted ──────
-const FALSE_STOPS: Array<[string, string]> = [
+// #1003 round 4: case 2 ("from the details above") now carries the prior
+// details context its wording points at — with an EMPTY prior the same ask
+// must ask for the missing facts (see the round-4 section below).
+const FALSE_STOPS: Array<[string, string, string?]> = [
   ["1 edit of an existing draft", "Make this invoice shorter"],
-  ["2 asks point at details already given", "Create an invoice from the details above"],
+  ["2 asks point at details already given", "Create an invoice from the details above", "I did plumbing for Acme Corp and they owe $300."],
   ["3 how-to/explanation question", "Can you explain how to write an invoice in QuickBooks?"],
   ["4 negated + show-only turn", "Don't send the invoice, just show me the totals"],
   ["5 retrieval/query turn", "Make a list of invoices that are overdue"],
   ["6 template request", "Generate an invoice template I can reuse"],
   ["7 client IS named (lowercase), service and amount given", "Write an invoice to acme corp for plumbing: $300"],
 ];
-for (const [label, msg] of FALSE_STOPS) {
-  const miss = underSpecifiedInvoiceMissing(msg);
+for (const [label, msg, prior] of FALSE_STOPS) {
+  const miss = underSpecifiedInvoiceMissing(msg, prior === undefined ? undefined : { priorText: prior });
   check(`NOT intercepted — ${label}: "${msg}"`, miss.length === 0, JSON.stringify(miss));
 }
 // Case 7 specifically must not be asked for the client (acme corp IS named).
@@ -154,6 +157,64 @@ for (const [label, msg] of FALSE_STOPS) {
   const withEstimate = underSpecifiedInvoiceMissing("Create an invoice based on the estimate", { priorText: "the estimate for the roof job is $940 for Acme Corp" });
   check("case 4 neg: 'based on the estimate' WITH the estimate in prior is NOT intercepted",
     withEstimate.length === 0, JSON.stringify(withEstimate));
+}
+
+// ── #1003 round 4 (buzzygrok #20965 item 4): owe-family billing context +
+// conversation references with NO prior must still ask ────────────────────────
+{
+  const owePrior = "I did plumbing for Acme Corp and they owe $300.";
+  // The exact reported regression: BOTH asks must pass through — the prior
+  // turn supplies client (Acme Corp), work (plumbing) and amount ($300).
+  check("round-4 'Create an invoice' with owe prior is NOT intercepted",
+    underSpecifiedInvoiceMissing("Create an invoice", { priorText: owePrior }).length === 0,
+    JSON.stringify(underSpecifiedInvoiceMissing("Create an invoice", { priorText: owePrior })));
+  check("round-4 'Create an invoice from the details above' with owe prior is NOT intercepted",
+    underSpecifiedInvoiceMissing("Create an invoice from the details above", { priorText: owePrior }).length === 0,
+    JSON.stringify(underSpecifiedInvoiceMissing("Create an invoice from the details above", { priorText: owePrior })));
+  // Present/plural/progressive receivable forms must all count as billing context.
+  for (const prior of [
+    "I did plumbing for Acme Corp and they owe us $300.",
+    "I did plumbing for Acme Corp and he owes me $300.",
+    "I did plumbing for Acme Corp and they owed $300.",
+    "I did plumbing for Acme Corp and I'm still owing them $300.",
+    "The plumbing job for Acme Corp is unpaid, $300.",
+    "Balance due on the invoice to Acme Corp for plumbing: $300.",
+  ]) {
+    const miss = underSpecifiedInvoiceMissing("Create an invoice", { priorText: prior });
+    check(`round-4 receivable form passes through: "${prior}"`, miss.length === 0, JSON.stringify(miss));
+  }
+  // Conversation-level references with NO prior context must ask for the
+  // missing facts — the old `!prior.trim()` branch returned [] instead.
+  for (const [label, ctx] of [
+    ["undefined priorText", undefined],
+    ['priorText: ""', { priorText: "" }],
+  ] as Array<[string, { priorText?: string } | undefined]>) {
+    const miss = underSpecifiedInvoiceMissing("Create an invoice from the details above", ctx);
+    check(`round-4 'from the details above' with ${label} asks for the missing facts`,
+      miss.length >= 2 && miss.some((x) => /client/i.test(x)) && miss.some((x) => /job|work/i.test(x)) && miss.some((x) => /amount|price|total/i.test(x)),
+      JSON.stringify(miss));
+  }
+  // Other conversation-reference shapes with no prior must ask too.
+  for (const msg of [
+    "Create an invoice using those details",
+    "Write an invoice from above",
+  ]) {
+    const miss = underSpecifiedInvoiceMissing(msg);
+    check(`round-4 conversation reference "${msg}" with no prior asks`, miss.length > 0, JSON.stringify(miss));
+  }
+  // Negative controls: a conversation reference over NON-billing prior must
+  // still ask — unrelated spending chatter never becomes the invoice facts.
+  const lunchRef = underSpecifiedInvoiceMissing("Create an invoice from the details above", { priorText: "I spent $20 for lunch today." });
+  check("round-4 'from the details above' over lunch prior still asks (amount not taken from $20 lunch)",
+    lunchRef.length > 0 && lunchRef.some((x) => /amount|price|total/i.test(x)), JSON.stringify(lunchRef));
+  const nonBillingFactPrior = underSpecifiedInvoiceMissing("Create an invoice from the details above", { priorText: "I met Acme Corp at the conference." });
+  check("round-4 'from the details above' over non-billing prior still asks",
+    nonBillingFactPrior.length > 0, JSON.stringify(nonBillingFactPrior));
+  // Billing prior WITHOUT any client/work/amount fact must still ask too —
+  // a bare mention of billing words is not substantive detail.
+  const bareBilling = underSpecifiedInvoiceMissing("Create an invoice from the details above", { priorText: "the invoice topic came up" });
+  check("round-4 conversation reference over fact-less billing prior still asks",
+    bareBilling.length > 0, JSON.stringify(bareBilling));
 }
 
 // ── Server wiring: the call site passes conversation context ────────────────
