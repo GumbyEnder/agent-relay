@@ -189,6 +189,8 @@ export function asksToCountRepeatedOnce(message: string): boolean {
   // non-requests: mask the whole clause up to sentence end.
   text = text.replace(/\b(?:de-?duplicat\w*|dedup\w*|duplicat\w*)[^.\n;!?]{0,60}?\b(?:is|are|was)\s+(?:not\s+(?:necessary|needed|required)|unnecessary)\b[^.\n!?]*[.!?]?/gi, " ");
   text = text.replace(/\b(?:de-?duplicat\w*|dedup\w*|duplicat\w*)[^.\n;!?]{0,60}?\b(?:isn't|is\s+not|aren't|are\s+not)\s+(?:needed|necessary|required)\b[^.\n!?]*[.!?]?/gi, " ");
+  // Same postposed decline on a counting clause ("Counting repeated invoices once is not necessary").
+  text = text.replace(/[^.\n;!?]*\b(?:count\w*)\b[^.\n;!?]{0,50}?\b(?:is|are)\s+(?:not\s+(?:necessary|needed|required)|unnecessary)\b[^.\n!?]*[.!?]?/gi, " ");
   // "count duplicates twice / every line / separately" is an every-line ask.
   if (/\b(?:count|total|include|treat|keep)\w*\s+(?:duplicat\w*|dedup\w*|repeats?)\s+(?:twice|again|separately|every\s+line|in\s+full)\b/i.test(text)) return false;
   if (/\b(?:count|include|keep)\s+(?:every|all|each)\b/i.test(text) && !ONCE_CUE.test(text)) return false;
@@ -203,14 +205,17 @@ export function asksToCountRepeatedOnce(message: string): boolean {
   const DEDUPE_BASE = "(?:de-?duplicat(?:e)|dedupe)";
   const IMPERATIVE_DEDUPE = new RegExp(`^[ \\t]*(?:please[ \\t]+)?(?:(?:can|could|would)[ \\t]+you[ \\t]+(?:please[ \\t]+)?)?${DEDUPE_BASE}\\b`, "i");
   const SUM_IMPERATIVE = /^[ \t]*(?:please[ \t]+)?(?:total|sum|count|add(?:[ \t]+up)?|tally)\b/i;
-  // Only the owner's instruction text (before the first invoice row) counts as
-  // the ask; invoice lines themselves never begin with "deduplicate" here.
+  // Instruction lines anywhere in the message count (before AND after the
+  // invoice rows — #20809 item 2 regression: rows first, then "Deduplicate
+  // these invoices." on its own line must still fire). Lines that ARE parsed
+  // invoice rows are skipped so row text can never be read as the ask.
   const instructionLines: string[] = [];
   for (const line of text.split(/\r?\n/)) {
-    if (parseInvoiceRowsChecked(line).rows.length > 0) break;
+    if (parseInvoiceRowsChecked(line).rows.length > 0) continue;
     instructionLines.push(line);
   }
-  for (const seg of instructionLines.join("\n").split(/[.!?;:\n]+/)) {
+  const instructionText = instructionLines.join("\n");
+  for (const seg of instructionText.split(/[.!?;:\n]+/)) {
     if (!seg.trim()) continue;
     if (IMPERATIVE_DEDUPE.test(seg)) return true;
     // Coordinated imperative after an affirmative sum verb:
@@ -223,11 +228,20 @@ export function asksToCountRepeatedOnce(message: string): boolean {
       }
     }
   }
-  // The repeated-invoices-only-once branch uses the same affirmative-only rule:
-  // an explicit once-count ask in an imperative statement, never a musing
-  // question ("Should I count duplicate invoices only once?").
-  if (/\b(?:should|shall)\s+(?:i|we)\b/i.test(text)) return false;
-  return REPEAT_CUE.test(text) && ONCE_CUE.test(text) && SUM_VERB.test(text);
+  // Repeated-invoices-only-once branch: affirmative-only (#20809 item 2).
+  // Only a base-verb imperative ("Count repeated invoices only once.") or a
+  // direct polite request ("Can you count duplicate invoices only once?")
+  // qualifies — questions about behaviour ("Is it better to count…?"), gerunds
+  // and declines, and past descriptions ("I already counted…") never fire.
+  const POLITE_PREFIX = /^(?:can|could|would)[ \t]+you[ \t]+(?:please[ \t]+)?/i;
+  for (const seg of instructionText.split(/[.!?;:,\n]+/)) {
+    const trimmed = seg.trim();
+    if (!trimmed) continue;
+    const head = trimmed.replace(POLITE_PREFIX, "").replace(/^[ \t]*please[ \t]+/i, "");
+    if (!/^count\b/i.test(head)) continue;
+    if (REPEAT_CUE.test(trimmed) && ONCE_CUE.test(trimmed)) return true;
+  }
+  return false;
 }
 
 /**

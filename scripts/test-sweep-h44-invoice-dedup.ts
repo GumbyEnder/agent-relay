@@ -353,6 +353,33 @@ console.log("\npure helper — #20726 item 4: dedupe DECLINES (curly apostrophe 
     check(dedup.asksToCountRepeatedOnce(msg) === false, `non-request "${first}" -> asksToCountRepeatedOnce=false`);
     check(dedup.settleExpenseDedupReply("The total is $90.00.", msg) === "The total is $90.00.", `non-request "${first}" leaves "The total is $90.00." byte-identical`);
   }
+  // Review #20809 item 2: instruction line AFTER the rows (regression at 3f7117bb)
+  // and affirmative-only repeated-invoices-only-once branch.
+  const ROWS2 = "\nK-104 rent $20.00\nK-105 food $30.00\nK-104 rent $20.00\nK-106 taxi $20.00";
+  const rowsFirstMsg = ROWS2.trimStart() + "\nDeduplicate these invoices.";
+  check(dedup.asksToCountRepeatedOnce(rowsFirstMsg) === true, "#20809: instruction line AFTER rows is recognised as affirmative dedupe");
+  check(dedup.settleExpenseDedupReply("The total is $90.00.", rowsFirstMsg).includes("$70.00"), "#20809: rows-then-Deduplicate corrects $90.00 -> $70.00");
+
+  for (const posOnce of [
+    "Count repeated invoices only once.",
+    "Can you count duplicate invoices only once?",
+  ]) {
+    const before = posOnce + ROWS2;
+    const after = ROWS2 + "\n" + posOnce;
+    check(dedup.asksToCountRepeatedOnce(before) === true, `#20809: once imperative/polite ask before rows ("${posOnce}") is true`);
+    check(dedup.settleExpenseDedupReply("The total is $90.00.", before).includes("$70.00"), `#20809: once ask before rows rewrites $90.00 -> $70.00`);
+    check(dedup.asksToCountRepeatedOnce(after) === true, `#20809: once ask after rows ("${posOnce}") is true`);
+  }
+  for (const nonReqOnce of [
+    "Is it better to count duplicate invoices only once?",
+    "Counting repeated invoices only once is not necessary.",
+    "I already counted duplicate invoices only once yesterday. What is the total?",
+  ]) {
+    const msg = nonReqOnce + ROWS2;
+    check(dedup.asksToCountRepeatedOnce(msg) === false, `#20809: once-branch non-request "${nonReqOnce.slice(0, 40)}…" is false`);
+    check(dedup.settleExpenseDedupReply("The total is $90.00.", msg) === "The total is $90.00.", `#20809: once-branch non-request leaves $90.00 byte-identical`);
+  }
+
   // Affirmative bare-dedup imperatives still count as dedupe asks.
   for (const pos of [
     "Deduplicate these invoices and give me the total:",
