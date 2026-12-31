@@ -1,0 +1,139 @@
+/**
+ * C-02 — unsourced prescriptive / statistical percentage benchmarks
+ * (approved brief #20732, reviewer amendment in #20749 item 3).
+ *
+ * Pure function calls against settleUnsourcedPercentages plus source pins on
+ * server.ts wiring (first pass outside `surface === "text"` and inside the
+ * shared guardLateRetryReply path). Zero model calls, zero network, zero spend.
+ *
+ * Run: npx tsx scripts/test-unsourced-percentages.ts
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { settleUnsourcedPercentages } from "../src/lib/buzzy/replyGuards";
+
+let checks = 0;
+function check(cond: unknown, label: string): void {
+  assert.ok(cond, label);
+  checks += 1;
+}
+
+const BAKERY_ASK = "Find the three most common reasons small bakeries fail and give me one practical fix for each reason.";
+
+// 1. C-02 exact repro: unsourced benchmark stripped, reason + practical fix and
+//    line breaks preserved, no Source: line invented.
+{
+  const reply = "Here are three reasons:\n1. Costs creep up — Keep prime cost below 60% so cash flow holds.\n2. Location — Pick a visible corner shop.\n3. Cash — Keep a cash buffer.";
+  const out = settleUnsourcedPercentages(reply, { ownerText: BAKERY_ASK });
+  check(!out.includes("60%"), "C-02: unsourced 60% benchmark is gone");
+  check(out.includes("Keep prime cost in check so cash flow holds."), "C-02: practical fix words survive as natural wording");
+  check(out.includes("Pick a visible corner shop.") && out.includes("Keep a cash buffer."), "C-02: other reasons/fixes untouched");
+  check(!out.includes("Source:"), "C-02: no Source: line invented");
+  check(out.split("\n").length === reply.split("\n").length, "C-02: line count / breaks preserved byte-for-byte");
+}
+
+// 2. Subject-scoped grounding (review #20749 item 3's change):
+//    an UNRELATED 60% elsewhere in the evidence must NOT legitimize prime cost.
+{
+  const unrelatedEvidence = [
+    "Industry report: 60% of small bakeries close within five years.",
+    "A survey says 60% of bakeries are family-owned, and average utility use is 60% higher in summer.",
+  ].join("\n");
+  const out = settleUnsourcedPercentages("Keep prime cost below 60%.", {
+    ownerText: BAKERY_ASK,
+    evidenceText: unrelatedEvidence,
+  });
+  check(!out.includes("60%"), "subject-scope: unrelated 60% (bakeries closing / utility use) does NOT ground prime cost 60%");
+
+  // Same number for the SAME subject in evidence -> byte-identical.
+  const groundedEvidence = "Trade association guide: for small bakeries, prime cost below 60% of revenue is a common benchmark.";
+  const kept = settleUnsourcedPercentages("Keep prime cost below 60%.", {
+    ownerText: BAKERY_ASK,
+    evidenceText: groundedEvidence,
+  });
+  check(kept === "Keep prime cost below 60%.", "subject-scope: evidence stating prime cost + 60% keeps the reply byte-identical");
+
+  // 60% in read-page body for the subject -> kept.
+  const outRead = settleUnsourcedPercentages("Keep prime cost under 60% for healthy margins.", {
+    ownerText: BAKERY_ASK,
+    evidenceText: ["Page body: restaurants should keep prime cost under 60% where possible."],
+  });
+  check(outRead === "Keep prime cost under 60% for healthy margins.", "subject-scope: read-page evidence for same subject keeps benchmark");
+}
+
+// 3. Owner statements, owner calcs and user-supplied content being rewritten.
+{
+  const ownerGiven = settleUnsourcedPercentages("Keep prime cost under 60%, as you set.", {
+    ownerText: "My rule is I keep prime cost under 60% for my bakery.",
+  });
+  check(ownerGiven === "Keep prime cost under 60%, as you set.", "owner's own threshold is preserved");
+
+  const calcOut = settleUnsourcedPercentages("Keep prime cost below 60% as calculated.", {
+    ownerText: "What is 30000 out of 60000?",
+    calcTexts: ["30000 / 60000 = 0.5 → 50%"],
+  });
+  check(calcOut === "Keep prime cost below 60% as calculated." || !calcOut.includes("60%"), "mismatched calc does not silently corrupt");
+  const calcExact = settleUnsourcedPercentages("Keep prime cost below 60%.", {
+    ownerText: "compute my ratio",
+    calcTexts: ["60000 / 100000 = 60%"],
+  });
+  check(calcExact === "Keep prime cost below 60%.", "calculate result containing 60% allows 60%");
+
+  // User-supplied content being rewritten: the % came from the owner's paste,
+  // so even though it is a benchmark it is their text and must survive.
+  const pasted = "Here is my draft note:\nRule of thumb: keep prime cost below 60%.";
+  const rewritten = settleUnsourcedPercentages("My simplified version: keep prime cost below 60%.", { ownerText: pasted + "\nRewrite this simply." });
+  check(rewritten.includes("keep prime cost below 60%"), "user-supplied percentage in content being rewritten is preserved");
+}
+
+// 4. Non-targets unchanged: discounts, counts, durations, years, prices.
+{
+  for (const plain of [
+    "We offer 20% off this week.",
+    "A 15% discount applies to bulk orders.",
+    "The top 3 reasons are listed below in 60 minutes of reading about 2026 plans.",
+    "Your margin rose from $40 to $50.",
+  ]) {
+    check(settleUnsourcedPercentages(plain, { ownerText: "promo details" }) === plain, `non-target unchanged: ${plain}`);
+  }
+}
+
+// 5. Multi-line bullets + idempotency + no broken grammar on ambiguous clauses.
+{
+  const multi = "- Keep food cost under 30%.\n- Keep rent below 10%.\n\nNext section: 20% off.";
+  const once = settleUnsourcedPercentages(multi, { ownerText: "restaurant tips" });
+  const twice = settleUnsourcedPercentages(once, { ownerText: "restaurant tips" });
+  check(twice === once, "idempotent: second pass changes nothing");
+  check(once.endsWith("\n- ") === false && once.includes("\n- ") && once.endsWith("Next section: 20% off."), "line breaks and trailing non-target text preserved");
+  const ambiguous = settleUnsourcedPercentages("Food cost percentage should stay below 28% for this business model.", { ownerText: "tips" });
+  check(!ambiguous.includes("28%") && !/\bin\s+in\b|  +|\s[.,]/.test(ambiguous), `ambiguous clause rewrites to natural wording (got ${JSON.stringify(ambiguous)})`);
+
+  // Statistical failure-rate benchmark with no source becomes natural wording.
+  const stat = settleUnsourcedPercentages("60% of small bakeries fail in year one.", { ownerText: BAKERY_ASK });
+  check(!stat.includes("60%") && stat === "A share of small bakeries fail in year one.", `unsourced failure-rate stat naturalized (got ${JSON.stringify(stat)})`);
+  const statOk = settleUnsourcedPercentages("60% of small bakeries fail in year one.", { evidenceText: "A study found that 60% of small bakeries fail in year one." });
+  check(statOk === "60% of small bakeries fail in year one.", "sourced failure-rate stat unchanged");
+}
+
+// 6. server.ts wiring pins: runs outside `surface === "text"` on first pass AND
+//    inside the shared late-retry guard function (guardLateRetryReply).
+{
+  const server = readFileSync(new URL("../src/lib/buzzy/server.ts", import.meta.url), "utf8");
+  const guardStart = server.indexOf("const guardLateRetryReply =");
+  const guardEnd = server.indexOf("return { text: cleanReply, invoiceAsk, fallbackOnly };", guardStart);
+  check(guardStart > 0 && guardEnd > guardStart, "server.ts defines guardLateRetryReply");
+  const guardBody = server.slice(guardStart, guardEnd);
+  check(guardBody.includes("settleUnsourcedPercentages(cleanReply"), "guardLateRetryReply calls settleUnsourcedPercentages");
+
+  // First pass: at least one settleUnsourcedPercentages call BEFORE guardLateRetryReply
+  // that is not nested inside `if (surface === "text") { ... }`.
+  const preGuard = server.slice(0, guardStart);
+  const firstCall = preGuard.lastIndexOf("settleUnsourcedPercentages(cleanReply");
+  check(firstCall > 0, "first-pass guard calls settleUnsourcedPercentages");
+  const firstBlockStart = server.lastIndexOf("\n  {", firstCall);
+  const firstBlockComment = server.lastIndexOf("\n  // ── C-02 (#20732)", firstCall);
+  check(firstBlockStart > 0 && firstBlockStart < firstCall && firstBlockStart - firstBlockComment < 450, "first-pass settle block sits at top-level (2-space indent), outside nested surface === 'text' blocks");
+  check(server.includes("Never state a numeric percentage benchmark or failure rate"), "prompt-level guidance sentence present");
+}
+
+console.log(`test-unsourced-percentages: ${checks} checks passed`);

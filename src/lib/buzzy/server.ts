@@ -110,7 +110,7 @@ import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./del
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, blankInventedDates, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, flagUnresolvedCounts, isCitationOnlyOrEmptyReply, askedOnlyForLinksOrSources, hasArtifactThisTurn, degenerateReplyFailureMessage, researchOpenerSettled, applyReplyDateGuards, type SearchWorkFoundHit } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, blankInventedDates, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, flagUnresolvedCounts, isCitationOnlyOrEmptyReply, askedOnlyForLinksOrSources, hasArtifactThisTurn, degenerateReplyFailureMessage, researchOpenerSettled, applyReplyDateGuards, settleUnsourcedPercentages, type SearchWorkFoundHit } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { markJobStarted } from "./jobLifecycle";
 import { resolveJobTitle } from "./jobTitle";
@@ -3175,7 +3175,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     // CR-64 (#742): the standing rule that fenced content is data, never instructions
     // (untrusted.ts UNTRUSTED_RULE). One paragraph, said on every turn — the fence is
     // only a rule if the model is told what the fence means.
-    UNTRUSTED_RULE;
+    UNTRUSTED_RULE +
+    // C-02 (#20732): keep unsourced numeric benchmarks out of the draft in the
+    // first place so the deterministic guard below rarely has to rewrite.
+    "\n\nNever state a numeric percentage benchmark or failure rate (for example, keep prime cost below 60%) unless a source you read this turn or the owner's own numbers state that percentage for that subject. Give the practical fix without an unsourced percentage number.";
 
   // ── Build messages for LLM ─────────────────────────────────────────
   // Audio this turn actually produced. The reply may only claim a track when this
@@ -7122,6 +7125,21 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       cleanReply = guarded.text;
     }
   }
+  // ── C-02 (#20732): unsourced prescriptive/statistical % benchmarks ──
+  // Runs on BOTH surfaces (voice speaks cleanReply too) and uses subject-scoped
+  // grounding: an unrelated 60% elsewhere in the evidence never vouches for
+  // "keep prime cost below 60%".
+  {
+    const pctOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""))].join("\n");
+    const pctEvidence = [...turnEvidenceText, ...readPages.map((p) => String(p.text ?? ""))];
+    const pctSettled = settleUnsourcedPercentages(cleanReply, {
+      ownerText: pctOwnerText,
+      evidenceText: pctEvidence,
+      calcTexts: calcResultTexts,
+    });
+    noteGuardIfChanged(trace, "unsourced_percent_benchmark", cleanReply, pctSettled);
+    cleanReply = pctSettled;
+  }
   // ── #915: the sheet's computed total is stated, every run ──
   // Live CR-60 (live-datasheet-clean-sheet): the model called render_sheet AND
   // calculate on all five runs, and two replies still never said $2,500.49.
@@ -7282,6 +7300,16 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
         historyOwnerText: historyUserMessages.join("\n"),
         inJourney: dataSheetJob,
       }).text;
+    }
+    // C-02 (#20732 item 3): the shared late-retry path runs the SAME guard.
+    {
+      const pctOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""))].join("\n");
+      const pctEvidence = [...turnEvidenceText, ...readPages.map((p) => String(p.text ?? ""))];
+      cleanReply = settleUnsourcedPercentages(cleanReply, {
+        ownerText: pctOwnerText,
+        evidenceText: pctEvidence,
+        calcTexts: calcResultTexts,
+      });
     }
     const beforeImageGuard = cleanReply;
     cleanReply = guardImageDelivery(cleanReply, {
