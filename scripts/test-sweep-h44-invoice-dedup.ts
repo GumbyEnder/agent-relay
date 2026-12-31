@@ -363,6 +363,32 @@ console.log("\npure helper — #20726 item 4: dedupe DECLINES (curly apostrophe 
     check(dedup.asksToCountRepeatedOnce(mReview2(pos)) === true, `affirmative ask "${pos.trim()}" still asks for dedupe`);
   }
 
+  // Review #20786: imperative dedupe/deduplicate at sentence/clause start,
+  // including after a total request; gerund/participle prose and "Should I"
+  // questions must NOT rewrite. Same K-104 $20 twice / K-105 $30 / K-106 $20 rows.
+  for (const first of [
+    "Here are my invoices. Deduplicate these invoices.",
+    "Could you please deduplicate these invoices.",
+    "Please total these invoices and deduplicate them.",
+    "Total these invoices; deduplicate them.",
+    "Please dedupe these invoices.",
+    "Could you please dedupe these invoices.",
+  ]) {
+    const msg = mReview2(first);
+    check(dedup.asksToCountRepeatedOnce(msg) === true, `#20786 affirmative "${first}" asks for dedupe`);
+    check(dedup.settleExpenseDedupReply("The total is $90.00.", msg).includes("$70.00"), `#20786 affirmative "${first}" corrects $90.00 -> $70.00`);
+  }
+  for (const first of [
+    "Deduplicating these invoices is unnecessary.",
+    "Deduplicating these invoices isn't needed.",
+    "Deduplicated invoices are listed below. What is the total?",
+    "Should I count duplicate invoices only once?",
+  ]) {
+    const msg = mReview2(first);
+    check(dedup.asksToCountRepeatedOnce(msg) === false, `#20786 non-request "${first}" -> asksToCountRepeatedOnce=false`);
+    check(dedup.settleExpenseDedupReply("The total is $90.00.", msg) === "The total is $90.00.", `#20786 non-request "${first}" leaves "The total is $90.00." byte-identical`);
+  }
+
   // Positive dedupe asks still fire (the decline mask must not swallow them).
   const mPos = "Count repeated invoices only once and give me the total:\nK-104 rent $20.00\nK-105 food $30.00\nK-104 rent $20.00\nK-106 taxi $20.00";
   check(dedup.asksToCountRepeatedOnce(mPos) === true, "a positive once-count ask still asks for dedupe");

@@ -184,16 +184,49 @@ export function asksToCountRepeatedOnce(message: string): boolean {
   //   [count|treat|use|...] dedup* | duplicate* | treat ... as one | count ... once
   const DECLINE = /\b(?:do\s+not|don't|dont|never|without|no\s+need\s+to|not|skip|avoid)\b\s*(?:[^.\n;!?]{0,40}?\s+)?(?:de-?duplicat\w*|dedup\w*|duplicat\w*|treat[^.\n;!?]{0,30}?\bas\s+one\b|count[^.\n;!?]{0,30}?\bonce\b)/gi;
   let text = raw.replace(DECLINE, " ");
-  // Postposed declines ("Deduplicating these invoices is not necessary") are
-  // likewise non-requests: mask the whole clause up to sentence end.
-  text = text.replace(/\b(?:de-?duplicat\w*|dedup\w*|duplicat\w*)[^.\n;!?]{0,60}?\b(?:is|are|was)\s+not\s+(?:necessary|needed|required)\b[^.\n!?]*[.!?]?/gi, " ");
+  // Postposed declines ("Deduplicating these invoices is not necessary" and
+  // the bare adjective "…is unnecessary" / "…isn't needed") are likewise
+  // non-requests: mask the whole clause up to sentence end.
+  text = text.replace(/\b(?:de-?duplicat\w*|dedup\w*|duplicat\w*)[^.\n;!?]{0,60}?\b(?:is|are|was)\s+(?:not\s+(?:necessary|needed|required)|unnecessary)\b[^.\n!?]*[.!?]?/gi, " ");
+  text = text.replace(/\b(?:de-?duplicat\w*|dedup\w*|duplicat\w*)[^.\n;!?]{0,60}?\b(?:isn't|is\s+not|aren't|are\s+not)\s+(?:needed|necessary|required)\b[^.\n!?]*[.!?]?/gi, " ");
   // "count duplicates twice / every line / separately" is an every-line ask.
   if (/\b(?:count|total|include|treat|keep)\w*\s+(?:duplicat\w*|dedup\w*|repeats?)\s+(?:twice|again|separately|every\s+line|in\s+full)\b/i.test(text)) return false;
   if (/\b(?:count|include|keep)\s+(?:every|all|each)\b/i.test(text) && !ONCE_CUE.test(text)) return false;
-  // The bare dedup* branch requires an AFFIRMATIVE request — an imperative at
-  // the start of a clause/line (optionally "please" or "can/could/would you"),
-  // never a bare mention ("Should I deduplicate...?", questions, or prose).
-  if (/^[ \t]*(?:please[ \t]+)?(?:(?:can|could|would)[ \t]+you[ \t]+)?(?:de-?duplicat\w*|dedup\w*)\b/im.test(text)) return true;
+  // Review #20786: base imperative ONLY — `deduplicate`/`dedupe` with a word
+  // boundary right after `e`, never `\w*` (which also matched the gerund
+  // "Deduplicating…" and the participle "Deduplicated…"). The verb may open any
+  // sentence or clause (after `.`, `;`, `:`, newline), optionally prefixed by
+  // "please" and/or "can/could/would you" ("Could you please …" included), or
+  // follow an explicit imperative sum request joined by "and" ("Total these
+  // invoices and deduplicate them"). Clauses are segments of one line before the
+  // invoice rows begin.
+  const DEDUPE_BASE = "(?:de-?duplicat(?:e)|dedupe)";
+  const IMPERATIVE_DEDUPE = new RegExp(`^[ \\t]*(?:please[ \\t]+)?(?:(?:can|could|would)[ \\t]+you[ \\t]+(?:please[ \\t]+)?)?${DEDUPE_BASE}\\b`, "i");
+  const SUM_IMPERATIVE = /^[ \t]*(?:please[ \t]+)?(?:total|sum|count|add(?:[ \t]+up)?|tally)\b/i;
+  // Only the owner's instruction text (before the first invoice row) counts as
+  // the ask; invoice lines themselves never begin with "deduplicate" here.
+  const instructionLines: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (parseInvoiceRowsChecked(line).rows.length > 0) break;
+    instructionLines.push(line);
+  }
+  for (const seg of instructionLines.join("\n").split(/[.!?;:\n]+/)) {
+    if (!seg.trim()) continue;
+    if (IMPERATIVE_DEDUPE.test(seg)) return true;
+    // Coordinated imperative after an affirmative sum verb:
+    // "Please total these invoices and deduplicate them"
+    for (const part of seg.split(/\s+and\s+/i)) {
+      if (IMPERATIVE_DEDUPE.test(part)) {
+        const beforeIdx = seg.indexOf(part);
+        const before = beforeIdx > 0 ? seg.slice(0, beforeIdx) : "";
+        if (SUM_IMPERATIVE.test(before) || IMPERATIVE_DEDUPE.test(seg)) return true;
+      }
+    }
+  }
+  // The repeated-invoices-only-once branch uses the same affirmative-only rule:
+  // an explicit once-count ask in an imperative statement, never a musing
+  // question ("Should I count duplicate invoices only once?").
+  if (/\b(?:should|shall)\s+(?:i|we)\b/i.test(text)) return false;
   return REPEAT_CUE.test(text) && ONCE_CUE.test(text) && SUM_VERB.test(text);
 }
 
