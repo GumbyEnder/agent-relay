@@ -113,7 +113,9 @@ if (!existsSync(APP)) {
     const code = readFileSync(server, "utf8");
     check("the server bundle is this build (not a stale .output)", code.length > 500_000, `${Math.round(code.length / 1024)} KB`);
     // Feature markers: each one is a route the packaged app must actually contain.
-    check("the recipe catalog client is present", code.includes("BZ_CATALOG_URL"));
+    // Routes come from src/lib/private/recipes.nitro.ts (vite.config.ts wires /api/recipes
+    // and /api/recipes/** to it); the old BZ_CATALOG_URL external-catalog client is not routed.
+    check("the private recipe routes are present", code.includes("/api/recipes/derive") && code.includes("/api/recipes/upload"));
     check("managed search routing is present", code.includes("BZ_SEARCH_GATEWAY_URL"));
     check("the managed-expiry refusal is present", code.includes("BZ_MANAGED_EXPIRED"));
   }
