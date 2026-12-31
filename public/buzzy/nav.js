@@ -101,6 +101,13 @@
         message: String((ev && ev.message) || "script error").slice(0, 500),
         source: ev && ev.filename ? ev.filename + ":" + (ev.lineno || 0) : location.pathname,
       }, MAX);
+      // Analytics copy: fixed category + error constructor name only. Never
+      // send message text — parse/runtime messages can echo user content
+      // (e.g. JSON.parse errors include the offending input).
+      if (window.bzTrack) window.bzTrack("js_error", {
+        name: String((ev && ev.error && ev.error.name) || "Error").slice(0, 60),
+        page: location.pathname,
+      });
     });
     window.addEventListener("unhandledrejection", function (ev) {
       var r = ev && ev.reason;
@@ -582,7 +589,8 @@
       "html.bz-kb .bz-chrome-head{display:none!important}",
       "html.bz-has-head .bz-brandrow .bz-brand img{width:44px;height:44px;border-radius:10px;object-fit:contain}",
       "html.bz-has-head .bz-brandrow .bz-brand strong{font-size:1.1rem;font-weight:800;letter-spacing:.01em}",
-      "html.bz-has-head #bzMicLive{display:none!important}",
+      // Once the board is open the button sits on it and scrolls off with it: then the pill shows (bz-talk-away, micPill).
+      "html.bz-has-head:not(.bz-talk-away) #bzMicLive{display:none!important}",
       // A phone on Orchestrate: the website's bar is ~515px tall at 360px wide (the
       // composer 183 + search 68 + the places row 224) and CR-14 pins it. Pinned, it
       // left 142px of an 800px screen for the editor — the toolbar began at y=658 and
@@ -802,6 +810,13 @@
       // The LIST decides, not the markup it inherited.
       if (l.blank) { a.target = "_blank"; a.rel = "noopener"; }
       else { a.removeAttribute("target"); a.removeAttribute("rel"); }
+      // Attach once: this loop re-runs after every soft navigation.
+      if (!a._bzNavTracked) {
+        a._bzNavTracked = true;
+        a.addEventListener("click", function () {
+          if (window.bzTrack) window.bzTrack("nav_click", { to: l.id, more: !!l.more });
+        });
+      }
       ordered.push(a);
     });
     // Main places in the row; the rest in one "More" menu (idempotent: this runs
@@ -2552,15 +2567,33 @@
     cut.setAttribute("aria-label", "Interrupt BeeZilla and speak");
     stop.setAttribute("aria-label", "Stop listening");
     function engine() { return window.BeeZillaVoice || null; }
+    // An open microphone is never without a sign and a Stop: watch whether Talk's button is still on screen
+    // (under the pinned name bar counts as gone).
+    var watched = false;
+    function watchTalk() {
+      var button = !watched && window.IntersectionObserver && document.getElementById("micBtn");
+      if (!button) return;
+      watched = true;
+      new IntersectionObserver(function (seen) {
+        document.documentElement.classList.toggle("bz-talk-away", !seen[seen.length - 1].isIntersecting);
+      }, { rootMargin: "-64px 0px 0px 0px" }).observe(button);
+    }
     function paint(st) {
+      watchTalk();
       st = st || (engine() && engine().state ? engine().state() : null);
       var on = !!(st && st.mic);
       var armed = !on && !!(st && st.armed);
       var speaking = on && !!(st && st.speaking);
       live.hidden = !(on || armed);
       live.classList.toggle("paused", armed);
-      label.textContent = speaking ? "BeeZilla is talking" : on ? "Listening" : "Mic paused";
-      live.title = speaking
+      // Live voice hears you while BeeZilla talks; muted, it hears nobody.
+      var muted = on && st.live === "muted";
+      label.textContent = muted ? "Muted" : speaking ? "BeeZilla is talking" : on ? (st.live ? "Live" : "Listening") : "Mic paused";
+      live.title = muted
+        ? "Live voice is on and your microphone is muted. Stop ends it"
+        : speaking && st.live
+        ? "Talk over BeeZilla any time, or Interrupt. Stop ends live voice"
+        : speaking
         ? "Your mic is off while BeeZilla talks. Interrupt to speak now, or Stop to end"
         : on
           ? "BeeZilla can hear you on every page until you press Stop"
@@ -3587,25 +3620,53 @@
     t.style.top = Math.round(y) + "px";
     t.style.visibility = "";
   }
-  function start(el, wait) {
-    if (owner === el) return;
-    hide();
-    owner = el;
-    take(el);
-    timer = setTimeout(function () { if (owner === el) place(el); }, wait);
-  }
-
   // Has a real user action happened this page load? Phantom focus on load (focus restoration,
   // or a script focus call) must not open a tooltip; a keypress or tap always precedes real focus.
   var userActed = false;
   function markActed() { userActed = true; }
   var narrow = window.matchMedia("(max-width: 700px)"); // the phone breakpoint agents.js uses
+  // A tooltip is a hovering-pointer affordance. A touch screen has no hover state to enter,
+  // and a narrow viewport is a phone: on either, the pointerover around a load or a tap is
+  // never a real hover (QA, msg 18811).
+  var hoverCapable = window.matchMedia("(hover: hover)");
+  // Real pointer displacement this load. Chrome also fires a phantom pointerover at load —
+  // the page rendering under a stationary cursor — with movement 0 and no pointermove behind
+  // it (probe-bztip-phantom.mjs). A real hover gesture always moves the pointer, so the
+  // show-time gate in start() tells the two apart; it runs after the delay, so a boundary
+  // pointerover that lands ahead of its own pointermove still gets its tooltip.
+  var pointerMoved = false;
+  var lastMoveX = null, lastMoveY = null;
+  document.addEventListener("pointermove", function (e) {
+    if (pointerMoved) return;
+    if (e.movementX || e.movementY) { pointerMoved = true; return; }
+    // movementX/Y is not populated everywhere; displacement between moves is.
+    if (lastMoveX !== null && (e.clientX !== lastMoveX || e.clientY !== lastMoveY)) pointerMoved = true;
+    lastMoveX = e.clientX; lastMoveY = e.clientY;
+  }, { capture: true, passive: true });
   document.addEventListener("keydown", markActed, true);
   document.addEventListener("pointerdown", markActed, true);
   document.addEventListener("touchstart", markActed, { capture: true, passive: true });
 
+  function start(el, wait) {
+    if (owner === el) return;
+    hide();
+    owner = el;
+    take(el);
+    timer = setTimeout(function () {
+      if (owner !== el) return;
+      // Phantom-pointer gate (QA, msg 18811): by show time a real hover has moved the
+      // pointer and a keyboard arrival has set userActed. A load-time phantom has
+      // neither — give the title back and show nothing.
+      if (!userActed && !pointerMoved) { hide(); return; }
+      place(el);
+    }, wait);
+  }
+
   document.addEventListener("pointerover", function (e) {
     if (e.pointerType && e.pointerType !== "mouse") return;
+    // Phones and touch screens get no pointer tooltip (QA, msg 18811): the pointerover
+    // there is a tap's pre-event or a load-time phantom, never a hover.
+    if (narrow.matches || !hoverCapable.matches) return;
     var el = holder(e.target);
     if (!el) { if (owner && !owner.contains(e.target)) hide(); return; }
     start(el, 380);

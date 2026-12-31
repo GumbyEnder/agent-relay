@@ -38,6 +38,10 @@ const cases = [
   ["beezill", "BeeZilla"],
   ["Beezill, can you draft that?", "BeeZilla, can you draft that?"],
   ["I said beezill twice.", "I said BeeZilla twice."],
+  // The M-06 daily-run mishearing (2026-12-28): trailing -ic.
+  ["Beezillic", "BeeZilla"],
+  ["beezillic", "BeeZilla"],
+  ["Tell me in one sentence what Beezillic can do for a small bakery.", "Tell me in one sentence what BeeZilla can do for a small bakery."],
   // What already worked, still works.
   ["Bezilla", "BeeZilla"],
   ["bee zilla", "BeeZilla"],
@@ -52,7 +56,7 @@ for (const [input, want] of cases) {
 }
 
 // The boundary still holds: no repair inside a longer word.
-for (const kept of ["a zillion things", "Brazilian", "gorilla", "vanilla"]) {
+for (const kept of ["a zillion things", "Brazilian", "gorilla", "vanilla", "Beezilliant", "Beezillica", "Beezillary"]) {
   const got = brandName(kept);
   check(`brandName(${JSON.stringify(kept)}) leaves it alone`, got === kept, `got ${JSON.stringify(got)}`);
 }

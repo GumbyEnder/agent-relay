@@ -14,6 +14,8 @@
  *
  * Run: `npx tsx scripts/test-surface-routing.ts` (wired into `test:ci`).
  */
+import { existsSync, readFileSync } from "node:fs";
+
 import { CONSUMER_ORIGIN, consumerHosts, consumerOriginFromEnv, isConsumerHost } from "../src/lib/product-hosts";
 import {
   decideSurface,
@@ -26,7 +28,8 @@ import {
 // The consumer host is whatever the module says it is — a test that repeats the
 // hostname string can stay green while the product moved to another host, which
 // is exactly how a host migration ships broken. The legacy apex is here as a
-// negative case: `beezilla.net` is a marketing page now.
+// negative case: `beezilla.net` is the marketing address, and `/` there is the
+// picture page.
 const CONSUMER = new URL(CONSUMER_ORIGIN).hostname;
 const LEGACY_APEX = "beezilla.net";
 const CONSOLE = "app.devboards.ai";
@@ -56,6 +59,7 @@ function decision(c: Case): string {
   };
   const d = decideSurface(input);
   if (d.kind === "allow") return "allow";
+  if (d.kind === "front-page") return "front-page";
   if (d.kind === "redirect") return `${d.status} ${d.to}`;
   return `${d.status} deny`;
 }
@@ -94,13 +98,16 @@ const cases: Case[] = [
   { name: "buzzy service · agent key refused", surface: "buzzy", host: RAILWAY, path: "/api/agent/keys", want: "404 deny" },
   { name: "buzzy service · consumer host still wins", surface: "buzzy", host: CONSUMER, path: "/buzzy/talk", want: "allow" },
   { name: "buzzy service · consumer host front door", surface: "buzzy", host: CONSUMER, path: "/", want: "302 /buzzy/talk" },
-  // The apex is the marketing service since the 2026-12-09 split. A request for it
-  // that still reaches this service is stale DNS, and the safe answer is the front
-  // door it always gave: `/` → /buzzy/talk (review, room 14771 §1 — a 404 during DNS
-  // propagation is a broken link, not a safety property). BZ_CONSUMER_HOSTS can drop
-  // the apex once the marketing service owns it.
+  // The apex is the marketing address since the 2026-12-09 split. Until the domain
+  // moves to the static service, a request for it reaches this one: its pages keep
+  // working, and `/` is the front page with the pictures (owner, 21 and 24 December).
   { name: "buzzy service · legacy apex serves paths (stale DNS grace)", surface: "buzzy", host: LEGACY_APEX, path: "/buzzy/talk", want: "allow" },
-  { name: "buzzy service · legacy apex front door", surface: "buzzy", host: LEGACY_APEX, path: "/", want: "302 /buzzy/talk" },
+  { name: "buzzy service · apex front page", surface: "buzzy", host: LEGACY_APEX, path: "/", want: "front-page" },
+  { name: "all · apex front page", surface: "all", host: LEGACY_APEX, path: "/", want: "front-page" },
+  { name: "all · apex front page · HEAD", surface: "all", host: LEGACY_APEX, path: "/", method: "HEAD", want: "front-page" },
+  { name: "all · apex front page · with tracking words", surface: "all", host: LEGACY_APEX, path: "/?utm_source=x", want: "front-page" },
+  { name: "all · apex · POST / is not the front page", surface: "all", host: LEGACY_APEX, path: "/", method: "POST", want: "302 /buzzy/talk" },
+  { name: "all · apex · other paths still go to Talk", surface: "all", host: LEGACY_APEX, path: "/boards", want: "302 /buzzy/talk" },
 
   // ── console service (`BZ_SURFACE=console`) ─────────────────────────────────
   { name: "console service · board API", surface: "console", host: CONSOLE, path: "/api/agent/boards", want: "allow" },
@@ -180,6 +187,14 @@ for (const [env, want, name] of hostCases) {
   const ok = JSON.stringify(got) === JSON.stringify(want);
   if (!ok) failures += 1;
   console.log(`${ok ? "ok  " : "FAIL"} hosts ${name}${ok ? "" : `  — want ${want.join(",")}, got ${got.join(",")}`}`);
+}
+
+// The front page must not ask for a file that does not ship with it.
+const page = readFileSync(new URL("../public/front/beezilla.html", import.meta.url), "utf8");
+for (const file of new Set(page.match(/assets\/[A-Za-z0-9_./-]+/g) ?? [])) {
+  if (existsSync(new URL(`../public/${file}`, import.meta.url))) continue;
+  failures += 1;
+  console.log(`FAIL front page asks for a missing file: ${file}`);
 }
 
 console.log(

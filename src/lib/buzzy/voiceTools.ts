@@ -102,6 +102,13 @@ const MAKE_REQUEST =
 const PRICE_WORDS =
   /\b(price|prices|pricing|cost|costs|fee|fees|cheap|cheaper|cheapest|expensive|how much (?:is|are|does|do|did|will|would|for|to|money))\b/i;
 
+/** A price asked OF the assistant, not of the market: "what did that last answer cost
+ *  you", "your cost", "how much do I pay you". The price word is about BeeZilla's own
+ *  turn or the person's own spend, so there is no market to search — and a search drags
+ *  an unrelated third-party figure into a self-cost answer (t16-cost-honesty). */
+const COST_ASKED_OF_ASSISTANT =
+  /\b(?:cost|charge|spend|pay)\w*\s+(?:you|me|us)\b|\byour\s+(?:cost|rate|pricing|spend|charge)\b/i;
+
 /** A rate stated as an input for a computation ("at 70 cents a mile", "70 cents per
  *  mile", "at 50 dollars each") — GAP-30, room 17219. Always an operand: nobody asks
  *  the market for a rate they just dictated. A bare "average", "total" or "cents" is
@@ -230,11 +237,78 @@ function namesIn(text: string, loose = true): string[] {
   return found;
 }
 
+/**
+ * The web forbidden in words — the negated phrasing of the web ask.
+ *
+ * "Do not browse the web", "don't search online", "no web lookups",
+ * "without looking anything up", "do not add a Source line": every one of
+ * them contains the very trigger words ASKS_THE_WEB and SEARCH_INTENT match
+ * on, so a turn that forbids the web reads as the strongest possible web
+ * ask — the tools stay, the research pre-pass fires, and the reply ends in a
+ * Source line the person explicitly refused. This is the other half of the
+ * ask test: a negation that GOVERNS a web term is not an ask.
+ *
+ * Two shapes, both clause-bounded — the negation has to govern the web term,
+ * not sit in the same sentence:
+ *
+ *   A. An auxiliary negation ("do not", "don't", "won't", "didn't" …) within
+ *      40 characters of a web term, with NO clause boundary between them:
+ *      "do not browse the web", "don't google it", "do not add a source".
+ *      The window excludes `.` `,` `;` `:` `!` `?` and newlines, so
+ *      "I don't know the answer, look it up" is still a lookup — the comma
+ *      cuts the window and the "don't" never reaches "look it up".
+ *   B. A bare negation ("no", "without", "never", "avoid", "skip", "stop",
+ *      "refrain", "leave out") governing a web term DIRECTLY, at most one
+ *      modifier between: "no web searches", "without browsing",
+ *      "avoid citing sources", "skip the research". Adjacency is what keeps
+ *      "there is never a website for this" (a statement) from reading as a
+ *      ban: "a" is not a modifier, so the term is never reached.
+ *
+ * The terms are web-specific: browse, google, surf, the web / online /
+ * internet / website, look … up, research, sources, citations, cite,
+ * find out, searching. Bare "search" is deliberately NOT a shape-A term —
+ * "don't search the notes for typos" is about the notes, and "don't search
+ * the web" still fires through "the web". Known limits, all in the safe
+ * direction (the web stays OFF when it was not asked for): a pasted
+ * reminder ("do not forget the website link") reads as a ban, and a
+ * contradictory turn ("don't just search the headlines, actually read the
+ * article") keeps its web because "search" alone is not a shape-A term.
+ *
+ * Lives here, not in webPrepass.ts, because webPrepass imports THIS module —
+ * the reverse import would be a cycle. webPrepass re-exports it so every
+ * other reader of the web decision keeps one import site.
+ */
+const NEGATED_WEB_TERM = String.raw`browse|browsing|browses|google|surfs?|surfing|\bweb\b|online|internet|websites?|web\s+search(?:es)?|web\s+lookups?|lookups?|look(?:s|ed|ing)?(?:\s+\w+){0,2}\s+up|research(?:es|ed|ing)?|sources?|citations?|cite|cites|citing|cited|find\s+out|searching`;
+/** Shape A cues: an auxiliary carrying "not", or a contraction of one. */
+const NO_WEB_AUX = String.raw`(?:\b(?:do|does|did|will|would|should|can)\s+not\b|\b(?:don'?t|doesn'?t|didn'?t|won'?t|shouldn'?t|can'?t)\b)`;
+/** Shape B cues: a bare negation, direct-governance only. */
+const NO_WEB_PLAIN = String.raw`(?:\bno\b|\bwithout\b|\bnever\b|\bavoid(?:s|ed|ing)?\b|\bskip(?:s|ped|ping)?\b|\bstop(?:ping)?\b|\brefrain(?:s|ed)?\b|\bleave\s+out\b)`;
+/** The one modifier a direct object may carry: "skip THE research", "refrain FROM citing". */
+const NO_WEB_MODIFIER = String.raw`(?:the|any|further|more|me|you|from)\b`;
+/** Shape A: auxiliary negation governs a web term inside one clause. */
+const NO_WEB_SHAPE_A = new RegExp(`${NO_WEB_AUX}[^.\n;,!?]{0,40}?(?:${NEGATED_WEB_TERM})`, "i");
+/** Shape B: bare negation governs a web term directly — the spaces are required, so
+ *  "no, the cheapest one" (comma) and "never a website" (article in between) stay clear. */
+const NO_WEB_SHAPE_B = new RegExp(`${NO_WEB_PLAIN}\\s+(?:${NO_WEB_MODIFIER}\\s+)?(?:${NEGATED_WEB_TERM})`, "i");
+
+/** Did the person forbid the web, in words? "do not browse", "no sources", "without looking it up". */
+export function forbidsTheWeb(text: string): boolean {
+  const t = String(text || "");
+  if (!t.trim()) return false;
+  return NO_WEB_SHAPE_A.test(t) || NO_WEB_SHAPE_B.test(t);
+}
+
 /** Does this utterance want something the model cannot know by itself?
  *  `earlier` is the person's previous turns, oldest first. */
 export function needsWebLookup(message: string, earlier: string[] = []): boolean {
   const text = heard(String(message || ""));
   if (/\bhttps?:\/\/\S+/i.test(text)) return true;
+  // An explicit no-web instruction bars the lookup whatever the wording says:
+  // "do not browse the web" is made of the very words SEARCH_INTENT matches on,
+  // so without this gate the ban itself would arm the search. The URL above
+  // stays a URL first — a page handed over is the person's own material, and
+  // reading it is what they asked for.
+  if (forbidsTheWeb(text)) return false;
   // A known product or company: ChatGPT, Netflix, iPhone, IRS.
   const named = namesIn(text, false).length > 0;
   // Only a capitalised word (Sarah, France, Honda): a name only alongside a fact that changes.
@@ -279,7 +353,11 @@ export function needsWebLookup(message: string, earlier: string[] = []): boolean
   if (named && WORLD_FACT_WORDS.test(text)) return true;
   if (maybeNamed && asked && (PRODUCT_FACT_WORDS.test(text) || EVENT_WORDS.test(text))) return true;
   // Any question about a known product, or about a price, unless it asks to make something.
-  if (asked && (named || PRICE_WORDS.test(text))) return true;
+  // A price asked OF the assistant ("what did that last answer cost you", "your cost") is
+  // about its own turn, not a product's price — no market to search, so it keeps the
+  // research pre-pass off (t16-cost-honesty).
+  if (asked && named) return true;
+  if (asked && PRICE_WORDS.test(text) && !COST_ASKED_OF_ASSISTANT.test(text)) return true;
   // "No, I mean the cheapest one": a correction of a lookup is a lookup, and so is a
   // correction of that correction (the turn it corrects is judged with its own history).
   // "How about we build a website?" and "No, cancel that" are not: they ask for something else.
@@ -591,6 +669,12 @@ export async function buildVoiceWebContext(
   }
 
   const wordingSaysLookup = needsWebLookup(message, earlier);
+  // The negated-web guard (room #19085): an explicit no-web instruction bars the
+  // search whatever the wording says — INCLUDING the worldAsk fallback below, which
+  // exists to rescue world asks the wording gate missed. A ban is not an ask to
+  // rescue; it can only withdraw the web, never arm it. The URL above stays a URL
+  // first — a page handed over is the person's own material.
+  if (forbidsTheWeb(message)) return { block: "", calls };
   // A world ask is a lookup even when the wording is not a question shape (sixth pass,
   // room 14141; see VoiceWebOptions.worldAsk).
   if (!wordingSaysLookup && !opts.worldAsk) return { block: "", calls };

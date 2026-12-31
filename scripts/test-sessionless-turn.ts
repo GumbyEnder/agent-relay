@@ -100,10 +100,11 @@ check(
   (src.match(/\$\{sessionId\}/g) || []).length === 0,
   "no SQL anywhere in server.ts still binds the raw destructured sessionId",
 );
-// Four: the "which picture?" answer for a 3D model returns early too (BZ044).
+// Five: the "which picture?" answer for a 3D model returns early too (BZ044), and so does a count out loud (onBeat.ts).
+// A job passed down to its own board (passDown.ts) answers here and returns too.
 check(
-  (body.match(/touchSession\(sql, turnSessionId, userId\)/g) || []).length === 4,
-  "all four touchSession sites bind the local",
+  (body.match(/touchSession\(sql, turnSessionId, userId\)/g) || []).length === 6,
+  "all six touchSession sites bind the local",
 );
 check(
   body.includes("maybeSummarizeSession(sql, turnSessionId, userId)"),
@@ -124,10 +125,16 @@ check(
 // provider refused. All three are the turn that minted, so all three must carry the
 // id and do; nothing in the merged loop drops one. The count is 10 because the turn
 // grew three honest exits, not because the pin was loosened. BZ044 adds one more
-// honest exit, the "which picture?" answer for a 3D model: 11.
+// honest exit, the "which picture?" answer for a 3D model: 11. Live voice makes it 12: a
+// reply the person talked over ends the turn there, and carries the id too. A count out loud (onBeat.ts)
+// is answered without an AI, or stopped before it begins: 14. Passing a job down to its own
+// board (passDown.ts) is one more: 15. The provider spend-limit exit from abbe090a keeps the
+// person's typed text and carries the id too: 16. The h01b citation-only
+// backstop adds the 17th honest exit: a turn that gathered sources but could
+// only return a citation fails here, and the minted id rides along.
 check(
-  (body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length === 11,
-  "all 11 early returns after the mint carry the sessionId",
+  (body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length === 17,
+  "all 17 early returns after the mint carry the sessionId",
   String((body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length),
 );
 check(

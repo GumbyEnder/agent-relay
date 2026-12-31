@@ -340,3 +340,38 @@ export function captureInterviewAnswer(
   if (typeof now === "string" && now.trim()) return { askedId, value: null };
   return { askedId, value: value.slice(0, 300) };
 }
+/**
+ * Apply a model-extracted value into a discovery slot. A form-entered tag marks
+ * the ORIGINAL form-entered value, never whatever the extractor later writes
+ * into that slot (#20641 H-23). When an extracted value lands on a slot that
+ * still carries a form tag, the tag is removed from BOTH the live set and the
+ * `revokedFormTags` set (so persistJourneyData also removes it from persisted
+ * data.discovery_form instead of letting a stale tag re-trust the replaced
+ * value on later turns).
+ */
+export function applyExtractedDiscoveryValue(opts: {
+  slotId: string;
+  value: string;
+  discoveryValues: Record<string, string>;
+  formTags: Set<string>;
+  revokedFormTags?: Set<string>;
+}): void {
+  const { slotId, value, discoveryValues, formTags, revokedFormTags } = opts;
+  if (formTags.has(slotId)) {
+    formTags.delete(slotId);
+    revokedFormTags?.add(slotId);
+  }
+  discoveryValues[slotId] = value;
+}
+
+/** Persisted discovery_form ids minus those revoked by an extractor replacement. */
+export function withoutRevokedDiscoveryFormTags(
+  persistedFormTags: Iterable<string>,
+  revokedFormTags: ReadonlySet<string>,
+): string[] {
+  const out: string[] = [];
+  for (const id of persistedFormTags) {
+    if (!revokedFormTags.has(id) && !out.includes(id)) out.push(id);
+  }
+  return out;
+}

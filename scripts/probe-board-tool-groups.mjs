@@ -607,11 +607,13 @@ const cardAfter = await page.locator(".wb-card.wb-drawing").boundingBox();
 check("a drag on it draws a line, and the drawing stays where it is", inked > 100 && cardAfter && Math.abs(cardAfter.x - cardBefore.x) <= 1 && Math.abs(cardAfter.y - cardBefore.y) <= 1,
   JSON.stringify({ inked, cardBefore, cardAfter }));
 await page.locator('.wb-sk-tool[data-sk="ellipse"]').click();
-const stOf = (q) => page.evaluate((s) => { const b = document.querySelector(s), c = getComputedStyle(b); return { fill: c.backgroundImage, edge: c.borderTopColor, edgeW: c.borderTopWidth, on: b.classList.contains("on") }; }, q);
+// Main buttons are filled flat in the accent since 24 December 2026.
+const accent = () => page.evaluate(() => { const i = document.createElement("i"); i.style.color = "var(--bz-accent)"; document.body.appendChild(i); const c = getComputedStyle(i).color; i.remove(); return c; });
+const stOf = (q) => page.evaluate((s) => { const b = document.querySelector(s), c = getComputedStyle(b); return { fill: c.backgroundColor, edge: c.borderTopColor, edgeW: c.borderTopWidth, on: b.classList.contains("on") }; }, q);
 const noEdge = (x) => /rgba\(0, 0, 0, 0\)|transparent/.test(x.edge) || x.edgeW === "0px";
-const filled = await page.evaluate(() => getComputedStyle(document.querySelector(".wb-tool.on")).backgroundImage);
+const filled = await page.evaluate(() => getComputedStyle(document.querySelector(".wb-tool.on")).backgroundColor);
 const chosen = await stOf('.wb-sk-tool[data-sk="ellipse"]');
-check("the chosen tool (Ellipse) is filled like a main button, with no edge line to be cut off", chosen.on && noEdge(chosen) && /gradient/.test(chosen.fill) && chosen.fill === filled, JSON.stringify({ chosen, filled }));
+check("the chosen tool (Ellipse) is filled like a main button, with no edge line to be cut off", chosen.on && noEdge(chosen) && chosen.fill === (await accent()) && chosen.fill === filled, JSON.stringify({ chosen, filled }));
 // Pointed at, one by one: Talk's page-wide button:hover gave each a thin yellow edge, cut off at
 // the hexagon's points.
 const edged = [];

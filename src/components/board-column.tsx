@@ -50,6 +50,7 @@ export function BoardColumn({
    */
   hint?: string;
 }) {
+  const [doneLimit, setDoneLimit] = useState(20);
   const meta = COLUMNS.find((c) => c.id === columnId)!;
   const agentMap = Object.fromEntries(agents.map((a) => [a.id, a]));
   const [menuOpen, setMenuOpen] = useState(false);
@@ -121,7 +122,7 @@ export function BoardColumn({
   return (
     <section
       className={cn(
-        "flex w-[min(86vw,280px)] shrink-0 flex-col rounded-[var(--radius-lg)] bg-bg/40 transition-shadow sm:w-[280px]",
+        "flex min-h-0 w-[min(86vw,280px)] shrink-0 flex-col overflow-hidden rounded-[var(--radius-lg)] bg-bg/40 transition-shadow sm:w-[280px]",
         dragOver && "ring-2 ring-[var(--color-status-ready)] bg-[color-mix(in_oklab,var(--color-status-ready)_8%,transparent)]",
       )}
       onDragOver={(e) => {
@@ -214,9 +215,7 @@ export function BoardColumn({
                 className="flex w-full px-3 py-1.5 text-left text-xs text-fg hover:bg-bg-subtle"
                 onClick={() => {
                   setMenuOpen(false);
-                  document
-                    .querySelector<HTMLInputElement>("input[placeholder^='Search']")
-                    ?.focus();
+                  window.dispatchEvent(new CustomEvent("ar:open-command-palette"));
                 }}
               >
                 Focus search
@@ -229,24 +228,12 @@ export function BoardColumn({
         </div>
       </header>
 
-      {columnId === "review" && onAcceptAllReview && missions.length > 0 && (
-        <div className="mb-2 px-1">
-          <button
-            type="button"
-            onClick={onAcceptAllReview}
-            className="w-full rounded-[var(--radius-sm)] border border-[color-mix(in_oklab,var(--color-status-ready)_40%,transparent)] bg-[color-mix(in_oklab,var(--color-status-ready)_12%,transparent)] px-2 py-1.5 text-[11px] font-semibold text-[var(--color-status-ready)] hover:bg-[color-mix(in_oklab,var(--color-status-ready)_20%,transparent)]"
-          >
-            Accept all {missions.length} in Review → Done
-          </button>
-        </div>
-      )}
-
       <div
         className={cn(
-          "flex min-h-[120px] flex-1 flex-col gap-2 overflow-y-auto px-1 pb-3 scrollbar-thin",
+          "flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-1 pb-3 scrollbar-thin",
         )}
       >
-        {missions.map((m) => (
+        {(columnId === "done" ? missions.slice(0, doneLimit) : missions).map((m) => (
           <MissionCard
             key={m.id}
             mission={m}
@@ -276,6 +263,15 @@ export function BoardColumn({
             }
           />
         ))}
+        {columnId === "done" && missions.length > doneLimit && (
+          <button
+            type="button"
+            className="mt-1 w-full rounded border border-border py-2 text-xs text-fg-muted hover:bg-bg-subtle"
+            onClick={() => setDoneLimit((n) => n + 20)}
+          >
+            Load more ({missions.length - doneLimit} more)
+          </button>
+        )}
         {missions.length === 0 && (
           <button
             type="button"

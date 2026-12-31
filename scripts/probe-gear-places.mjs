@@ -11,6 +11,9 @@
 //      gear's band (the last 66px of the viewport).
 // A regression in either one shows up here as a rect intersection, a shrunken
 // right-edge gap, or a head that reaches into the gear's band.
+//   3. The row is one line since 2026-12-23 (docs/decisions/a-down-arrow-for-more.md): what has no
+//      room stands under More. So no place may be lost between the two, and in the menu each one
+//      has to be pressable too, with the gear nowhere on it.
 //
 // usage: node scripts/probe-gear-places.mjs [origin]
 //   Signed-in pages need a session: set BZ_PROBE_COOKIE to a "name=value" session
@@ -26,7 +29,7 @@ const ORIGIN = (process.argv[2] || "http://127.0.0.1:8080").replace(/\/+$/, "");
 const MAIL_LOG = process.env.BZ_MAIL_LOG || ".data/outbound-mail.jsonl";
 const PAGES = (process.env.BZ_PROBE_PAGES || "talk,sketch,library,capabilities,options,recipes").split(",");
 // Real phone sizes, bars shown: 360x640, 390x664, 430x745. 1280 is the desktop guard:
-// the reserve is phone-only, and must not be needed there.
+// the row keeps the gear's column free there as well (places.css).
 const SIZES = [[360, 640], [390, 664], [430, 745], [1280, 900]];
 
 async function devSignIn() {
@@ -91,7 +94,8 @@ const measure = () => page.evaluate(() => {
   const head = document.querySelector("#bzHead");
   const dock = document.querySelector("#bzDock");
   const dockShown = !!dock && !dock.hidden && getComputedStyle(dock).display !== "none" && dock.getBoundingClientRect().width > 0;
-  const labels = [...document.querySelectorAll("#bzPlaces a")]
+  const places = [...document.querySelectorAll("#bzPlaces a")];
+  const labels = [...places, ...document.querySelectorAll("#bzPlaces .bz-places-more")]
     .filter((a) => getComputedStyle(a).display !== "none" && a.getBoundingClientRect().width > 0)
     .map((a) => ({ t: a.textContent.trim(), ...box(a) }));
   const d = dockShown ? box(dock) : null;
@@ -108,13 +112,13 @@ const measure = () => page.evaluate(() => {
       return { t: x.t, by: "off-screen", dock: false, inHead: !!(h && x.top < h.bottom) };
     }
     const el = document.elementFromPoint(cx, cy);
-    const a = el && el.closest && el.closest("#bzPlaces a");
+    const a = el && el.closest && el.closest("#bzPlaces a, #bzPlaces .bz-places-more");
     if (a && a.textContent.trim() === x.t) return null;
     return { t: x.t, by: el ? el.id || el.className || el.tagName : "nothing", dock: !!(el && el.closest && el.closest("#bzDock")), inHead: !!(h && x.top < h.bottom) };
   }).filter(Boolean);
   return {
     vw: innerWidth, vh: innerHeight, dw: document.documentElement.clientWidth,
-    n: labels.length, dock: d, head: h,
+    n: labels.length, inRow: labels.map((x) => x.t), all: places.map((a) => a.textContent.trim()), dock: d, head: h,
     maxRight: labels.length ? Math.max(...labels.map((x) => x.right)) : null,
     gap: d && labels.length ? +(d.left - Math.max(...labels.map((x) => x.right))).toFixed(1) : null,
     cap: cs ? cs.maxHeight : null, overflowY: cs ? cs.overflowY : null,
@@ -122,6 +126,21 @@ const measure = () => page.evaluate(() => {
     hits, covered,
   };
 });
+
+/** The places under More: opened the way a person does, each brought into view and asked what is on top of it. */
+async function underMore() {
+  const more = page.locator("#bzPlaces .bz-places-more");
+  if (!(await more.isVisible())) return [];
+  await more.click();
+  await page.waitForSelector(".bz-more-list > *");
+  const items = await page.evaluate(() => [...document.querySelectorAll(".bz-more-list > *")].map((x) => {
+    x.scrollIntoView({ block: "nearest" });
+    const r = x.getBoundingClientRect(), el = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    return { t: x.textContent.trim(), free: !!el && (el === x || x.contains(el)), by: el ? el.id || String(el.className) || el.tagName : "nothing" };
+  }));
+  await page.keyboard.press("Escape");
+  return items;
+}
 
 const rows = [];
 const failures = [];
@@ -142,7 +161,12 @@ for (const [w, h] of SIZES) {
     const fail = (m) => failures.push(`${w}x${h} ${p}: ${m}`);
     if (rest.dw !== w) fail(`viewport is ${rest.dw}px, not ${w}px`);
     if (!rest.dock) fail("no visible #bzDock (settings gear)");
-    if (rest.n !== 7) fail(`places row has ${rest.n} labels, expected 7`);
+    if (rest.all.length < 7) fail(`there are ${rest.all.length} places, expected 7 or more`);
+    const under = await underMore();
+    const lost = rest.all.filter((t) => !rest.inRow.includes(t) && !under.some((u) => u.t === t));
+    if (lost.length) fail(`neither in the row nor under More: ${lost.join(", ")}`);
+    const buried = under.filter((u) => !u.free).map((u) => `${u.t} (${u.by})`);
+    if (buried.length) fail(`can't be pressed under More: ${buried.join(", ")}`);
     if (rest.hits.length) fail(`gear rect overlaps: ${rest.hits.join(", ")}`);
     if (end.hits.length) fail(`gear rect overlaps after inner scroll: ${end.hits.join(", ")}`);
     const dockCovered = rest.covered.filter((c) => c.dock).map((c) => `${c.t} (${c.by})`);
@@ -159,8 +183,8 @@ for (const [w, h] of SIZES) {
       fail(`head bottom ${rh.bottom} reaches the gear band (vh-80 = ${rest.vh - 80})`);
     }
     if (w <= 640 && rh && rest.overflowY !== "auto") fail(`head overflow-y is ${rest.overflowY}, so a tall head has no inner scroll`);
-    rows.push({ size: `${w}x${h}`, page: p, labels: rest.n, gap: rest.gap, headBottom: rh ? rh.bottom : null, cap: rest.cap, hits: rest.hits.length, covered: rest.covered.filter((c) => c.dock).length });
-    console.log(`${w}x${h} ${p.padEnd(13)} labels ${rest.n}  gap ${String(rest.gap).padStart(6)}px  head.bottom ${rh ? rh.bottom : "-"}  cap ${rest.cap}  hits ${rest.hits.length}  covered ${rest.covered.filter((c) => c.dock).length}`);
+    rows.push({ size: `${w}x${h}`, page: p, labels: rest.n, under: under.length, gap: rest.gap, headBottom: rh ? rh.bottom : null, cap: rest.cap, hits: rest.hits.length, covered: rest.covered.filter((c) => c.dock).length });
+    console.log(`${w}x${h} ${p.padEnd(13)} labels ${rest.n} +${under.length} under More  gap ${String(rest.gap).padStart(6)}px  head.bottom ${rh ? rh.bottom : "-"}  cap ${rest.cap}  hits ${rest.hits.length}  covered ${rest.covered.filter((c) => c.dock).length}`);
   }
 }
 await browser.close();

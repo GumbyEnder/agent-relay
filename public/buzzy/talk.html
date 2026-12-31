@@ -1604,6 +1604,7 @@
   <link rel="stylesheet" href="/buzzy/oneboard.css" />
   <link rel="stylesheet" href="/buzzy/share.css" />
   <link rel="stylesheet" href="/buzzy/page-share.css" />
+  <link rel="stylesheet" href="/buzzy/places.css" />
 </head>
 <body>
   <header>
@@ -1702,6 +1703,11 @@
              read like an attached paper. The clip is "Attach a paper": a letter or invoice
              goes in the conversation, not on the board. -->
         <span class="talk-extras">
+          <!-- The second way to talk (decided 2026-12-23): Talk to BeeZilla is dictation, Live is a
+               conversation with the microphone open both ways (live-voice.js). -->
+          <button type="button" id="liveBtn" class="talk-icon talk-live" data-bz-icon="sound" aria-pressed="false" aria-label="Live voice"
+                  title="Live voice: a spoken conversation. Just talk, and talk over BeeZilla any time. A pause sends it.">
+          </button>
           <button type="button" id="paperToggle" class="paper-toggle talk-icon" data-bz-icon="clip" aria-expanded="false" aria-controls="paperDrop" aria-label="Attach a paper"
                   title="Attach a paper: read an invoice, letter, or photo. You can also drop it on this bar.">
           </button>
@@ -1838,12 +1844,11 @@
         </div>
         <div class="bz-results-grid" id="bzResultsGrid"></div>
       </div>
-      <!-- The website's menu: one row under the search, on every page (owner,
-           2026-11-20: "Inspiration, history, library, memory, experts, recipes. And then
-           sketch, music studio, what BeeZilla can do, honey… and then publish. All that
-           can just be available by default."). No More menu; the row wraps when it
-           needs to and never scrolls. The first six open here, under the row; the rest
-           are their own pages, which open under the same row. -->
+      <!-- The website's menu: one row under the search, on every page (decided
+           2026-11-20: every place is in sight without opening a menu), and since 2026-12-23 one line that
+           ends in More, because it had become too full. places.js measures the
+           row: the tabs, then Hive, then More, which holds the rest and whatever does
+           not fit. The tabs open here, under the row; the others are their own pages, which open under the same row. -->
       <div class="bz-tabrow" id="bzPlaces">
         <div class="bz-tabs" id="bzTabs" role="tablist" aria-label="Places">
           <!-- No baked `on`/aria-selected="true": this row is painted onto pages
@@ -1999,6 +2004,8 @@
   <script src="/buzzy/promise-check.js"></script>
   <script src="/buzzy/reply-markdown.js"></script>
   <script src="/buzzy/avatar.js"></script>
+  <script src="/buzzy/on-the-beat.js"></script>
+  <script src="/buzzy/live-voice.js"></script>
   <script src="/buzzy/sow-pdf.js"></script>
   <script>
     const QUESTIONS = [
@@ -2318,6 +2325,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function goAsk() {
+      if (window.bzTrack) window.bzTrack("flow_started", { mode: "guided" });
       const q = QUESTIONS[state.q];
       setPhase("Question " + (state.q + 1) + " of 8");
       document.getElementById("app").innerHTML =
@@ -2334,6 +2342,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function submitQ(skip) {
       const q = QUESTIONS[state.q];
       const val = skip ? q.def : (document.getElementById("ans").value.trim() || q.def);
+      if (window.bzTrack) window.bzTrack("interview_step", { n: state.q + 1, kind: skip ? "skip" : "answer" });
       if (skip) state.skipped[q.id] = true;
       state.answers[q.id] = val;
       const b = parseBudget(val);
@@ -2344,7 +2353,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         return;
       }
       state.q += 1;
-      if (state.q >= QUESTIONS.length) { buildDraft(); state.screen = "draft"; }
+      if (state.q >= QUESTIONS.length) {
+        if (window.bzTrack) window.bzTrack("interview_done", { questions: state.q, skipped: Object.keys(state.skipped).length });
+        buildDraft(); state.screen = "draft";
+      }
       render();
     }
 
@@ -2376,6 +2388,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function goDraft() {
+      if (window.bzTrack) window.bzTrack("draft_shown", { version: state.version });
       setPhase("Check this before anything starts");
       const notes = fairnessNotes().map((n) => "<li>" + n + "</li>").join("");
       const echo = state.problem
@@ -2408,6 +2421,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function approve() {
+      if (window.bzTrack) window.bzTrack("draft_approved", { version: state.version });
       state.events.push({ type: "approval", gate: "first_ticket_cut", version: "v" + state.version, at: Date.now(), missions: [] });
       state.approved = true;
       state.board = {
@@ -2422,6 +2436,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function runWork() {
+      if (window.bzTrack) window.bzTrack("job_started");
       const order = ["write", "fair", "format", "hand"];
       let i = 0;
       const tick = () => {
@@ -2447,6 +2462,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function move(from, to, title) {
+      if (window.bzTrack) window.bzTrack("card_moved", { from: from, to: to });
       state.board[from] = state.board[from].filter((c) => c.title !== title);
       state.board[to].push({ title: title });
     }
@@ -2492,6 +2508,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function goResult() {
+      if (window.bzTrack) window.bzTrack("deliverable_viewed");
       setPhase("Your documents are ready");
       document.getElementById("app").innerHTML =
         "<img class='mascot-lg' src='/buzzy/brand/revision6_expressions_12-content.png' alt='BeeZilla' />" +
@@ -2503,6 +2520,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         "<p class='muted'>Optional later: compare quotes against this document. Not this job.</p>" +
         "<div class='row'><button id='backjobs' class='secondary'>Back to your jobs</button></div>";
       document.getElementById("dl").onclick = () => {
+        if (window.bzTrack) window.bzTrack("document_downloaded", { format: "editable" });
         const blob = new Blob([draftDoc()], { type: "text/markdown" });
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
@@ -2510,6 +2528,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         a.click();
       };
       document.getElementById("dlpdf").onclick = () => {
+        if (window.bzTrack) window.bzTrack("document_downloaded", { format: "pdf" });
         const bytes = window.beezillaSowPdf(draftDoc());
         const blob = new Blob([bytes], { type: "application/pdf" });
         const a = document.createElement("a");
@@ -2553,6 +2572,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (oldThinking && oldThinking.parentNode) oldThinking.parentNode.removeChild(oldThinking);
       var oldStream = document.querySelector(".bubble.streaming");
       if (oldStream && oldStream.parentNode) oldStream.parentNode.removeChild(oldStream);
+      // Live voice goes on in the conversation now on screen, with nothing left of the last one.
+      if (typeof voice !== "undefined" && voice) { if (voice.beat) stopBeat(); voice.beatWas = null; }
+      if (typeof voice !== "undefined" && voice && voice.live) { voice.live.reset(); liveHost.cut(); }
     }
     let chatState = {
       jobId: null,
@@ -3556,6 +3578,18 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       window.BeeZillaShare.open({ docId: b.getAttribute("data-doc"), title: b.getAttribute("data-title"), returnFocus: b });
     });
 
+    // One delegated listener: a file card's Download (same-origin documents API
+    // link made by renderFileCard above). Format from the ?format= query.
+    document.addEventListener("click", function (e) {
+      try {
+        if (!window.bzTrack) return;
+        var a = e.target && e.target.closest ? e.target.closest('.file-card a[href*="/api/buzzy/documents/"]') : null;
+        if (!a) return;
+        var m = /[?&]format=([a-z0-9]+)/i.exec(a.getAttribute("href") || "");
+        window.bzTrack("document_downloaded", { format: m ? m[1] : "unknown", surface: "chat_card" });
+      } catch (_) {}
+    });
+
     // ── Bots talking to each other (agentTalk.ts) ────────────────────
     // Owner, 2026-11-30: "Make it so that bots can speak with one another, and that when they
     // do… you will see in the session. The two faces of a box that spoke to each other". When
@@ -4424,6 +4458,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // id instead: audio that belongs to the cut turn is dropped, and a new
       // turn always has a new id.
       cutTurn: -1, turnSeq: 0,
+      // Live voice (live-voice.js): the conversation in progress, its microphone, what it is
+      // doing, and the sound sources still to play, so a cut reply cannot end the next one.
+      live: null, liveMic: null, liveState: "off", liveCaption: "", held: false, heardTo: null, playingNow: new Set(),
+      // This turn's id, its reply so far, and whether all of the reply has arrived.
+      turnAttempt: null, turnText: "", turnWhole: false,
+      // Counting out loud in exact time (on-the-beat.js): the session that is on, and what the next
+      // turn is told about it or about the one before.
+      beat: null, beatWas: null, beatSays: "",
       // Which transcriber this session uses. "sr" = the browser's SpeechRecognition
       // (Chrome, and anything with a working speech service); "recorder" = record
       // locally and let the server transcribe (Firefox, Brave, blocked service).
@@ -4436,7 +4478,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // Rolling tail of mic audio kept while the stream is open (see preRoll*):
       // the head of a turn is spoken before we can possibly notice it.
       preRoll: null, lastPreRollMs: 0, lastPreRollSamples: 0, lastPreRollWhy: null, pendingPre: null, ringDead: false,
-      lastRingZero: null, lastHead: null, takeSeq: 0,
+      lastRingZero: null, lastRingPeak: null, lastHead: null, takeSeq: 0,
       // What the ring itself held at the moment of the take: how long it was and
       // its level every 250 ms. headMs alone cannot tell "the head was dropped"
       // from "the head was never in the signal", and that difference is a code
@@ -4605,7 +4647,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (st) st.textContent = "Audio blocked by the browser — tap the mic again";
         return false;
       }
-      if (ctx.state === "suspended") { try { ctx.resume(); } catch (_) {} }
+      // A reply held while the person talks over it (liveHost.hold) stays held.
+      // ("interrupted" is an iPhone's word for a sound it stopped by itself.)
+      if ((ctx.state === "suspended" || ctx.state === "interrupted") && !voice.held) { try { ctx.resume(); } catch (_) {} }
       var bytes;
       try { bytes = b64ToBytes(b64); } catch (_) { return false; }
       if (!bytes.length || bytes.length % 2) return false;
@@ -4627,14 +4671,21 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       voice.audioMs = (voice.audioMs || 0) + Math.round(buf.duration * 1000);
       voice.playEndAt = startAt + buf.duration;
       voice.active++;
-      if (!voice.speaking) {
+      if (voice.playingNow) voice.playingNow.add(src);
+      if (!voice.speaking || (voice.beat && !voice.beat.state().covered && !voice.beatLead)) {
         voice.speaking = true;
+        // Said in the middle of a count: that goes quiet meanwhile, and stays on its beat.
+        if (voice.beat) voice.beat.cover(true);
+        if (voice.live) voice.live.playing(true);
         // The barge grace is measured from here, not from arm time: a chunk can
         // be scheduled while the mic is still opening.
         voice.speakStartedAt = performance.now();
         setAvatarState("speaking");
         paintVoice();
         bargeArm();
+        // First scheduled chunk of this reply: the owner is about to HEAR the
+        // voice. Fires once per reply onset, not per pcm chunk.
+        if (window.bzTrack) window.bzTrack("voice_reply_played", { via_listen: !!listenPref() });
         // The mic stream may still be opening — the owner enabled Listen and
         // spoke immediately — and bargeArm no-ops without it, with nothing to
         // retry. Arm again the moment the stream lands, or that whole reply is
@@ -4646,6 +4697,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }
       startLevelLoop();
       src.onended = function () {
+        if (voice.playingNow) voice.playingNow.delete(src);
         voice.active = Math.max(0, voice.active - 1);
         if (!voice.active && !voice.sending) finishSpeaking();
       };
@@ -4653,6 +4705,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function finishSpeaking() {
+      // The opening line, or an answer in the middle, is over: the count is what speaks now.
+      if (voice.beat) {
+        voice.nextTime = 0;
+        voice.beatLead = false;
+        voice.beat.cover(false);
+        if (voice.live) voice.live.playing(false);
+        paintVoice();
+        return;
+      }
       voice.speaking = false;
       bargeDisarm();
       voice.nextTime = 0;
@@ -4661,7 +4722,120 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // whole session (ensureMic) this is a few milliseconds of work, and it is
       // the difference between hearing "hey, can you…" and "can you…".
       if (voice.mic) startListening();
+      if (voice.live) voice.live.playing(false);
       paintVoice();
+    }
+
+    // ── On the beat: BeeZilla counts out loud in exact time ───────────────
+    // The server sends its own voice saying each word, and on-the-beat.js puts every word on its second by
+    // the sound card's clock. While it counts, voice.speaking stays true: dictation waits, and Interrupt,
+    // Pause and Stop end it like any other speech. No number is ever written.
+    var BEAT_GAP = 0.9;   // seconds from the end of the opening line ("breathe all the way out") to the first count
+    function startBeat(set) {
+      // First only the words of its opening line, whose sound is on its way: heard back through the room, they are nobody's.
+      if (set && set.says) { voice.beatSays = set.says; return; }
+      voice.beatSays = "";
+      // BeeZilla heard that they are not well: what it says goes on, the count doesn't come back.
+      if (set && set.stop) { stopBeat(); return; }
+      if (set && set.failed) {
+        var sorry = "I can't count out loud right now. Please ask me again in a moment.";
+        chatState.messages.push({ role: "assistant", content: sorry });
+        renderChatMessages();
+        announceChatReply(sorry);
+        return;
+      }
+      var ctx = ensureAudio();
+      if (!ctx || !window.BeeZillaBeat || !set || !set.parts || !set.parts.length) return;
+      if (ctx.state !== "running" && !voice.held) { try { ctx.resume(); } catch (_) {} }
+      // Another pattern or another number of counts in the middle: the count goes over to it without a gap.
+      if (voice.beat && voice.beat.change(set)) return;
+      stopBeat();
+      // Asked in writing with the voice off, the opening line comes along with the words.
+      if (set.lead != null) playPcm(set.clips[set.lead].b64, null);
+      var first = set.clips[set.parts[0][0]];
+      var at = Math.max(ctx.currentTime + 0.15 + (first.at || 0) / 1000, voice.active ? voice.nextTime + BEAT_GAP : 0);
+      voice.beatLead = voice.active > 0;
+      voice.beat = window.BeeZillaBeat.create(set, { ctx: ctx, to: voice.analyser, at: at, ended: beatEnded });
+      voice.speaking = true;
+      voice.beatWas = null;
+      bargeDisarm();   // dictation's gate would take the first breath for an interruption
+      if (voice.live) voice.live.counting(true);
+      keepAwake();
+      // A browser that won't let this page make a sound: say so, instead of counting in silence.
+      var mine = voice.beat;
+      setTimeout(function () {
+        if (voice.beat !== mine || ctx.state === "running" || voice.held || document.hidden) return;
+        stopBeat();
+        stageNote("Your browser kept the sound off. Press Live or Talk to " + talkWho() + " once, then ask again.");
+      }, 2500);
+      setAvatarState("speaking");
+      startLevelLoop();
+      paintVoice();
+    }
+    function beatEnded(why, was) {
+      voice.beat = null;
+      voice.beatLead = false;
+      voice.beatWas = was;
+      was.at = performance.now();
+      was.until = was.at + 600000;   // "again" means this one for ten minutes
+      if (voice.live) voice.live.counting(false);
+      else letSleep();
+      // An answer is still being said: that one ends as answers do.
+      if (!voice.active) finishSpeaking();
+    }
+    function stopBeat() { if (voice.beat) voice.beat.stop(); }
+    /** Silence: the count, and whatever is being said before or over it. */
+    function stopAll() {
+      stopBeat();
+      if (voice.live) { liveHost.cut(); voice.live.playing(false); return; }
+      if (!voice.speaking) return;
+      voice.cutTurn = voice.turnSeq;
+      stopSpeaking();
+    }
+    /** What the next turn is told: the plan that is on, or the one that ended in the last ten minutes. */
+    function beatForTurn() {
+      var s = voice.beat ? voice.beat.state() : voice.beatWas;
+      if (!s || !s.plan || s.until < performance.now()) return undefined;
+      return { on: !!voice.beat, plan: s.plan, rounds: s.rounds, seconds: s.seconds, beat: s.beat };
+    }
+    /**
+     * Words said or written while it counts. Done here when they are about the count; "ask" and "care" are BeeZilla's
+     * to answer. `early`: they may go on, so only what no further word can change is done, and "wait" is for the end.
+     */
+    function beatCounted(text, early) {
+      var c = window.BeeZillaBeat.command(text), b = voice.beat;
+      // "Stop, stop!" and "please" go on for a moment after it has stopped.
+      if (!b) {
+        var more = (c.do === "stop" && !c.ask) || /^(?:(?:please|thanks|thank you|beezilla)\W*)+$/i.test(text);
+        return more && voice.beatWas && performance.now() - voice.beatWas.at < 4000 ? "" : "ask";
+      }
+      var s = b.state();
+      if (c.do === "ask" || (early && c.ask && c.do !== "stop")) return "ask";
+      if (early && (c.soft || /^(?:last|more|rounds|on)$/.test(c.do))) return "wait";
+      if (c.do === "care") { stopBeat(); return "care"; }
+      // "Two more minutes" is as many rounds as come nearest to it.
+      var rounds = c.minutes ? Math.max(1, Math.round(c.n * 60 / s.long)) : c.n;
+      if (c.do === "stop") { stopBeat(); announceChatReply("Stopped."); }
+      else if (c.do === "slower") b.pace(s.beat * 1.2);
+      else if (c.do === "faster") b.pace(s.beat / 1.2);
+      else if (c.do === "last") b.more(0);
+      else if (c.do === "more") b.more(rounds);
+      else if (c.do === "rounds") b.more(Math.max(0, rounds - s.rounds - 1));
+      else if (c.do === "on" && s.of !== null) b.more(null);
+      return c.ask ? "ask" : "";
+    }
+    var BEAT_DONE = { stop: "Stopped.", slower: "Slower, from the next part on.", faster: "Faster, from the next part on.", last: "This round is the last one.",
+      more: "Done. It goes on a little longer.", rounds: "Done. It ends when those are over.", on: "It goes on until you stop it." };
+    /** The same in writing: done at once, with nothing for BeeZilla to answer. */
+    function beatTyped(text) {
+      if (!voice.beat) return false;
+      var what = window.BeeZillaBeat.command(text).do, left = what === "nothing" || beatCounted(text);   // ("nice" in writing is said to BeeZilla)
+      if (!voice.beat) stopAll();
+      if (left) return false;
+      chatState.messages.push({ role: "user", content: text }, { role: "assistant", content: BEAT_DONE[what] });
+      renderChatMessages();
+      announceChatReply(BEAT_DONE[what]);
+      return true;
     }
 
     function voicePref() {
@@ -4675,6 +4849,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
     function saveListenPref(on) {
       try { localStorage.setItem(LISTEN_KEY, on ? "1" : "0"); } catch (_) {}
+      if (window.bzTrack) window.bzTrack("listen_mode_toggled", { on: !!on });
       // The tab title marker is written by the CHROME (nav.js micPill), not
       // here: it is the tab's state and it has to survive a soft hop, and a page
       // that writes it too would rename the Library tab "BeeZilla — Chat".
@@ -4692,19 +4867,24 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       try {
         if (window.BeeZillaVoiceChip) {
           window.BeeZillaVoiceChip.update({
-            mic: !!voice.mic, armed: !!voice.armed, speaking: !!voice.speaking, sending: !!voice.sending, asr: voice.asr,
+            mic: !!(voice.mic || voice.live), live: voice.live ? voice.liveState : "", armed: !!voice.armed, speaking: !!voice.speaking, sending: !!voice.sending, asr: voice.asr,
           });
         }
       } catch (_) {}
       var m = document.getElementById("micBtn");
       if (m) {
-        m.classList.toggle("on", voice.mic);
-        m.setAttribute("aria-pressed", voice.mic ? "true" : "false");
+        // In Live the same button mutes the microphone, and Live's own button ends it.
+        var muted = !!voice.live && voice.liveState === "muted";
+        var hears = voice.mic || (!!voice.live && !muted);
+        // Outside Live a count has no open microphone to say "stop" into: this button ends it.
+        var counts = !!voice.beat && !voice.live;
+        m.classList.toggle("on", hears || counts);
+        m.setAttribute("aria-pressed", hears || counts ? "true" : "false");
         // The button says what the next press does (owner, 2026-11-19): the first
         // press listens and the button becomes Pause; Pause keeps your words and it
         // becomes Continue; Continue listens again. Sending is the box's own act.
         var lab = m.querySelector(".tb-label");
-        var word = voice.mic ? "Pause" : voice.paused ? "Continue" : "Talk to " + talkWho();
+        var word = voice.live ? (muted ? "Unmute" : "Mute") : counts ? "Stop" : voice.mic ? "Pause" : voice.paused ? "Continue" : "Talk to " + talkWho();
         if (lab) lab.textContent = word;
         else m.textContent = voice.mic ? "\u23F8" : "\uD83C\uDFA4";
         m.classList.toggle("paused", !voice.mic && !!voice.paused);
@@ -4719,6 +4899,18 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           ? "Pause: " + talkWho() + " stops listening; your words stay in the box until you tap Send"
           : voice.paused ? "Continue talking to " + talkWho()
           : "Talk to " + talkWho() + ": it listens and your words collect in the box. Pausing only stops the listen — your words stay; tap Send when you're ready.";
+        if (counts) { m.setAttribute("aria-label", "Stop counting"); m.title = "Stop: " + talkWho() + " stops counting"; }
+        if (voice.live) {
+          m.setAttribute("aria-label", muted ? "Microphone off. Press to turn it back on" : "Microphone on. Press to mute it");
+          m.title = muted ? "Unmute: " + talkWho() + " hears you again" : "Mute: " + talkWho() + " stops hearing you, and Live stays on";
+        }
+      }
+      var lb = document.getElementById("liveBtn");
+      if (lb) {
+        lb.setAttribute("aria-pressed", voice.live ? "true" : "false");
+        lb.setAttribute("aria-label", voice.live ? "End live voice" : "Live voice with " + talkWho());
+        lb.title = voice.live ? "End live voice"
+          : "Live voice: a spoken conversation. Just talk, and talk over " + talkWho() + " any time. A pause sends it.";
       }
       var s = document.getElementById("voiceStatus");
       if (s) {
@@ -4735,7 +4927,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // voice.noteErr alone — gates the class: "Speaking — mic off…" and
         // "Working — …" can never show in red off the back of an old failure.
         var noteShown = !voice.speaking && !voice.progress && !!voice.note;
-        var msg = voice.speaking
+        var msg = voice.live
+          ? voice.note || LIVE_WORDS[voice.liveState] || ""
+          : voice.speaking
           ? "Speaking — mic off until I finish. (Tap the mic to cut me off.)"
           : voice.progress
             ? voice.progress
@@ -4754,27 +4948,33 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // `voice.replies` alone no longer counts — replies only exist inside a
       // session now, so a leftover preference cannot pop the panel open.
       var stage = document.getElementById("voiceStage");
-      var live = voice.mic || voice.armed || voice.speaking || voice.sending;
+      var live = voice.mic || voice.live || voice.armed || voice.speaking || voice.sending;
       if (stage) stage.classList.toggle("hidden", !live);
       // 'End voice' is an action on a live session, so it only exists while one
       // is live (owner, Nov 2026). A dead button on an idle page taught nothing.
       var endBtn = document.getElementById("voiceStageEnd");
-      if (endBtn) endBtn.classList.toggle("hidden", !(voice.mic || voice.armed || voice.speaking || voice.sending));
+      if (endBtn) endBtn.classList.toggle("hidden", !live);
       var st = document.getElementById("voiceStageState");
       if (st) {
         st.textContent = voice.speaking ? "Speaking" : voice.sending ? "Thinking" : voice.mic ? "Listening" : "Voice";
       }
       if (!voice.speaking) {
-        setAvatarState(voice.mic ? (voice.sending ? "thinking" : "listening") : "idle");
+        setAvatarState(voice.mic || voice.live ? (voice.sending ? "thinking" : "listening") : "idle");
       }
     }
 
-    function stopSpeaking() {
+    function stopSpeaking(keepBeat) {
       // Cut real audio (not just the browser's speech queue).
       voice.active = 0;
       voice.nextTime = 0;
       voice.speaking = false;
       bargeDisarm();
+      // What was still to play is really stopped: a source left to run out would count
+      // itself off the next reply and end it early.
+      if (voice.playingNow) {
+        voice.playingNow.forEach(function (src) { src.onended = null; try { src.stop(); } catch (_) {} });
+        voice.playingNow.clear();
+      }
       try {
         if (voice.gain && voice.ctx) {
           // Rebuild the chain so already-scheduled buffers stop immediately.
@@ -4784,6 +4984,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         }
       } catch (_) {}
       for (var i = 0; i < avatars.length; i++) avatars[i].setLevel(0);
+      // Only the reply over a count was cut: the count comes back by itself.
+      if (keepBeat && voice.beat) { voice.speaking = true; voice.beatLead = false; voice.beat.cover(false); }
+      else stopBeat();
       paintVoice();
     }
 
@@ -4852,10 +5055,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     // Mirror asr.ts for recognition without a usable clip, including CR-54's
-    // clipped "Beezill". Require the prefix and leave other domains alone.
+    // clipped "Beezill" and the M-06 daily-run mishearing "Beezillic".
+    // Require the prefix and leave other domains alone.
     function brandName(t) {
       return String(t || "").replace(
-        /(^|[^\p{L}\p{M}\p{N}_@./-])(?:bee?[ \t-]?(?:zilla?|zila)|bee?zella)([ \t]+dot[ \t]+net|[ \t]*\.net)?(?![\p{L}\p{M}\p{N}_@-]|[ \t]*\.[\p{L}\p{N}]|[ \t]+dot[ \t]+\p{L})/giu,
+        /(^|[^\p{L}\p{M}\p{N}_@./-])(?:bee?[ \t-]?(?:zilla?|zila|zilli?[ck]?)|bee?zella)([ \t]+dot[ \t]+net|[ \t]*\.net)?(?![\p{L}\p{M}\p{N}_@-]|[ \t]*\.[\p{L}\p{N}]|[ \t]+dot[ \t]+\p{L})/giu,
         function (_, before, domain) { return before + (domain ? "beezilla.net" : "BeeZilla"); }
       );
     }
@@ -5081,8 +5285,24 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         .then(function (res) { return res.ok ? res.json() : null; })
         .then(function (data) {
           r.liveBusy = false;
-          // Once this recording has ended, the final clip owns the field.
-          if (recState !== r || !data || !data.ok) return;
+          if (!data || !data.ok) return;
+          var seg = dictSeg(r.uttId);
+          if (seg && seg.done) return;
+          // This partial belongs to ITS OWN stretch (r.uttId), so a recorder
+          // that has already ended must not, by itself, keep it from the box:
+          // the 15 s split hands stretch 1's full clip to the transcriber while
+          // a partial for it may still be in flight, and if that stretch's final
+          // clip is transcribed as nothing the live words ARE its record (M-13
+          // lost exactly this opening). But the stretch must be on its way —
+          // still the current recording, or already held open by dictHold for
+          // its final transcription. A recording cut short by cancelRecording /
+          // quietWindow / the barge-in restartTurnCapture ends recState without
+          // ever sending the stretch, so a late partial for it (the discarded
+          // words of an abandoned utterance) must not be written into the box
+          // nor left holding it read-only as an unfinished segment.
+          var current = recState === r && !r.stale;
+          var held = seg && seg.posted && !dictOwner(r.uttId).closed[r.uttId];
+          if (!current && !held) return;
           var text = jobNameFix(brandName(data.text)).trim();
           if (text) dictLive(r.uttId, text);
         })
@@ -5244,6 +5464,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // Exact-zero fraction per bin: 1 means the ring was handed silence in that
         // 250 ms, which is a starved capture, not a canceller ducking a live voice.
         ringZero: (h && h.ringZero) || voice.lastRingZero || null,
+        // Per-bin max |sample| beside the RMS bins (issue 299 asks for head RMS
+        // *and peak*). Same take, same binning; the RMS ratio stays the decision
+        // rule, the peak only describes how the head was ducked.
+        ringPeak: (h && h.ringPeak) || voice.lastRingPeak || null,
         rebuiltAt: h ? h.rebuiltAt : null,
         probe: (h && h.probe) || voice.probeLast || null,
       };
@@ -5653,17 +5877,22 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // that was handed silence (starved ScriptProcessor), not a canceller that
       // ducked a live voice. Reading a flat profile as "the canceller ate it" is
       // the mistake walk 3187 made, so the distinction is now measured, not argued.
-      var prof = [], profZero = [];
+      var prof = [], profZero = [], profPeak = [];
       var bin = Math.max(win, Math.round(p.rate * 0.25));
       for (s = 0; s < flat.length && prof.length < 15; s += bin) {
-        var e = Math.min(flat.length, s + bin), sq = 0, zeros = 0;
-        for (j = s; j < e; j++) { sq += flat[j] * flat[j]; if (flat[j] === 0) zeros++; }
+        var e = Math.min(flat.length, s + bin), sq = 0, zeros = 0, pk = 0;
+        for (j = s; j < e; j++) { sq += flat[j] * flat[j]; if (flat[j] === 0) zeros++; var a = flat[j] < 0 ? -flat[j] : flat[j]; if (a > pk) pk = a; }
         prof.push(Math.round(Math.sqrt(sq / Math.max(1, e - s)) * 1e4) / 1e4);
         profZero.push(Math.round((zeros / Math.max(1, e - s)) * 100) / 100);
+        profPeak.push(Math.round(pk * 1e4) / 1e4);
       }
       voice.lastRingMs = Math.round((flat.length / p.rate) * 1000);
       voice.lastRingProfile = prof;
       voice.lastRingZero = profZero;
+      // Per-bin peak (issue 299): the ticket asks for the head's RMS *and peak*
+      // per 250 ms bin. Same loop, same rounding — max |sample| of the bin.
+      // Descriptive only: nothing downstream gates on it.
+      voice.lastRingPeak = profPeak;
       // Read the low edge off this ring, not off a remembered device: three
       // times the quietest fifth of it. A canceller that ducks the first second
       // of a barge-in by 40 dB then still leaves a head that stands clear of
@@ -5741,6 +5970,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         ringMs: voice.lastRingMs,
         ring: prof,
         ringZero: profZero,
+        ringPeak: profPeak,
         rebuiltAt: p.builtAt ? Date.now() - p.builtAt : null,
       };
     }
@@ -5822,7 +6052,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // (bargeFeed), 42.7 ms per frame at 48 kHz, so detection is at the ring's
     // resolution instead of an 80 ms poll of a second analyser.
     function bargeArm() {
-      if (!voice.mic || voice.barg || !voice.micStream) return;
+      if (!voice.mic || voice.barg || voice.beat || !voice.micStream) return;   // (a count is not cut off by a breath)
       if (performance.now() < voice.bargUntil) return;
       if (!voice.preRoll) preRollStart();   // no ring, no evidence, no gate
       if (!voice.preRoll) { voice.gateWhy = "no-ring"; return; }
@@ -5868,7 +6098,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           // head must be judged by is the one it was cut from, and a later take
           // overwrites the globals setLastTurn used to read.
           voice.pendingPre = { at: performance.now(), rate: head.rate, samples: head.samples, why: head.why,
-            takeId: head.takeId, ringMs: head.ringMs, ring: head.ring, ringZero: head.ringZero, rebuiltAt: head.rebuiltAt };
+            takeId: head.takeId, ringMs: head.ringMs, ring: head.ring, ringZero: head.ringZero,
+            ringPeak: head.ringPeak, rebuiltAt: head.rebuiltAt };
       } catch (_) {}
       restartTurnCapture();
       bargeDisarm();
@@ -6456,6 +6687,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var t = String(text || "").trim();
       var seg = dictSeg(id, !!t);
       if (!seg || seg.done) return;
+      // A guess that comes back with nothing must never blank the words this
+      // stretch already shows: once words are on the box for a stretch, a later
+      // empty event (a partial the model heard as nothing) is an update of the
+      // same stretch, not a deletion of it. The recorder lane depends on this:
+      // a live partial for stretch 1 can land AFTER the 15 s split (liveWords is
+      // slower than the cap at the turn boundary), and that partial is the only
+      // record of the opening when the whole-clip transcription hears nothing.
+      // M-13 — same rule as dictFinal.
+      if (!t) { dictRender(dictOwner(id)); return; }
       if (t && dictOwner(id) === dict) bzFreezeView();
       seg.text = t;
       dictRender(dictOwner(id));
@@ -6471,7 +6711,23 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var owner = dictOwner(id);
       if (owner === dict && String(text || "").trim()) bzFreezeView();
       var seg = dictSeg(id, !!text);
-      if (seg) { seg.text = String(text || "").trim(); seg.done = true; }
+      if (seg) {
+        var t = String(text || "").trim();
+        var kept = String(seg.text || "").trim();
+        // An authoritative "no words" must not erase the words this stretch
+        // already shows (its live guess, or an earlier transcription). A two-
+        // stretch dictation on the recorder lane lost exactly the opening this
+        // way: stretch 1's whole clip came back from the server as nothing, so
+        // dictFinal(id, "") settled it empty and wiped the opening words that
+        // were already on the box (a late live partial carried them — see
+        // liveWords — but "final, authoritative, empty" threw them off). The
+        // lasting stretch's words kept it, giving the recorded "lost the
+        // beginning, kept the ending" shape. M-13 — keep the best words we have.
+        if (t) seg.text = t;
+        else if (kept) seg.text = kept;
+        else seg.text = "";
+        seg.done = true;
+      }
       dictSettle(owner);
     }
     function dictSettle(owner) {
@@ -6571,6 +6827,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
     function toggleMic() {
       voice.armed = false;
+      if (voice.live) { muteLive(!voice.live.muted()); return; }
+      if (voice.beat) { stopAll(); return; }
       if (voice.mic) { pauseVoice(); return; }
       // The first press, or Continue after a pause: the person's turn to talk, so
       // BeeZilla stops if it is still reading an answer out.
@@ -6587,6 +6845,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // A spoken conversation needs spoken answers.
       voice.replies = true;
       saveVoicePref(true);
+      hearHere();
       startListening();
       paintVoice();
     }
@@ -6612,6 +6871,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // Voice off altogether (the Stop on the Listening pill on other pages): words
     // already said still land in the box.
     function endVoice() {
+      endLive("");
       dictFinishWindow();
       voice.mic = false;
       voice.armed = false;
@@ -6625,6 +6885,173 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (voice.replies) { voice.replies = false; saveVoicePref(false); }
       releaseMic();
       paintVoice();
+    }
+
+    // ── Live voice: both can talk at once ─────────────────────────────────
+    // The second way to talk (decided 2026-12-23). Dictation above is unchanged.
+    // Live keeps the microphone open while BeeZilla talks and sends what you say when you
+    // pause. live-voice.js decides; this is what it decides with: our transcriber, this
+    // conversation, and the reply's sound.
+    var LIVE_WORDS = {
+      listening: "Live. Just talk.", hearing: "Listening…", thinking: "Thinking…",
+      speaking: "Talking. Talk over it any time.", counting: "Counting. Say stop, slower or faster any time.", held: "Go ahead.", muted: "Muted. Press Unmute to talk.",
+    };
+    // How much of the reply they have heard: BeeZilla writes and sends sound faster than it
+    // speaks, so the words on screen run ahead of the voice.
+    function heardSoFar() {
+      var text = String(voice.turnText || "");
+      if (!text || !voice.audioMs) return "";
+      var left = voice.ctx ? Math.max(0, voice.nextTime - voice.ctx.currentTime) * 1000 : 0;
+      var played = Math.max(0, voice.audioMs - left);
+      // While sound is still arriving, the whole length is a guess: about 15 letters a second.
+      var whole = voice.turnWhole ? voice.audioMs : Math.max(voice.audioMs, text.length / 15 * 1000);
+      if (played >= whole) return text;
+      return text.slice(0, Math.round(text.length * played / whole)).replace(/\S*$/, "").trim();
+    }
+    var liveHost = {
+      transcribe: function (samples, rate, soon) {
+        var q = asrQueryString();
+        if (soon) q += (q ? "&" : "?") + "partial=1";   // a guess is no turn: its time is not measured
+        return fetch("/api/buzzy/transcribe" + q, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "audio/wav" },
+          body: encodeWav(downsampleTo16k(samples, rate)),
+          signal: AbortSignal.timeout(soon ? 5000 : 20000),
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          if (!d || !d.ok) throw new Error((d && d.error) || "transcription failed");
+          return jobNameFix(brandName(d.text)).trim();
+        });
+      },
+      send: function (text, heard) {
+        clearVoiceNote();
+        voice.sending = true;
+        voice.lastSpeechEnd = performance.now();
+        paintVoice();
+        Promise.resolve().then(function () { return sendChatMessage({ text: text, heard: heard }); });
+      },
+      // "Make this bigger": "this" is what they pointed at as they began to speak.
+      began: function () { bzFreezeView(); },
+      dropped: function () { var W = bzBoard(); if (W && W.dropView) W.dropView(); },
+      volume: function (v, count) {
+        // Silent under a count that goes on: what they have heard of it ends here.
+        voice.heardTo = v === 0 ? heardSoFar() : null;
+        if (voice.gain && voice.ctx) voice.gain.gain.setTargetAtTime(v, voice.ctx.currentTime, 0.03);
+        if (voice.beat) voice.beat.duck(count === undefined ? v : count);
+      },
+      counted: function (text, early) { return beatCounted(text, early); },
+      sounding: function () { return !!voice.beat && voice.beat.sounding(); },
+      hold: function () { voice.held = true; if (voice.ctx) Promise.resolve(voice.ctx.suspend()).catch(function () {}); },
+      resume: function () { voice.held = false; if (voice.ctx) Promise.resolve(voice.ctx.resume()).catch(function () {}); },
+      cut: function () {
+        var heard = voice.heardTo != null ? voice.heardTo : voice.speaking ? heardSoFar() : "";
+        voice.heardTo = null;
+        voice.cutTurn = voice.turnSeq;
+        stopSpeaking(true);
+        liveHost.resume();
+        // Still being written or read out: tell the server to stop, and keep what was said.
+        if (chatSendInFlight && voice.turnAttempt) {
+          fetch(CHAT_BASE + "/hush", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+            body: JSON.stringify({ attemptId: voice.turnAttempt }),
+          }).catch(function () { /* the reply then ends by itself, unheard */ });
+        }
+        return heard;
+      },
+      said: function (counts) {
+        return [voice.turnText, voice.beatSays, voice.beat && voice.beat.lines(), counts && voice.beat && voice.beat.said()].filter(Boolean).join(" ");
+      },
+      asking: function () {
+        var left = voice.ctx ? voice.nextTime - voice.ctx.currentTime : 0;
+        return voice.turnWhole && left < 1.5 && /[?？]["'”’)*]*\s*$/.test(voice.turnText || "");
+      },
+      paint: function (state, caption) {
+        if (state === "hearing" || state === "held") clearVoiceNote();
+        voice.liveState = state;
+        voice.liveCaption = caption || "";
+        paintVoice();
+      },
+      say: function (msg) { voice.note = msg; voice.noteErr = false; paintVoice(); },
+      ended: function (why) {
+        var mic = voice.liveMic;
+        voice.live = voice.liveMic = null;
+        voice.liveState = "off";
+        voice.liveCaption = "";
+        if (mic) mic.close();
+        letSleep();
+        stopBeat();
+        liveHost.cut();
+        voice.sending = false;
+        if (why) stageNote(why); else { clearVoiceNote(); paintVoice(); }
+        announceChatReply(why || "Live voice is off.");
+      },
+    };
+    function startLive() {
+      if (voice.live || voice.liveOpening) return;
+      if (!window.BeeZillaLive) return;
+      // One way to talk at a time. Dictated words stay in the box.
+      if (voice.mic) pauseVoice();
+      if (voice.speaking) { voice.cutTurn = voice.turnSeq; stopSpeaking(); }
+      voice.paused = voice.armed = false;
+      clearVoiceNote();
+      // In the press itself, or a phone keeps the reply silent.
+      var ctx = ensureAudio();
+      if (ctx && ctx.state === "suspended") { try { ctx.resume(); } catch (_) {} }
+      voice.liveOpening = true;
+      window.BeeZillaLive.openMic(
+        function (samples, rate) { if (voice.live) voice.live.feed(samples, rate); },
+        function () {
+          var why = "The microphone stopped: it was unplugged, another app took it, or the screen was locked. Live voice is off.";
+          if (voice.live) endLive(why);
+          else if (voice.liveOpening) { endLive(""); stageNote(why); }
+        }
+      ).then(function (mic) {
+        if (!voice.liveOpening) { mic.close(); return; }   // End was pressed while the browser was asking
+        voice.liveOpening = false;
+        voice.liveMic = mic;
+        voice.live = window.BeeZillaLive.create(liveHost);
+        hearHere();
+        if (chatSendInFlight) voice.live.busy(true);
+        paintVoice();
+        keepAwake();
+        announceChatReply("Live voice is on. Just talk; a pause sends it.");
+      }, function (e) {
+        voice.liveOpening = false;
+        listenFailed(micErrorText(e));
+      });
+    }
+    // One tab hears at a time: a reply read aloud in one would be taken for the person in the other,
+    // and the two would go on answering each other.
+    var voiceTabs = null;
+    function hearHere() { if (voiceTabs) voiceTabs.postMessage("mic"); }
+    function otherTabHears() {
+      var why = "You are talking to " + talkWho() + " in another tab now, so voice is off here.";
+      if (voice.live) endLive(why);
+      else if (voice.liveOpening) { endLive(""); stageNote(why); }
+      if (voice.mic) { pauseVoice(); stageNote(why); }
+    }
+    function endLive(why) {
+      voice.liveOpening = false;
+      if (voice.live) voice.live.end(why);
+    }
+    function muteLive(yes) {
+      if (voice.liveMic) voice.liveMic.enable(!yes);
+      voice.live.mute(yes);
+      announceChatReply(yes ? "Muted." : "Microphone on.");
+    }
+    // A phone that locks its screen takes the microphone away. The lock is lost whenever the
+    // tab is hidden, so it is asked for again when it comes back.
+    function keepAwake() {
+      if (!(voice.live || voice.beat) || !navigator.wakeLock || document.hidden) return;
+      navigator.wakeLock.request("screen").then(function (l) {
+        if ((voice.live || voice.beat) && !(voice.wakeLock && !voice.wakeLock.released)) voice.wakeLock = l; else l.release();
+      }).catch(function () { /* low battery: the screen may sleep */ });
+    }
+    function letSleep() {
+      try { if (voice.wakeLock) voice.wakeLock.release(); } catch (_) {}
+      voice.wakeLock = null;
     }
 
     // ── Context meter ────────────────────────────────────────────────
@@ -6694,6 +7121,18 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // (#micBtn) is the single voice switch, and toggleMic owns both halves of its state.
       var m = document.getElementById("micBtn");
       if (m) m.addEventListener("click", toggleMic);
+      var lb = document.getElementById("liveBtn");
+      document.addEventListener("visibilitychange", function () {
+        keepAwake();
+        // A locked phone stops the reply's sound too: it goes on where it was.
+        var ctx = voice.ctx;
+        if (!document.hidden && ctx && voice.speaking && !voice.held && ctx.state !== "running" && ctx.state !== "closed") Promise.resolve(ctx.resume()).catch(function () {});
+      });
+      if (typeof BroadcastChannel !== "undefined") {
+        voiceTabs = new BroadcastChannel("bz-voice");
+        voiceTabs.onmessage = otherTabHears;
+      }
+      if (lb) lb.addEventListener("click", function () { if (voice.live || voice.liveOpening) endLive(""); else startLive(); });
       var end = document.getElementById("voiceStageEnd");
       if (end) end.addEventListener("click", endVoice);
       paintVoice();
@@ -6707,15 +7146,21 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // offers it as Interrupt while BeeZilla is talking. Talk's own mic button
         // ends the session instead.
         interrupt: function () {
+          if (voice.live) { stopAll(); return; }
           voice.cutTurn = voice.turnSeq;
           voice.sending = false;
           stopSpeaking();
           if (voice.mic) startListening();
           paintVoice();
         },
+        // Live voice, the full duplex mode (live-voice.js).
+        live: function () { return voice.live ? voice.live.state() : null; },
+        startLive: startLive,
+        /** The count that is on, or null (on-the-beat.js). */
+        beat: function () { return voice.beat ? voice.beat.state() : null; },
         state: function () {
           var p = voice.preRoll;
-          return { mic: !!voice.mic, armed: !!voice.armed, speaking: !!voice.speaking, sending: !!voice.sending, asr: voice.asr,
+          return { mic: !!(voice.mic || voice.live), live: voice.live ? voice.liveState : "", armed: !!voice.armed, speaking: !!voice.speaking, sending: !!voice.sending, asr: voice.asr,
                    preRollMs: voice.lastPreRollMs || 0,
                    preRollSamples: voice.lastPreRollSamples || 0,
                    // Why the take produced what it produced: "edge" (speech found),
@@ -7071,6 +7516,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             if (!current()) { if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble); return; }
             if (metrics.ttftMs == null) metrics.ttftMs = Math.round(performance.now() - sendStarted);
             liveText += payload.t || "";
+            if (myTurn === voice.turnSeq && !metrics.beat) voice.turnText = liveText;   // (a count's line is written, not said)
             if (!liveBubble) {
               liveBubble = document.createElement("div");
               liveBubble.className = "bubble streaming";
@@ -7108,6 +7554,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
                 metrics.spoken = true;
               }
             }
+          } else if (ev === "beat") {
+            if (!finalData && current() && myTurn === voice.turnSeq && voice.cutTurn !== myTurn) { startBeat(payload); if (payload.parts) metrics.spoken = metrics.beat = true; }
           } else if (ev === "trace") {
             // The "How it works" box: each step of this turn and each model it calls, as it happens.
             // Once they have moved on, kept for the end of the turn: its own board gets them then.
@@ -7123,6 +7571,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             if (current()) showLiveTalk(payload);
           } else if (ev === "done") {
             finalData = payload;
+            if (myTurn === voice.turnSeq) voice.turnWhole = true;
           } else if (ev === "error") {
             settleLiveTalk();
             throw new Error(payload.error || "Voice turn failed.");
@@ -7163,7 +7612,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // Typed turns stream for the same reason the voice lane does: a buffered
     // reply paints nothing until the whole answer exists. Same SSE contract,
     // no audio.
-    function streamTextTurn(sendBody, metrics, sendStarted, isCurrent, late) {
+    function streamTextTurn(sendBody, metrics, sendStarted, isCurrent, late, myTurn) {
       // `isCurrent()` is false once the person moved on to another conversation (New
       // conversation, History, another company) while this turn was still answering:
       // its words, sound and board steps then belong to the conversation it was sent
@@ -7238,6 +7687,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
               mountLiveBubble(liveBubble);
             }
             liveBubble.textContent = liveText;
+          } else if (ev === "beat") {
+            if (current() && myTurn === voice.turnSeq && voice.cutTurn !== myTurn) { startBeat(payload); metrics.beat = !!payload.parts; }
           } else if (ev === "trace") {
             if (!current()) { if (late) late.push({ trace: payload }); } else if (window.__bzTrace) window.__bzTrace(payload);
           } else if (ev === "flow") {
@@ -7448,9 +7899,17 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
     function openDraftReview(text) {
       var incoming = typeof text === "string" ? text : "";
+      // C-04: a follow-up draft turn replaces the open banner body. Keeping
+      // `if (!chatState.draftText)` here left v1's text in the textarea while v2's
+      // reply rendered below, so the money check judged v1 and Approve sent v1.
+      var changed = chatState.draftText !== incoming;
       if (!chatState.draftText) {
-        chatState.draftText = incoming;
         chatState.draftVersion = 1;
+      } else if (changed) {
+        chatState.draftVersion = (chatState.draftVersion || 1) + 1;
+      }
+      chatState.draftText = incoming;
+      if (changed) {
         chatState.approvedText = null;
         chatState.outwardConfirmed = false;
       }
@@ -7458,7 +7917,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var banner = document.getElementById("draftBanner");
       if (banner) banner.classList.remove("hidden");
       var body = draftBodyEl();
-      if (body && !body.value) body.value = chatState.draftText;
+      if (body && (changed || !body.value)) body.value = chatState.draftText;
       renderMoneyCheck();
       var csvBtn = document.getElementById("downloadCsvBtn");
       if (csvBtn) csvBtn.classList.toggle("hidden", !mdTableToCsv(chatState.draftText || ""));
@@ -8556,19 +9015,32 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (a && a !== input && (a.isContentEditable || /^(TEXTAREA|INPUT|SELECT)$/.test(a.tagName))) return;
       try { input.focus(); } catch (_) {}
     }
-    async function sendChatMessage() {
+    // `spoken` is a turn of Live voice ({ text, heard }): its words never pass through the
+    // box, so whatever is being typed there stays, and stays typeable.
+    async function sendChatMessage(spoken) {
       const input = document.getElementById("chatInput");
-      const text = input.value.trim();
+      const text = (spoken ? spoken.text : input.value).trim();
       if (!text) return;
+      // "Stop" and "slower" in writing are done at once, like said out loud, also while an answer is on its way.
+      if (!spoken && voice.beat && beatTyped(text)) { input.value = ""; return; }
       if (chatSendInFlight) return;
       chatSendInFlight = true;
+      // typeof-guard: the send-guard sweep test runs this function in a bare vm context
+      // without window; analytics must never throw inside sendChatMessage.
+      if (typeof window !== "undefined" && window.bzTrack) window.bzTrack("chat_turn", { lane: spoken ? "voice" : "text" });
+      if (voice.live) voice.live.busy(true);
+      // Asked in writing to count out loud: a phone lets a page make sound only from a press, and this is it.
+      else if (/breath|count/i.test(text) && typeof ensureAudio === "function") {
+        var heardFrom = ensureAudio();
+        if (heardFrom && heardFrom.state !== "running" && !voice.held) { try { heardFrom.resume(); } catch (_) {} }
+      }
       const turnEpoch = chatEpoch;
       try {
       // What they are looking at on the Idea Board: taken first, before sending changes
       // the board (the conversation card appears, a new conversation's board takes over):
       // as they started speaking, or now as they send (whiteboard.js takeView).
       const boardView = bzTakeView();
-      var pastedPaper = readThisBody(text);
+      var pastedPaper = spoken ? null : readThisBody(text);
       if (pastedPaper !== null) {
         input.value = "";
         if (!pastedPaper) {
@@ -8614,7 +9086,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // agent answers in its own words. It is not a turn for the model.
       if (bzAgent && !bzAgent.ready) { await giveAgentItsJob(text); return; }
 
-      input.value = "";
+      if (!spoken) input.value = "";
       const sentExecute = pendingExecute === true;
       pendingExecute = false;
       const sentChoice = pendingChoice;
@@ -8689,8 +9161,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       window.__bzStopThinkingClock = function () { clearInterval(elapsedTimer); };
 
       // Disable input while waiting
-      input.disabled = true;
-      document.getElementById("chatSend").disabled = true;
+      if (!spoken) {
+        input.disabled = true;
+        document.getElementById("chatSend").disabled = true;
+      }
 
       // This turn's own id. Declared OUTSIDE the try: `const` inside the try
       // block is not visible in the finally that reads it, and the whole turn
@@ -8718,6 +9192,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           // The button pressed under BeeZilla's last reply (oneMode.ts), if any.
           choice: sentChoice || undefined,
           attemptId: attemptId,
+          // Live voice: answer as someone in a conversation, and know where you were cut off.
+          live: voice.live ? { heard: (spoken && spoken.heard) || undefined } : undefined,
+          // The count that is on or has just ended (on-the-beat.js): "make it five", "again", "how many left?".
+          beat: typeof beatForTurn === "function" ? beatForTurn() : undefined,   // (the send flow also runs alone in tests)
           // The browser's own timezone, so a created job's first run is dated on the
           // owner's calendar instead of the server's UTC one (7am Mon HKT is not Sunday).
           timeZone: (function () { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; } catch (_) { return undefined; } })(),
@@ -8769,7 +9247,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // Voice turns take the streaming lane: text + audio arrive together,
         // so the avatar starts talking on the first audio chunk instead of
         // after the whole reply is buffered.
-        const useVoiceLane = (voice.mic || voice.replies) && typeof ReadableStream !== "undefined";
+        const useVoiceLane = (voice.mic || voice.replies || voice.live) && typeof ReadableStream !== "undefined";
         const sendStarted = performance.now();
         const metrics = {
           at: new Date().toLocaleTimeString(),
@@ -8788,6 +9266,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           endMs: null,
           preRollMs: voice.lastPreRollMs || null,
         };
+        voice.turnAttempt = attemptId;
+        voice.turnText = voice.beatSays = "";
+        voice.turnWhole = false;
         voice.audioMs = 0;
         voice.playEndAt = 0;
         voice.lastSpeechEnd = 0;
@@ -8800,7 +9281,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (useVoiceLane) {
           data = await streamVoiceTurn(sendBody, metrics, sendStarted, myTurn, turnIsCurrent, lateSteps);
         } else if (typeof ReadableStream !== "undefined") {
-          data = await streamTextTurn(sendBody, metrics, sendStarted, turnIsCurrent, lateSteps);
+          data = await streamTextTurn(sendBody, metrics, sendStarted, turnIsCurrent, lateSteps, myTurn);
           metrics.turnMs = Math.round(performance.now() - sendStarted);
         } else {
           let resp;
@@ -8819,6 +9300,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           metrics.turnMs = Math.round(performance.now() - sendStarted);
         }
 
+        // Jobs BeeZilla passed down to their own boards: their cards go on the board of the
+        // conversation that asked, and they start there (sub-boards.js).
+        if (data && data.subBoards && window.BeeZillaSubBoards) window.BeeZillaSubBoards.take(data.subBoards, turnSession);
         // They moved on while this turn was answering: it belongs to the conversation it
         // was asked in (stored there by the server, in History). A 3D model it started
         // is still followed to the end, out of sight, so the file reaches their Library.
@@ -8847,6 +9331,21 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             input.disabled = true;
             document.getElementById("chatSend").disabled = true;
           }
+          // Dec 29 incident (#20315): provider fault — the reply promises the
+          // message "is still in your box", so make that true: keep the typed
+          // text in the composer (only if the person hasn't already re-typed
+          // something) so it can be re-sent. Outage (402 spend limit, 5xx,
+          // timeout, dropped connection), busy (429) and refusals all keep it:
+          // none of them is the person's fault, and none invalidates what they
+          // wrote. A generic failure still clears the box.
+          if (
+            (data.code === "provider_outage" ||
+              data.code === "provider_busy" ||
+              data.code === "provider_refused") &&
+            text &&
+            !input.value
+          )
+            input.value = text;
           if (data.slots) {
             Object.assign(chatState.slots, data.slots);
             renderSlotChecklist();
@@ -8861,10 +9360,20 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             // before finishing…"), so it is the one failure that earns the
             // bubble. Every other ok:false keeps the generic sentence — internal
             // error text belongs on the chatError line, never in the conversation.
+            // Dec 29 extension: the provider-fault codes earn the bubble too, on
+            // the same principle — the server's reply is a person-facing
+            // sentence, and the generic one tells the person to retry when
+            // retrying cannot help (#20315: outage, busy and refusals all
+            // qualify; a generic failure still gets only the generic line).
             content:
               data.code === "tool_limit" && data.error
                 ? data.error
-                : "Sorry about that — I couldn't process your message. Please try again.",
+                : (data.code === "provider_outage" ||
+                    data.code === "provider_busy" ||
+                    data.code === "provider_refused") &&
+                  data.reply
+                  ? data.reply
+                  : "Sorry about that — I couldn't process your message. Please try again.",
           });
           renderChatMessages();
           return;
@@ -8872,6 +9381,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
         // Hide error if present
         document.getElementById("chatError").classList.add("hidden");
+
+        // Live voice: they talked over this reply before it was finished. What was said of
+        // it stays in the conversation; the rest was never written.
+        if (data.cut) {
+          if (window.__bzTurnDone) window.__bzTurnDone(null);
+          if (data.reply) chatState.messages.push({ role: "assistant", content: data.reply });
+          renderChatMessages();
+          return;
+        }
 
         // Add assistant reply. A turn that produced a file carries the file
         // descriptor with it so the chat renders the link inline.
@@ -8905,7 +9423,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // Only a reply that started or spoke about a book watches it (the send flow also runs alone in tests).
         if (replyMsg.videoBook && typeof watchTalkVideoBook === "function") watchTalkVideoBook(replyMsg.videoBook, turnSession || chatState.sessionId);
         if (voiceIncomplete) announceChatReply(VOICE_INCOMPLETE_NOTICE + "\n" + data.reply);
-        else announceChatReply(data.reply);
+        // In Live the reply is heard; a screen reader saying it too would talk over both.
+        // The same for a count: it has begun, and is the answer.
+        // While it counts a screen reader says only what nobody hears otherwise: how to end it.
+        else if (metrics.beat) announceChatReply(voice.live ? "" : "To end it, press Stop, or write stop.");
+        else if (!voice.live || !metrics.spoken) announceChatReply(data.reply);
         if (data.oneMode && data.oneMode.step) metrics.mode = data.oneMode.step;
 
         // Update slots if present
@@ -8985,7 +9507,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // fallback speaker, and only if no audio came back at all.
         // One voice only. Audio played -> done. No audio -> say so, never swap
         // the browser's speech engine in mid-conversation.
-        if (!voiceIncomplete && !metrics.spoken && myTurn === voice.turnSeq && voice.cutTurn !== myTurn && (voice.mic || voice.replies)) maybeSpeak(data);
+        if (!voiceIncomplete && !metrics.spoken && myTurn === voice.turnSeq && voice.cutTurn !== myTurn && (voice.mic || voice.replies || voice.live)) maybeSpeak(data);
 
       } catch (err) {
         if (!turnIsCurrent()) return;
@@ -9009,6 +9531,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           errorBox.appendChild(action);
         }
         errorBox.classList.remove("hidden");
+        // A count needs no connection, so it goes on, and so does listening to "stop".
+        if (voice.live && voice.beat) stageNote("That didn't go through. The count goes on; ask me again in a moment.");
+        else if (voice.live) voice.live.end("Live voice is off: that didn't go through.");
       } finally {
         clearInterval(elapsedTimer);
         if (thinkingEl.parentNode) thinkingEl.parentNode.removeChild(thinkingEl);
@@ -9030,11 +9555,18 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           } else {
             input.disabled = false;
             document.getElementById("chatSend").disabled = false;
-            focusComposer(input);
+            // A spoken turn moves nobody: on a phone, focus here opens the keyboard.
+            if (!spoken) focusComposer(input);
           }
         }
       }
-      } finally { chatSendInFlight = false; }
+      } finally {
+        chatSendInFlight = false;
+        if (voice.live) voice.sending = false;
+        // All of its sound had played before the last of the turn came in. (With a count under it, that is waiting to be heard again.)
+        if ((voice.live || voice.beat) && !voice.sending && voice.speaking && !voice.active) finishSpeaking();
+        if (voice.live) voice.live.busy(false);
+      }
     }
 
     // ── Plan handed over from Orchestrate ──────────────────────────
@@ -9598,11 +10130,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             '<button type="button" class="sc-open">Open</button>' +
             '<button type="button" class="sc-rename">Rename</button>' +
             '<button type="button" class="sc-summarize">Summarize</button>' +
+            '<button type="button" class="sc-delete">Delete</button>' +
             "</div>";
           fillTalkFaces(card);
           card.querySelector(".sc-open").addEventListener("click", function () { openSession(s); });
           card.querySelector(".sc-rename").addEventListener("click", function () { renameSession(s, card); });
           card.querySelector(".sc-summarize").addEventListener("click", function () { summarizeSession(s); });
+          card.querySelector(".sc-delete").addEventListener("click", function () { deleteSessionCard(s, card); });
           list.appendChild(card);
         });
       } catch (e) {
@@ -9612,6 +10146,24 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // Hooks for the browse half (browse.js): open a chat from a search result, and
     // put a suggested prompt into the Talk bar without sending it.
     window.bzOpenSession = function (sess, stillWanted) { openSession(sess, stillWanted); };
+    // browse.js deletes conversations from its History pane too: when the one in front
+    // of you goes, the chat must not stay open on a dead session (its next message would
+    // have no conversation to land in).
+    window.bzSessionDeleted = function (id) {
+      if (chatState.sessionId === id) startNewChat();
+    };
+    // For sub-boards.js: a sub-board's job is sent with the same choices as anything typed here,
+    // and its one-line result joins the conversation on screen.
+    window.bzTurnSettings = function () {
+      var zone;
+      try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (_) { zone = undefined; }
+      return { model: selectedModel(), privacy: window.bzPrivacy ? window.bzPrivacy() : undefined, companyId: activeCompanyId(), jobId: chatState.jobId || null, timeZone: zone };
+    };
+    window.bzNote = function (text) {
+      chatState.messages.push({ role: "assistant", content: String(text || "") });
+      renderChatMessages();
+      announceChatReply(String(text || ""));
+    };
     window.bzPrompt = function (text) {
       var el = document.getElementById("chatInput");
       if (!el) return;
@@ -9742,6 +10294,42 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }).catch(function (e) {
         if (e && e.message === "signed_out") return;
         alert("Couldn't rename the session. Try again in a moment.");
+      });
+    }
+    // Delete a conversation for good: two presses, like the recipes' Delete — the first
+    // arms the button, the second does it. The job, its documents and anything the
+    // conversation made survive; only the conversation and what exists only inside it
+    // go (deleteSession in sessionList.ts).
+    function deleteSessionCard(s, card) {
+      const btn = card.querySelector(".sc-delete");
+      if (!btn) return;
+      if (btn.getAttribute("data-sure") !== "1") {
+        btn.setAttribute("data-sure", "1");
+        btn.textContent = "Delete for good?";
+        return;
+      }
+      btn.disabled = true;
+      fetch(SESSIONS_BASE + "/" + encodeURIComponent(s.id), {
+        method: "DELETE",
+        credentials: "same-origin",
+      }).then(function (r) {
+        if (r.status === 401) { window.location.href = "/buzzy/landing"; throw new Error("signed_out"); }
+        if (!r.ok) throw new Error("delete failed");
+        return r.json();
+      }).then(function () {
+        // The list is re-read, so the empty state and the ordering stay honest.
+        if (chatState.sessionId === s.id) {
+          // What was deleted was the conversation in front of you: land on a fresh one.
+          startNewChat().then(function () { loadSessions(); });
+        } else {
+          loadSessions();
+        }
+      }).catch(function (e) {
+        if (e && e.message === "signed_out") return;
+        btn.disabled = false;
+        btn.removeAttribute("data-sure");
+        btn.textContent = "Delete";
+        alert("Couldn't delete the conversation. Try again in a moment.");
       });
     }
     function summarizeSession(s) {
@@ -10000,7 +10588,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 <script src="/buzzy/whiteboard.js"></script>
 <script src="/buzzy/board-nodes.js"></script>
 <script src="/buzzy/voice-stage.js"></script>
+<script src="/buzzy/sub-boards.js"></script>
 <script src="/buzzy/browse.js"></script>
+<script src="/buzzy/places.js"></script>
 <script src="/buzzy/pilot.js"></script>
+<script src="/buzzy/nav.js" defer></script>
 </body>
 </html>

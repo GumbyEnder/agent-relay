@@ -6,7 +6,7 @@
  *   GET  /api/buzzy/video-books/<id>             → { ok, book: summary }        (what the board and Talk poll)
  *   GET  /api/buzzy/video-books/<id>/timeline    → { ok, timeline }             (what the player plays)
  *   GET  /api/buzzy/video-books/<id>/captions.vtt → text/vtt                   (the captions, a separate track)
- *   POST /api/buzzy/video-books/<id>             → { action: "stop" | "keep-going" | "add", dollars? }
+ *   POST /api/buzzy/video-books/<id>             → { action: "stop" | "keep-going" | "add" | "pictures", dollars? }
  *
  * Owner-only: every read and every action checks the book is the signed-in person's. "add" raises the
  * budget by an amount the person chose (a button they pressed: "Add $10 more"); nothing else can.
@@ -16,7 +16,7 @@ import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getSql } from "@/lib/db";
 import { getBrandKit } from "./profile";
 import { buildTimeline, toVtt } from "./videoBook";
-import { bookSummary, getBook, kick, listBooks, resumeBooks, resumeOnce } from "./videoBookJob";
+import { addPictures, bookSummary, getBook, kick, listBooks, noteFromPerson, rememberFilm, resumeBooks, resumeOnce } from "./videoBookJob";
 
 /** Their press of a button after seeing a finished scene: make the rest, not just the preview. */
 async function restApproved(sql: Awaited<ReturnType<typeof getSql>>, id: string, userId: string): Promise<void> {
@@ -89,12 +89,26 @@ export default defineEventHandler(async (event: any) => {
   if (method === "POST" && parts.length === 1) {
     const body = (await readBody(event).catch(() => ({}))) as Record<string, unknown>;
     const action = String(body.action ?? "");
-    if (action === "stop") {
+    // The price is still open: a button that carries on takes the first way at its price, nothing else starts it.
+    if (row.data.offer && action !== "stop") {
+      if (action !== "keep-going") return json(409, { ok: false, error: "Pick how to make it first, in the conversation where you asked for it.", code: "pick_first" });
+      await noteFromPerson(sql, row, "go ahead");
+      const begun = await getBook(sql, id, user.id);
+      return json(200, { ok: true, book: begun ? await bookSummary(sql, begun) : null });
+    }
+    if (action === "film") {
+      return (await rememberFilm(sql, row, Number(body.asset), String(body.version ?? ""))) ? json(200, { ok: true }) : json(400, { ok: false, error: "That file isn't this book's film.", code: "bad_film" });
+    } else if (action === "stop") {
       await sql`UPDATE buzzy_video_books SET status = 'stopped', updated_at = now() WHERE id = ${id} AND user_id = ${user.id} AND status IN ('running', 'held')`;
     } else if (action === "keep-going") {
       await restApproved(sql, id, user.id);
       await sql`UPDATE buzzy_video_books SET status = 'running', held_for = NULL, resume_at = NULL, error = NULL, updated_at = now()
         WHERE id = ${id} AND user_id = ${user.id} AND status IN ('stopped', 'held', 'failed')`;
+      kick(id);
+    } else if (action === "pictures") {
+      // A book made sound only gets its pictures (their own press, on a button that names the amount).
+      await restApproved(sql, id, user.id);
+      if (!(await addPictures(sql, (await getBook(sql, id, user.id))!))) return json(409, { ok: false, error: "Pictures can't be added to this book right now.", code: "no_pictures" });
       kick(id);
     } else if (action === "add") {
       // Their own choice, pressed on a button that names the amount: the only other way a budget grows.

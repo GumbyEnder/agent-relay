@@ -68,12 +68,13 @@ const ASR_USER_TEXT = "Transcribe the audio verbatim.";
 /**
  * Correct ASR text only, after silence filtering. Keep in sync with Talk's
  * brandName: require a Be/Bee prefix (not bare "Zil" or "Zilla"), allow the
- * heard "Bezella" and clipped "Beezill", and consume only an explicit .net or
- * spoken "dot net". Never retarget another host, email or longer word.
+ * heard "Bezella", clipped "Beezill" and misheard "Beezillic" (M-06 daily
+ * 2026-12-28), and consume only an explicit .net or spoken "dot net".
+ * Never retarget another host, email or longer word.
  */
 const brandFix = (text: string) =>
   text.replace(
-    /(^|[^\p{L}\p{M}\p{N}_@./-])(?:bee?[ \t-]?(?:zilla?|zila)|bee?zella)([ \t]+dot[ \t]+net|[ \t]*\.net)?(?![\p{L}\p{M}\p{N}_@-]|[ \t]*\.[\p{L}\p{N}]|[ \t]+dot[ \t]+\p{L})/giu,
+    /(^|[^\p{L}\p{M}\p{N}_@./-])(?:bee?[ \t-]?(?:zilla?|zila|zilli?[ck]?)|bee?zella)([ \t]+dot[ \t]+net|[ \t]*\.net)?(?![\p{L}\p{M}\p{N}_@-]|[ \t]*\.[\p{L}\p{N}]|[ \t]+dot[ \t]+\p{L})/giu,
     (_, before: string, domain?: string) => before + (domain ? "beezilla.net" : "BeeZilla"),
   );
 
@@ -189,8 +190,11 @@ export async function transcribeAudio(
   vocab: string[] = [],
 ): Promise<AsrResult> {
   if (!API_KEY) throw new Error("transcription is not configured (BZ_CHAT_KEY missing)");
-  if (audio.byteLength === 0) throw new Error("no audio");
-  if (audio.byteLength > ASR_MAX_BYTES) throw new Error("audio too large");
+  // #20315: the invalid-audio sentences are the ones worth showing the person;
+  // everything else thrown from here is classified below or genericised by the
+  // route (transcribeErrorPayload). The flag marks "safe to show as-is".
+  if (audio.byteLength === 0) throw Object.assign(new Error("no audio"), { userSafe: true });
+  if (audio.byteLength > ASR_MAX_BYTES) throw Object.assign(new Error("audio too large"), { userSafe: true });
 
   const url = BASE_URL.replace(/\/+$/, "") + "/chat/completions";
   const started = Date.now();
@@ -224,7 +228,30 @@ export async function transcribeAudio(
   const ms = Date.now() - started;
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
-    throw new Error(`transcription failed (${res.status}): ${detail.slice(0, 300)}`);
+    // Dec 29 incident: a gateway 402 body is raw provider JSON
+    // ({"status":402,"code":"key_spend_limit_reached",...}) and the dictation
+    // status line showed it verbatim. The raw body goes to the log only; what
+    // is thrown is a person-facing sentence, classified so the transcribe
+    // route can answer with the right code. #20315: busy (429) is told apart
+    // from outage (402 spend limit, 5xx) — both say it is not the person's side.
+    console.error("[buzzy/asr] transcription failed:", res.status, detail.slice(0, 300));
+    const spendLimit =
+      res.status === 402 || /key_spend_limit_reached|spend limit/i.test(detail);
+    const busy = res.status === 429;
+    const outage = spendLimit || (res.status >= 500 && res.status <= 599);
+    const err = new Error(
+      spendLimit
+        ? "Transcription is temporarily unavailable — the AI key has reached its spend limit. This is on BeeZilla's side, not yours; please try again later."
+        : busy
+          ? "The transcription provider is busy right now — it is rate-limiting requests. This is not your side; try again in a moment."
+          : outage
+            ? "The transcription provider is having trouble right now — that's not your side. Try again in a moment."
+            : `Transcription failed (${res.status}).`,
+    );
+    const flagged = err as Error & { providerOutage?: boolean; providerBusy?: boolean };
+    flagged.providerOutage = outage;
+    flagged.providerBusy = busy;
+    throw err;
   }
   const data = (await res.json()) as {
     choices?: Array<{ message?: { content?: string } }>;
@@ -254,6 +281,42 @@ export async function transcribeAudio(
     ms,
     model: ASR_MODEL,
   };
+}
+
+/** About eight seconds of what the pages record (16 kHz, 16 bit, mono). */
+const SHORT = 256 * 1024;
+
+/**
+ * The words of a clip somebody is waiting for: a short one is asked about twice at once, and the first answer counts. For a
+ * few words the transcriber takes 0.8 to 2.7 seconds, and which it will be is chance: half of the answers came within 1.4
+ * seconds and nine in ten within 2.7, but of two at once, within 1.1 and 1.5 (beezilla.net, 26 December 2026, 12 pairs). It
+ * doubles a cost of about a hundredth of a cent, next to the answer that follows. "Nothing was said" is an answer too: words made
+ * out of noise would be a turn that nobody took, which is worse than saying something again.
+ */
+export async function transcribeFirst(audio: Uint8Array, format: AsrFormat, vocab: string[] = []): Promise<AsrResult> {
+  const one = () => transcribeAudio(audio, format, vocab);
+  if (audio.byteLength > SHORT) return one();
+  return Promise.any([one(), one()]).catch((err) => { throw err instanceof AggregateError ? err.errors[0] : err; });
+}
+
+/**
+ * What the transcribe route answers when transcribeAudio/transcribeFirst
+ * throws (#20315). Pure, so the mapping is testable without a server: the raw
+ * exception message NEVER goes out — only the classified sentences asr.ts
+ * built (or the fixed invalid-audio ones). The route logs the raw error; the
+ * person gets a sentence that says whose side it is on.
+ */
+export function transcribeErrorPayload(
+  e: unknown,
+): { httpStatus: number; code: string; error: string } {
+  const flagged =
+    e instanceof Error
+      ? (e as Error & { providerOutage?: boolean; providerBusy?: boolean; userSafe?: boolean })
+      : null;
+  if (flagged?.providerOutage) return { httpStatus: 503, code: "provider_outage", error: flagged.message };
+  if (flagged?.providerBusy) return { httpStatus: 503, code: "provider_busy", error: flagged.message };
+  if (flagged?.userSafe) return { httpStatus: 502, code: "transcribe_failed", error: flagged.message };
+  return { httpStatus: 502, code: "transcribe_failed", error: "Transcription failed — please try again." };
 }
 
 /** Content-Type → format, for the client that posts a raw audio body. */

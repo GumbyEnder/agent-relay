@@ -220,7 +220,7 @@ check("wiring: discovery_skipped is read on load", /data\.discovery_skipped/.tes
 check("wiring: the pre-turn skipped snapshot exists", /const preTurnSkipped = new Set\(jobDiscoverySkipped\)/.test(src));
 check("wiring: capture is passed the pre-turn skipped set", /preTurnSkipped,\n\s*\);/.test(src));
 check("wiring: a skip consumes the slot", /capture\.skipped && capture\.askedId/.test(src) && /jobDiscoverySkipped\.add\(capture\.askedId\)/.test(src));
-check("wiring: discovery_skipped is persisted", /JSON\.stringify\(\{ discovery, statements, discovery_skipped \}\)/.test(src));
+check("wiring: discovery_skipped is persisted", /const patch(?:: [^=]+)? = \{ discovery, statements, discovery_skipped \}/.test(src) && /JSON\.stringify\(patch\)/.test(src));
 
 // 19. Review 17102 item 2 (regression at 1be49be7): narrowing the request
 //     guard to the you/we question-backs let clarifications through again —

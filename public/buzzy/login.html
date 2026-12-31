@@ -199,6 +199,23 @@
         });
       }
       function codeOf(res) { return (res.data && res.data.code) || ""; }
+      // nav.js paints the account link from the bz_identity cache BEFORE the
+      // get-session round trip lands, so a visitor who just signed in no longer
+      // watches the shipped "Sign in" — or an empty reserved-width label — flash
+      // on the next page while the session is already real (QA nits, Dec 2026).
+      // The shape matches nav.js writeIdentityCache(); the get-session response
+      // always wins on the page, this only covers the gap before it lands.
+      function seedIdentity(data) {
+        try {
+          var u = data && data.user;
+          if (u && (u.name || u.email)) {
+            window.localStorage.setItem(
+              "bz_identity",
+              JSON.stringify({ name: u.name || "", email: u.email || "" }),
+            );
+          }
+        } catch (e) { /* private mode: the page falls back to the round trip */ }
+      }
       function tooMany(res) {
         if (res.status !== 429) return false;
         var wait = res.retryAfter;
@@ -334,8 +351,21 @@
           });
       }
 
+      // Analytics enters through bzT. The shared helpers (window.bzTrack)
+      // are injected just before </body>, so boot-synchronous code — the
+      // ?link=expired signal below — runs BEFORE they exist. Queue events
+      // then; the op snippet drains window.__bzPending once it defines
+      // bzTrack. Never throw: analytics must never take the page down.
+      function bzT(name, props) {
+        try {
+          if (typeof window.bzTrack === "function") { window.bzTrack(name, props || {}); return; }
+          (window.__bzPending = window.__bzPending || []).push([name, props || {}]);
+        } catch (e) {}
+      }
+
       function sendLink(addr, kind) {
         var t = begin();
+        bzT("magic_link_requested", { kind: kind });
         return api("POST", "/api/auth/sign-in/magic-link", {
           email: addr,
           callbackURL: afterLinkURL(),
@@ -344,7 +374,11 @@
         }).then(function (res) {
           if (!live(t)) return;   // the visitor changed the email meanwhile
           if (tooMany(res)) return;
-          if (!res.ok) { show("error", "We couldn't send the email. Try again."); return; }
+          if (!res.ok) {
+            bzT("login_failed", { method: "magic_link", reason: "send_failed" });
+            show("error", "We couldn't send the email. Try again."); return;
+          }
+          bzT("magic_link_sent", { kind: kind });
           clearMsg();
           toSentStep(addr, kind);
         }).catch(function () {
@@ -384,7 +418,11 @@
             // not move the page, even if it succeeded: its cookie is set, and the
             // next sign-in on this page replaces it.
             if (!live(t)) return;
-            if (res.ok) { signedIn(fromTimer); return; }
+            if (res.ok) {
+              if (window.bzIdentify && res.data && res.data.user) window.bzIdentify(res.data.user.id);
+              bzT("login_success", { method: "password" });
+              seedIdentity(res.data); signedIn(fromTimer); return;
+            }
             if (password.value !== pass) return; // typed on meanwhile
             if (res.status === 429) {
               blockedUntil = Date.now() + (res.retryAfter || 60) * 1000;
@@ -405,6 +443,7 @@
               return;
             }
             lastWrong = pass;
+            bzT("login_failed", { method: "password", reason: "bad_password" });
             wrongPassword(true);
           })
           .catch(function () { if (live(t)) show("error", "Network problem. Try again."); })
@@ -531,6 +570,8 @@
       syncUrl();
 
       if (params.get("link") === "expired" || params.get("error")) {
+        // Boot-synchronous: helpers aren't injected yet; bzT queues this.
+        bzT("login_failed", { method: "magic_link", reason: "link_expired" });
         show("error", "That link has expired or was already used. Put in your email to get a new one.");
       } else if (params.get("verified") === "1") {
         show("ok", "Email confirmed. Put in your email to sign in.");
@@ -542,6 +583,11 @@
           .then(function (out) {
             var status = out[0], session = out[1];
             if (!status.ok || !session || !session.user) { toEmailStep(); try { email.focus(); } catch (e) {} return; }
+            // A live session behind ?step=password means the magic link just
+            // verified: this is the only place a link sign-in is observable
+            // (the click happened in the mail client, off our pages).
+            if (window.bzIdentify) window.bzIdentify(session.user.id);
+            bzT("login_success", { method: "magic_link" });
             if (!status.data.hasPassword) return toSetStep(session.user, false);
             if (status.data.canReplace) return toSetStep(session.user, true);
             enter();

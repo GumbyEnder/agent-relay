@@ -1,0 +1,29 @@
+{
+  "kind": "bz-eval-set",
+  "version": 1,
+  "name": "cr60-nightly",
+  "issue": "#738 (CR-60)",
+  "note": "The nightly real-model eval set. Every entry is a regression the harness exists to catch, quoted from the issue's evidence and the repo's own case files — prompts live in evals/cases/*.json (single source of truth) and this document is the committed manifest: which cases run nightly, with what defaults, and why each is here. Derived from: #732 probe-passed then FAILED live 4/4 with tool_limit (fixed by #737); #728 probe-passed then read_web_page ran 2/4 live; #731 probe-passed then invented 'January 5th, 2027' in 1/3 live runs. Run with: node scripts/eval-live.mjs --set evals/nightly.json (or npm run eval:nightly).",
+  "times": 5,
+  "minOverall": 0.9,
+  "drop": 0.2,
+  "capUsd": 3,
+  "maxMinutes": 25,
+  "cases": [
+    {
+      "id": "h10-buy-vs-lease",
+      "from": "evals/cases/h10-buy-vs-lease.json",
+      "regression": "#732: probe-h10 passed against the stand-in, then the live routed model died on tool_limit 4 of 4 runs (fixed by #737). noToolLimit + maxToolCalls + calculatorFigures are the assertions that would have blocked it."
+    },
+    {
+      "id": "live-pasted-notes-no-web",
+      "from": "evals/cases/live-pasted-notes-no-web.json",
+      "regression": "#728: the probe passed, then read_web_page still ran on 2 of 4 live runs on pasted material. toolsNotCalled(web_search, read_web_page) + noSourceLine + maxToolCalls 1 are the guard."
+    },
+    {
+      "id": "h06-weekday-date",
+      "from": "evals/cases/h06-weekday-date.json",
+      "regression": "#731: the probe passed, then the model invented a contradictory date ('January 5th, 2027' in 1 of 3 live runs; the QA caught 'Tuesday, December 24th' — a Thursday in 2026). weekdayDatesMatch checks any weekday beside a date against the real calendar, year-agnostic."
+    }
+  ]
+}

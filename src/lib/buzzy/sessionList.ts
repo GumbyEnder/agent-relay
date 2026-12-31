@@ -4,7 +4,11 @@
  */
 import { categorize, categoryOf } from "./sessionCategories";
 
-type Sql = { query: <T = Record<string, unknown>>(text: string, params?: unknown[]) => Promise<T[]> };
+type Sql = {
+  query: <T = Record<string, unknown>>(text: string, params?: unknown[]) => Promise<T[]>;
+  /** Optional so the hermetic test can pass a plain query-only object; deleteSession falls back to sequential deletes without it. */
+  transaction?: <T>(fn: (sql: Sql) => Promise<T>) => Promise<T>;
+};
 
 /** An agent id as the route accepts it. */
 export const AGENT_PARAM = /^[A-Za-z0-9_-]{1,80}$/;
@@ -47,6 +51,7 @@ export async function listSessions(sql: Sql, opts: ListOptions): Promise<Array<R
   return sql.query(
     `SELECT s.id, s.job_id, s.title, s.summary, s.company_id, s.agent_id, s.created_at, s.updated_at,
             s.pinned_at, s.category, s.title_custom,
+       EXISTS (SELECT 1 FROM buzzy_video_books b WHERE b.user_id = s.user_id AND b.session_id = s.id AND b.data->'offer' IS NULL) AS has_book,
        (SELECT count(*) FROM buzzy_chat_messages m WHERE m.session_id = s.id) AS message_count,
        (SELECT left(m.content, 220) FROM buzzy_chat_messages m
          WHERE m.session_id = s.id AND m.role = 'user'
@@ -63,7 +68,8 @@ export async function listSessions(sql: Sql, opts: ListOptions): Promise<Array<R
 export function pinFields(r: Record<string, unknown>): {
   pinned: boolean; pinnedAt: unknown; category: string; emoji: string; titleCustom: boolean;
 } {
-  const stored = typeof r.category === "string" && r.category ? r.category : null;
+  // A conversation that made an audiobook or a video book is found under Videos, whatever else was said in it.
+  const stored = r.has_book === true ? "video" : typeof r.category === "string" && r.category ? r.category : null;
   // Not stored yet: work it out from what the row says (never written back by a read).
   const key = stored ?? categorize([r.title, r.summary, r.preview].filter((v) => typeof v === "string").join(" "));
   const cat = categoryOf(key);
@@ -75,6 +81,84 @@ export function pinFields(r: Record<string, unknown>): {
     emoji: cat.emoji,
     titleCustom: r.title_custom === true,
   };
+}
+
+/**
+ * Tables that exist only inside a conversation, in delete order: children first.
+ * Every statement is scoped by session AND user, so a stray row that names this
+ * session but belongs to someone else is never touched.
+ *
+ * Order notes:
+ *  - buzzy_tool_calls goes before buzzy_turns: its turn_id FK is ON DELETE SET
+ *    NULL, so deleting turns first would strand the call rows with a null turn.
+ *  - buzzy_whiteboard_versions is deleted explicitly before its parent even
+ *    though the FK cascades, so the receipt counts what went (same convention
+ *    as DELETION_STATEMENTS in portability.ts).
+ */
+const SESSION_DELETE_ORDER: Array<[table: string, bySession: boolean]> = [
+  ["buzzy_chat_pictures", true],     // this conversation's picture links; the asset blobs stay (deduped, shared)
+  ["buzzy_tool_calls", true],
+  ["buzzy_voice_metrics", true],
+  ["buzzy_turn_log", true],
+  ["buzzy_turns", true],
+  ["buzzy_brain_touches", true],
+  ["buzzy_hive_messages", true],     // the bot-to-bot exchange that happened in it
+  ["buzzy_animations", true],        // the animation records made from its pictures; their blobs stay (deduped, shared)
+  ["buzzy_whiteboard_versions", true],
+  ["buzzy_whiteboards", true],       // the conversation's own Idea Board (PK is user+session)
+  ["buzzy_chat_messages", true],     // the transcript itself
+  ["buzzy_sessions", false],         // last: the row every other statement hangs off
+];
+
+/**
+ * Delete one of the person's own conversations for good: the session, its
+ * transcript, and everything that only exists inside it (SESSION_DELETE_ORDER).
+ * One transaction — a half-deleted conversation is worse than either extreme.
+ *
+ * What deliberately SURVIVES, and why:
+ *  - the job, its documents and deliverables: the job is the work, the
+ *    conversation is the interview that led to it. Job-deletion semantics are
+ *    still an open owner decision (docs/BZ-P01-OWNERSHIP-MAP.md §8.4); a
+ *    conversation delete is not that decision.
+ *  - buzzy_assets: content-addressed and deduped across conversations — only
+ *    this conversation's chat_pictures links go; the blobs may still be
+ *    referenced from elsewhere.
+ *  - papers and their accepted facts: company-scoped artefacts; session_id
+ *    only records where one was dropped.
+ *  - video books: Library artefacts with their own budget, plan and lifecycle.
+ *  - bz_usage_ledger: the accounting record of what the turns spent, numbers
+ *    only — it goes with the account (CR-67), not with a conversation.
+ *  - board builds and changes: they carry no session reference at all.
+ *
+ * Cloud sync has no tombstones ("Nothing on this computer is deleted or written
+ * over by what comes down"), so this deletes the cloud copy; a linked computer
+ * keeps its local copy until the person deletes it there.
+ *
+ * Returns per-table row counts (the receipt), or null when the conversation is
+ * not theirs (same 404 shape as patchSession — existence is never leaked).
+ */
+export async function deleteSession(
+  sql: Sql,
+  opts: { id: string; userId: string },
+): Promise<Record<string, number> | null> {
+  const owned = await sql.query(
+    `SELECT id FROM buzzy_sessions WHERE id = $1 AND user_id = $2`,
+    [opts.id, opts.userId],
+  );
+  if (!owned.length) return null;
+  const receipt: Record<string, number> = {};
+  const runCascade = async (exec: Sql) => {
+    for (const [table, bySession] of SESSION_DELETE_ORDER) {
+      const where = bySession
+        ? `DELETE FROM ${table} WHERE session_id = $1 AND user_id = $2 RETURNING 1`
+        : `DELETE FROM ${table} WHERE id = $1 AND user_id = $2 RETURNING 1`;
+      const rows = await exec.query(where, [opts.id, opts.userId]);
+      receipt[table] = rows.length;
+    }
+  };
+  if (sql.transaction) await sql.transaction(async (tx) => { await runCascade(tx); });
+  else await runCascade(sql);
+  return receipt;
 }
 
 /**

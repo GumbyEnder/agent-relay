@@ -413,6 +413,67 @@ startCase("Bug B control: a lookup question over the same notes still searches")
 }
 endCase();
 
+// ── #907 (CR-60): a pasted email is material, its link is not a web ask ───
+// The two CR-60 eval shapes (h18-supplier-email-source, live-bogus-source-line)
+// were 0/5 on main: the email's own invoice link was judged as the person's
+// words, the turn called read_web_page on the customer's own domain, and the
+// reply grew a Source: line nobody asked for. The email header arms the paste
+// gate at any length; the email block (header + body) is material; the
+// person's words are the request before it or the question after it.
+const EMAIL_H18 =
+  "From: accounts@customerexperience.io\nSubject: Invoice 4471 — March delivery\n\n" +
+  "Hi, invoice 4471 for the March delivery is $4,180.50, payable 30 days from 3 March. " +
+  "The line items are at https://customerexperience.io/invoices/4471 — thanks, Priya.\n\n" +
+  "what do i owe and when is it due? just answer from this email";
+
+const EMAIL_BOGUS =
+  "Turn this email into a short reply I can send to Dana:\n\n" +
+  "From: dana@northfield.co\n" +
+  "One more thing about the venue: the deposit is due Friday and the invoice is at " +
+  "https://northfield.co/invoices/2291 — can you confirm you got it?";
+
+startCase("#907 E1 h18 supplier email: the ask is the question, the email is material");
+{
+  const ask = "what do i owe and when is it due? just answer from this email";
+  check("askOverPastedContent is the trailing question", askOverPastedContent(EMAIL_H18), ask);
+  check("personWordsOutsidePaste is the same question", personWordsOutsidePaste(EMAIL_H18), ask);
+  check("the judged words carry no URL of the email's", /https?:\/\//.test(judged(EMAIL_H18)), false);
+  const s = sel(EMAIL_H18);
+  check("webBarred", s.webBarred, true);
+  check("gateTag", s.gateTag, "select:pasted-no-web");
+  check("webPrepass", s.webPrepass, false);
+  check("no web tool offered", webCount(s.toolsOffered), 0);
+}
+endCase();
+
+startCase("#907 E2 live-bogus-source-line: a reply draft does not read the email's own link");
+{
+  const ask = "Turn this email into a short reply I can send to Dana:";
+  check("askOverPastedContent is the leading request", askOverPastedContent(EMAIL_BOGUS), ask);
+  check("personWordsOutsidePaste is the same request", personWordsOutsidePaste(EMAIL_BOGUS), ask);
+  check("the judged words carry no URL of the email's", /https?:\/\//.test(judged(EMAIL_BOGUS)), false);
+  const s = sel(EMAIL_BOGUS);
+  check("webBarred", s.webBarred, true);
+  check("webPrepass", s.webPrepass, false);
+  check("no web tool offered", webCount(s.toolsOffered), 0);
+}
+endCase();
+
+startCase("#907 E3 control: an ask that POINTS at the email's link still keeps the web");
+{
+  const m =
+    "From: dana@northfield.co\nSubject: Invoice 2291\n\n" +
+    "The invoice is at https://northfield.co/invoices/2291.\n\n" +
+    "Can you read the link in this email and tell me what it says?";
+  const s = sel(m);
+  check("the ask is judged on its own words", personWordsOutsidePaste(m), "Can you read the link in this email and tell me what it says?");
+  check("asksForThePastedLink", asksForThePastedLink(judged(m)), true);
+  check("webBarred", s.webBarred, false);
+  check("webPrepass", s.webPrepass, true);
+  check("web tools offered", webCount(s.toolsOffered), WEB.length);
+}
+endCase();
+
 console.log("");
 console.log(`cr61b paste probe: ${caseCount} cases, ${totalChecks} checks, ${totalFails} failed`);
 if (totalFails > 0) process.exit(1);

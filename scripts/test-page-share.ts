@@ -35,7 +35,7 @@ import { H3 } from "h3";
 import * as wb from "../src/lib/buzzy/whiteboards";
 import {
   MAX_LIVE_SHARES, MAX_SNAPSHOT_BYTES, NOT_INCLUDED, TOKEN_RE,
-  pageShareRoute, publicHeaders, readPublicPage, renderSharedPage,
+  pageShareRoute, publicFileHeaders, publicHeaders, readPublicFile, readPublicPage, renderSharedPage,
 } from "../src/lib/buzzy/pageShare";
 import { deleteAccountData, DELETION_STATEMENTS } from "../src/lib/buzzy/portability";
 import type { Sql } from "../src/lib/db";
@@ -79,8 +79,9 @@ const route = (user: string, method: string, rest: string, body?: unknown, query
 const mode = (user: string, m: string) => db.query("INSERT INTO buzzy_privacy_mode (user_id, mode) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode", [user, m]);
 const shares = async (user: string) => (await db.query("SELECT * FROM buzzy_page_shares WHERE user_id = $1 ORDER BY created_at", [user])).rows as Array<Record<string, unknown>>;
 const tokenOf = (url: unknown) => String(url).replace("/buzzy/p/", "");
-// Everyone starts on Advocate now (owner, 2026-11-28), and only Open shares. The people in
-// these tests chose Open (and said yes to it), except where a test says otherwise.
+// Everyone starts on Advocate (decided 2026-11-28). A page can be shared from Advocate and from Open
+// (decided 2026-12-23), never from Lockdown. The people in these tests chose Open, except where a
+// test says otherwise.
 for (const u of ["u1", "u2", "u4", "u5", "u6", "u7", "u8", "u9"]) await mode(u, "open");
 
 console.log("\nSharing a page — the logic\n");
@@ -244,26 +245,23 @@ await ok("nobody else can share, see or turn off a person's page", async () => {
   assert.equal((await readPublicPage(sql, tokenOf(first.url))).status, 200, "still on");
 });
 
-await ok("Advocate, Lockdown and the desktop app refuse, in plain words; Open shares", async () => {
+await ok("Lockdown and the desktop app refuse, in plain words; Advocate and Open share", async () => {
   await session("sess_m1", "u3");
   await say("sess_m1", "u3", "user", "hello");
   let r = await route("u3", "GET", "preview", undefined, "board=sess_m1");
-  assert.equal(r.body.canShare, false, "no choice made yet: everyone starts on Advocate");
-  assert.equal(r.body.code, "privacy_advocate");
+  assert.equal(r.body.canShare, true, "no choice made yet: everyone starts on Advocate, which can share one page");
   await mode("u3", "advocate");
   r = await route("u3", "GET", "preview", undefined, "board=sess_m1");
-  assert.equal(r.body.canShare, false);
-  assert.equal(r.body.code, "privacy_advocate");
-  assert.match(String(r.body.message), /your pages stay private/);
-  assert.match(String(r.body.message), /Switch to Open/);
-  r = await route("u3", "POST", "", { board: "sess_m1", confirm: true });
-  assert.equal(r.status, 409);
-  assert.equal(r.body.code, "privacy_advocate");
+  assert.equal(r.body.canShare, true);
+  r = await route("u3", "POST", "", { board: "sess_m1" });
+  assert.equal(r.body.code, "confirm_needed", "in Advocate it asks first, as everywhere");
+  assert.equal((await shares("u3")).length, 0, "looking and asking makes nothing");
   await mode("u3", "lockdown");
   r = await route("u3", "POST", "", { board: "sess_m1", confirm: true });
   assert.equal(r.status, 409);
   assert.equal(r.body.code, "privacy_lockdown");
-  assert.match(String(r.body.error), /nothing leaves BeeZilla/);
+  assert.match(String(r.body.error), /pages are not shared/);
+  assert.match(String(r.body.error), /Switch to Advocate/);
   assert.equal((await shares("u3")).length, 0, "nothing was made");
   await mode("u3", "open");
   r = await route("u3", "POST", "", { board: "sess_m1", confirm: true });
@@ -315,6 +313,48 @@ await ok("\"Who it serves\" never goes out with a link, not even with one made b
   const old = await readPublicPage(sql, token);
   assert.equal(old.status, 200);
   assert.ok(old.html.includes("Loose idea") && !old.html.includes("Moosomin"), "an older copy that holds it does not show it");
+});
+
+await ok("its pictures, songs and videos are on the page, and only those: not another file, not without the link", async () => {
+  const { PNG } = await import("pngjs");
+  const png = PNG.sync.write(Object.assign(new PNG({ width: 2, height: 2 }), {}));
+  const store = async (user: string, type: string, body: Buffer) => Number(((await db.query("INSERT INTO buzzy_assets (user_id, sha256, filename, rel_path, content_type, bytes, body) VALUES ($1, $2, 'f', 'f', $3, $4, $5) RETURNING id",
+    [user, "sha-" + Math.random(), type, body.length, body])).rows[0] as { id: number }).id);
+  const [pic, song, doc, other, hers] = [await store("u7", "image/png", png), await store("u7", "audio/mpeg", Buffer.from("\u00ff\u00fb\u0090\u0000la la la", "latin1")), await store("u7", "application/pdf", Buffer.from("%PDF secret")), await store("u7", "image/png", png), await store("u8", "image/png", png)];
+  const at = (id: number) => `/api/buzzy/assets/${id}`;
+  await saveBoard("u7", "talk", [
+    card("p1", { kind: "photo", title: "shop-window.png", url: at(pic), contentType: "image/png" }), card("p2", { kind: "photo", title: "The window <again>", url: at(pic), contentType: "image/png" }),
+    card("s1", { kind: "audio", title: "Folk / banjo", url: at(song), contentType: "audio/mpeg" }), card("d1", { kind: "document", title: "Plan.pdf", url: at(doc), contentType: "application/pdf" }),
+    card("w1", { kind: "person", title: "Aunt Rose", url: at(other), contentType: "image/png" }), card("x1", { kind: "photo", title: "not hers", url: at(hers), contentType: "image/png" }),
+  ]);
+  const pre = await route("u7", "GET", "preview", undefined, "board=talk");
+  assert.equal((pre.body.includes as Array<{ detail: string }>)[0]!.detail, "5 cards, with 1 picture and 1 song", "the window counts them, the same picture once");
+  assert.match(NOT_INCLUDED.join(), /3D models, documents, other files and drawings/);
+  const share = (await route("u7", "POST", "", { board: "talk", confirm: true })).body.share as { id: string; url: string };
+  const token = tokenOf(share.url), { html } = await readPublicPage(sql, token);
+  assert.ok(html.includes(`<img src="/buzzy/p/${token}/files/${pic}" alt="shop-window.png"`) && html.includes(`<audio controls preload="none" src="/buzzy/p/${token}/files/${song}"`));
+  assert.ok(!html.includes("<h3>shop-window.png") && html.includes("The window &lt;again&gt;"), "a file's name says nothing under the picture itself; a real name stays, as text");
+  const file = async (t: string, id: number) => await readPublicFile(sql, t, id);
+  const f = (await file(token, pic))!;
+  assert.ok(f.type === "image/png" && f.searchBlocked && Buffer.compare(Buffer.from(f.body), png) === 0);
+  assert.equal((await file(token, song))!.type, "audio/mpeg");
+  for (const [what, id] of [["a document", doc], ["what is on Who it serves", other], ["somebody else's file", hers], ["no file at all", 999999]] as const) assert.equal(await file(token, id), null, what);
+  assert.equal(await file("ps_" + "x".repeat(43), pic), null, "another address opens nothing");
+  assert.match(publicFileHeaders(f)["x-robots-tag"]!, /noindex/);
+  assert.match(publicFileHeaders(f)["content-security-policy"]!, /default-src 'none'; sandbox/);
+  assert.match(publicHeaders(200, true)["content-security-policy"]!, /default-src 'none'; img-src 'self'; media-src 'self'/);
+  // Added to the board later: private until the copy is updated.
+  await saveBoard("u7", "talk", [card("p1", { kind: "photo", title: "shop-window.png", url: at(pic), contentType: "image/png" }), card("o1", { kind: "photo", title: "new", url: at(other), contentType: "image/png" })]);
+  assert.equal(await file(token, other), null, "what is added later stays private");
+  await mode("u7", "lockdown");
+  assert.equal(await file(token, pic), null, "in Lockdown no file opens either");
+  await mode("u7", "open");
+  assert.ok(await file(token, pic));
+  await db.query("DELETE FROM buzzy_assets WHERE id = $1", [song]);
+  assert.equal(await file(token, song), null, "one thrown out of the Library is gone from the page at once");
+  assert.equal(publicFileHeaders(f)["x-frame-options"], "DENY");
+  await route("u7", "DELETE", share.id);
+  assert.equal(await file(token, pic), null, "stopping the page stops its files");
 });
 
 await ok("a page too big to read is refused", async () => {

@@ -81,6 +81,7 @@ Object.assign(process.env, {
   BZ_MUSIC_VIA_GATEWAY: base,
   BZ_DEFAULT_PLAN: "pro",
   BZ_VB_STARTER_BUDGET: "3",
+  BZ_VB_CLOCK_MS: "0",
 });
 if (!postgresProbe) delete process.env.DATABASE_URL;
 delete process.env.BRAVE_API_KEY;
@@ -301,8 +302,8 @@ console.log("one move per picture, never a bounce, faces kept in frame:");
   ok(`pushes stop before cutting the face (${cut} cut)`, cut === 0);
   const z0 = Motion.cropAt({ type: "push", focus: { x: 0.5, y: 0.4, w: 0.2, h: 0.2 } }, 0, 2048, 1152, 1920, 1080);
   const z1 = Motion.cropAt({ type: "push", focus: { x: 0.5, y: 0.4, w: 0.2, h: 0.2 } }, 1, 2048, 1152, 1920, 1080);
-  const zr = Motion.cropAt({ type: "push", focus: { x: 0.5, y: 0.4, w: 0.2, h: 0.2 } }, 0.7, 2048, 1152, 1920, 1080);
-  ok("the camera rests for the last 30% of a shot", Math.abs(zr.w - z1.w) < 1e-6 && Math.abs(zr.x - z1.x) < 1e-6 && zr.w < z0.w, { zr, z1 });
+  const zr = Motion.cropAt({ type: "push", focus: { x: 0.5, y: 0.4, w: 0.2, h: 0.2 } }, 0.9, 2048, 1152, 1920, 1080);
+  ok("the camera never waits: the last tenth of a shot moves as much as every other", Math.abs(Math.log(zr.w / z1.w) - Math.log(z0.w / z1.w) / 10) < 1e-6 && zr.w > z1.w, { z0, zr, z1 });
   ok(`a push is a real move, not a nudge (${(z0.w / z1.w).toFixed(2)}× closer)`, z0.w / z1.w >= 1.08);
   const shots = [{ scene: 1 }, { scene: 1 }, { scene: 1, move: { type: "push" } }, { scene: 1, move: { type: "push" } }, { scene: 2 }, { scene: 2, move: { type: "pan" } }, { scene: 2, move: { type: "pan" } }];
   const server = VB.planMoves(shots as never).map((m) => m.type + (m.dir ?? ""));
@@ -1102,6 +1103,19 @@ row = (await job.getBook(sql, started.id))!;
   await job.settled(s2.id);
   const r2 = (await job.getBook(sql, s2.id))!;
   ok("sound only makes no pictures", r2.data.spend.pictures === 0 && r2.data.scenes[0]!.state === "done", { spend: r2.data.spend, status: r2.status });
+  // Owner, 24 Dec 2026: "None of the books seem to have any video component". A sound-only book gets its
+  // pictures on the person's press; its voices and music are kept, and nothing is spent before the press.
+  const cost = job.addPicturesCost(r2);
+  ok("a finished sound-only book says what its pictures would cost", cost != null && cost > 0, { cost, status: r2.status });
+  const voicesOf = (row: typeof r2) => row.data.scenes.flatMap((s) => s.beats.flatMap((b) => (b.voice ? [`${b.id} ${b.voice.assetId}`] : [])));
+  const added = structuredClone(r2);
+  ok("their press adds pictures", await job.addPictures(sql, added) === true);
+  job.kick(s2.id);
+  await job.settled(s2.id);
+  const r3 = (await job.getBook(sql, s2.id))!;
+  ok("…it is a video book now, with a picture for every shot", r3.data.brief.format === "videobook" && r3.data.scenes.flatMap((s) => s.shots).length > 0 && r3.data.scenes.flatMap((s) => s.shots).every((x) => !!x.picture), { status: r3.status, held: r3.held_for, log: r3.data.log.slice(-4) });
+  ok("…the voices it had are the ones it has", voicesOf(r2).length > 0 && voicesOf(r2).every((v) => voicesOf(r3).includes(v)), { before: voicesOf(r2), after: voicesOf(r3) });
+  ok("…and there is nothing left to add", job.addPicturesCost(r3) === null);
   const stopped = await job.noteFromPerson(sql, r2, "stop");
   ok("'stop' stops it", stopped.stopped === true && (await job.getBook(sql, s2.id))!.status === "stopped");
 }
@@ -1204,6 +1218,27 @@ row = (await job.getBook(sql, started.id))!;
     ensemble.data.spend.voiceSeconds > audio.seconds, { recorded, speaker: timeline.voice[0]?.speaker });
 }
 
+// Seen live, 26 December 2026: "Ruth said," read alone came back with the vow behind it, every time.
+{
+  const fixture: import("../src/lib/buzzy/videoBookJob").BookRow = { ...structuredClone(row), id: job.newBookId(), status: "running", held_for: null, resume_at: null, error: null, budget_cents: 500 };
+  fixture.data.spend = VB.emptySpend();
+  delete fixture.data.providerFailure;
+  const line = (say: string) => ({ id: `tag-${say.length}`, who: VB.NARRATOR, say, picture: "A road", cast: [], focus: "" });
+  const sc: import("../src/lib/buzzy/videoBook").Scene = { ...fixture.data.scenes[0]!, id: "voice-tag", n: 92, state: "written", shots: [], beats: [line("Ruth said,")] };
+  fixture.data.scenes = [sc];
+  const before = calls().filter((c) => c.kind === "audio").length;
+  await job.__test.attemptStep(sql, fixture, async () => job.__test.sceneStep(sql, fixture, sc));
+  const takes = calls().filter((c) => c.kind === "audio").length - before;
+  ok("a tag of two words that ends in a comma is read alone in one take, and its words stay as written", takes === 1 && sc.beats[0]!.voice?.transcript === "Ruth said." && sc.beats[0]!.say === "Ruth said," && fixture.status === "running", { takes, voice: sc.beats[0]!.voice, status: fixture.status });
+  // A line that failed a round is read in shorter pieces.
+  sc.beats = [line("“Don’t urge me to leave you, and to return from following you, for where you go, I will go;")];
+  fixture.data.providerFailure = { stage: "scene:92:voices", maker: "voice", count: 1, charged: 1 };
+  const from = calls().filter((c) => c.kind === "audio").length;
+  await job.__test.attemptStep(sql, fixture, async () => job.__test.sceneStep(sql, fixture, sc));
+  const pieces = calls().filter((c) => c.kind === "audio").slice(from);
+  ok("a line that came out wrong before is read in shorter pieces, every word once", pieces.length === 2 && pieces.reduce((n, c) => n + Number(c.words), 0) === 19 && Boolean(sc.beats[0]!.voice) && !fixture.data.providerFailure, { pieces: pieces.map((c) => c.words), voice: sc.beats[0]!.voice?.transcript });
+}
+
 // A rejected voice take must never become the saved line, even after all attempts.
 {
   for (const mode of ["once", "always"] as const) {
@@ -1229,10 +1264,12 @@ row = (await job.getBook(sql, started.id))!;
       ok("one bad take is discarded and the exact corrected transcript and duration are saved",
         !!voice && voice.transcript === words && voice.seconds === 2 && fixture.status === "running", voice);
     } else {
-      ok("two bad takes leave no audio asset and hold until the person explicitly continues",
+      ok("bad takes leave no audio asset; the line is recorded again by itself in a few minutes",
         !voice && resultsAfter === resultsBefore && fixture.status === "held" &&
-        fixture.held_for === "provider" && fixture.resume_at === null &&
-        /could not read this line exactly.*keep going/i.test(job.statusLine(fixture)), { status: fixture.status, voice });
+        fixture.held_for === "provider" && Date.parse(fixture.resume_at ?? "") > Date.now() + 200_000 &&
+        fixture.data.providerFailure?.maker === "voice" && fixture.data.providerFailure.charged === 1 &&
+        /voice maker.*try again by myself/i.test(job.statusLine(fixture)) &&
+        /could not read this line exactly/i.test(fixture.data.log.at(-1)?.text ?? ""), { status: fixture.status, voice, line: job.statusLine(fixture) });
     }
   }
 }
@@ -1287,21 +1324,29 @@ row = (await job.getBook(sql, started.id))!;
     ...structuredClone(row), id: "vb-worker-fixture-not-in-db", stage, status: "running" as const,
     held_for: null, resume_at: null, error: null,
   }) as NonNullable<Awaited<ReturnType<typeof job.getBook>>>;
-  let stuck = local();
-  for (let i = 1; i <= 6; i++) {
-    await job.__test.attemptStep(sql, stuck, async () => { throw job.__test.providerHold("writing"); });
-    if (i < 6) {
-      ok("writing attempt " + i + " holds for about five minutes and names writing only",
-        stuck.status === "held" && stuck.held_for === "provider" &&
-        Date.parse(stuck.resume_at!) - Date.now() >= 299_000 &&
-        /writing model/.test(job.statusLine(stuck)) && !/picture|voice/.test(job.statusLine(stuck)));
+  // A maker that turns orders away costs nothing: the book goes on trying by itself, often for half a day and then
+  // every hour for a week. Tries that were paid for and gave nothing stop it after six.
+  const failing = async (paid: boolean, most: number) => {
+    const waits: number[] = [];
+    let row = local(), named = true;
+    for (let i = 1; i <= most && row.status !== "failed"; i++) {
+      await job.__test.attemptStep(sql, row, async () => { if (paid) row.data.spend.planningCalls++; throw job.__test.providerHold("writing"); });
+      if (row.status !== "held") break;
+      waits.push(Math.round((Date.parse(row.resume_at!) - Date.now()) / 60_000));
+      named &&= row.held_for === "provider" && /writing model/.test(job.statusLine(row)) && !/picture|voice/.test(job.statusLine(row));
       // Simulate reloading the persisted JSON after an automatic retry became due.
-      stuck = { ...structuredClone(stuck), status: "running", held_for: null, resume_at: null };
+      row = { ...structuredClone(row), status: "running", held_for: null, resume_at: null };
     }
-  }
-  ok("attempt six fails without an automatic resume and tells the person how to try again",
-    stuck.status === "failed" && stuck.resume_at === null && stuck.held_for === null &&
-    !!stuck.error?.includes("6 tries") && stuck.error.includes("say keep going"));
+    return { row, named, waits };
+  };
+  const free = await failing(false, 400), hours = (list: number[]) => list.reduce((a, b) => a + b, 0) / 60, often = free.waits.filter((m) => m < 60);
+  ok("refused writing is tried again by itself: every five, then every ten minutes for half a day, then every hour for about a week, and names writing only",
+    free.named && free.waits[0] === 5 && often.at(-1) === 10 && hours(often) > 10 && hours(often) < 14 && free.waits.at(-1) === 60 && hours(free.waits) / 24 > 6 && hours(free.waits) / 24 < 8 && free.row.status === "failed", { hours: hours(free.waits), often: often.length, tries: free.waits.length, status: free.row.status });
+  const charged = await failing(true, 200);
+  let stuck = charged.row;
+  ok("six paid tries that gave nothing fail without an automatic resume and tell the person how to try again",
+    charged.named && charged.waits.length === 5 && stuck.status === "failed" && stuck.resume_at === null && stuck.held_for === null &&
+    !!stuck.error?.includes("6 tries") && stuck.error.includes("say keep going"), { waits: charged.waits, error: stuck.error });
   const budget = await job.noteFromPerson(sql, stuck, "Let's use $10 for it");
   ok("a budget-only message changes the ceiling but cannot restart an exhausted maker or queue a paid change",
     budget.budget === 10 && !budget.queued && !budget.resumed && stuck.status === "failed");
@@ -1555,14 +1600,84 @@ row = (await job.getBook(sql, started.id))!;
   ok("an amount at that stop makes the rest", all.status === "done" && !all.data.previewFirst, { status: all.status, log: all.data.log.slice(-3) });
 }
 
+// Owner, 25 December 2026: "The key feature is that the audiobook has a video that pans in and out of
+// people's faces, generates a character sheet, and does all that stuff as an orchestration."
+{
+  const began = calls().length;
+  const brief = { title: "The Kite on the Hill", minutes: 1, characters: 2, objects: 0, audience: "everyone", look: "realistic cinematic photographs", wants: null, text: "", questions: [], rules: [] };
+  const start = await job.startVideoBook({ userId, sessionId: "sess_vb_faces", words: "Make me an audiobook about Dora and her kite", ask: { sure: true, topic: "Dora and her kite", wants: "videobook" }, brief });
+  await job.settled(start.id);
+  const kite = (await job.getBook(sql, start.id))!;
+  const mine = calls().slice(began).filter((c) => c.kind === "image").map((c) => ({ prompt: String(c.prompt) }));
+  const sheets = mine.filter((c) => /character sheet for/i.test(c.prompt));
+  ok("a book of one scene is made whole on the starter amount", kite.status === "done" && kite.budget_cents == null, { status: kite.status, held: kite.held_for, log: kite.data.log.slice(-3) });
+  ok("a sheet that came out as a drawing is made again as a photograph, once", sheets.filter((c) => /sheet for Dora/.test(c.prompt)).length === 2 && sheets.filter((c) => /sheet for Milo/.test(c.prompt)).length === 1
+    && kite.data.cast.find((c) => c.id === "dora")?.sheet?.version === 2 && /looks like a drawing/.test(sheets.filter((c) => /sheet for Dora/.test(c.prompt))[1]!.prompt), sheets.map((c) => c.prompt.slice(0, 160)));
+  const shots = kite.data.scenes[0]!.shots;
+  const face = (s: (typeof shots)[number]) => s.size === "face" || s.size === "medium";
+  ok("never two pictures in a row without a face to go into", shots.length >= 6 && shots.every((s, i) => i === 0 || face(s) || face(shots[i - 1]!)), shots.map((s) => [s.size, s.focusWords]));
+  ok("words that stay on one person go to the face of the one who hears them, not to an empty place", shots.every((s, i) => i === 0 || !(s.size === "face" && shots[i - 1]!.size === "face" && s.focusWords === shots[i - 1]!.focusWords)) && shots.some((s) => s.focusWords === "Milo's face") && shots.filter(face).every((s) => s.cast.length > 0), shots.map((s) => [s.size, s.focusWords, s.cast]));
+  const milo = mine.filter((c) => /third arm/.test(c.prompt));
+  ok("a picture with a clear mistake is made once more, told what was wrong, and the second one is used", milo.length === 1 && kite.data.remade === 2 && kite.data.log.some((l) => /third arm.*made it again/.test(l.text)), { again: milo.length, remade: kite.data.remade, log: kite.data.log.map((l) => l.text) });
+  ok("every picture is counted, the second tries too", kite.data.spend.pictures === mine.length, { spend: kite.data.spend.pictures, made: mine.length });
+  // Live, 25 December 2026: "Is my audiobook finished?" ordered a new book ($15.05) and began to spend.
+  {
+    const { bookTurnKind, runBookTurn } = await import("../src/lib/buzzy/videoBookTurn");
+    const books = async () => (await job.listBooks(sql, userId)).length;
+    const at = async (status: string, budget: number | null = null) => { await sql`UPDATE buzzy_video_books SET status = ${status}, held_for = ${status === "held" ? "budget" : null}, budget_cents = ${budget} WHERE id = ${start.id}`; };
+    const say = async (message: string, sessionId = "sess_vb_faces") => {
+      const turn = await bookTurnKind({ userId, sessionId, message, clipAsked: false, classifyEdit: async () => true });
+      const reply = turn ? await runBookTurn({ userId, sessionId, message, turn, lockdown: false }) : null;
+      if (turn?.kind === "note") await job.settled(turn.row.id);
+      return { turn, reply, row: (await job.getBook(sql, start.id))! };
+    };
+    const count = await books(), calledBefore = calls().length;
+    const kept: string[] = [];
+    for (const status of ["done", "held", "stopped"]) for (const message of ["Is my audiobook finished?", "Audiobook done yet?", "Would $50 cover the whole book?", "Would fifty dollars be enough for the whole book", "Should I add $5?", "What did the audiobook cost so far?"]) {
+      await at(status, 300);
+      const r = await say(message);
+      if (r.turn?.kind === "start" || r.row.status !== status || r.row.budget_cents !== 300 || r.row.data.inbox.length) kept.push(`${status}: ${message} → ${r.turn?.kind} ${r.row.status} ${r.row.budget_cents}`);
+    }
+    ok("a question about a finished, waiting or stopped book orders nothing, sets no limit and starts nothing again", !kept.length && (await books()) === count && calls().length === calledBefore, kept);
+    await at("done");
+    const done = await say("Is it finished?"), elsewhere = await say("Where is my audiobook?", "sess_vb_somewhere_else");
+    ok("…and is answered from the record, in another conversation too", /"The Kite on the Hill" is finished: /.test(done.reply?.replyText ?? "") && elsewhere.turn?.kind === "note" && elsewhere.turn.row.user_id === userId, [done.reply?.replyText, elsewhere.turn?.kind]);
+    await at("stopped");
+    const change = await say("Make Dora's coat blue");
+    ok("a change to a stopped book is kept and starts nothing", change.row.status === "stopped" && change.row.data.inbox.length === 1 && /It is stopped: say "keep going"/.test(change.reply?.replyText ?? "") && calls().length === calledBefore, [change.row.status, change.row.data.inbox, change.reply?.replyText]);
+    const going = await say("keep going");
+    ok("…until they say keep going", going.row.status === "done" && !going.row.data.inbox.length && calls().length > calledBefore, [going.row.status, going.row.data.inbox]);
+    await at("held");
+    const stop = await say("Stop my audiobook");
+    ok('"Stop my audiobook" stops it, and orders no other', stop.row.status === "stopped" && (await books()) === count && /I've stopped your book/.test(stop.reply?.replyText ?? ""), [stop.row.status, stop.reply?.replyText]);
+    ok("control words where there is no book do nothing", (await bookTurnKind({ userId, sessionId: "sess_vb_none", message: "Stop my audiobook", clipAsked: false })) === null && (await bookTurnKind({ userId, sessionId: "sess_vb_none", message: "Finish my audiobook", clipAsked: false })) === null);
+    await at("held", 300);
+    const mixed = await say("Would $50 be enough? Also make Dora's coat green.");
+    ok("an amount somebody only asks about never becomes the limit, whatever else they say", mixed.turn?.kind === "note" && mixed.row.budget_cents === 300 && !mixed.row.data.inbox.length, [mixed.turn?.kind, mixed.row.status, mixed.row.budget_cents, mixed.row.data.inbox]);
+    // Words that only name one are read by the model; without its yes nothing starts.
+    const asked = () => calls().filter((c) => c.answered === "classify").length;
+    const read = async (message: string, lockdown = false) => { const before = asked(); const turn = await bookTurnKind({ userId, sessionId: "sess_vb_none", message, clipAsked: false, lockdown }); return [turn?.kind ?? null, asked() - before]; };
+    const cases = [await read("Great, now make the audiobook"), await read("Can we turn this into an audiobook?"), await read("audiobook has no sound"), await read("Great, now make the audiobook", true), await read("Make me an audiobook about bees"), await read("Is there an audiobook of Ruth?")];
+    ok("unclear words are read by the model: its yes orders, its no does not, and in Lockdown nothing is asked or ordered", JSON.stringify(cases) === JSON.stringify([["start", 1], ["start", 1], [null, 1], [null, 0], ["start", 0], [null, 0]]), cases);
+    await at("done");
+    const here = async (message: string) => (await bookTurnKind({ userId, sessionId: "sess_vb_faces", message, clipAsked: false, classifyEdit: async () => true }))?.kind ?? null;
+    const more = [await here("It is lovely, thank you. Now make me another audiobook, about bees."), await here("Make it a documentary."), await here("The audiobook has no sound")];
+    ok("where a book is, another one is a new book, and \"it\" is the one that is there", JSON.stringify(more) === JSON.stringify(["start", "note", "note"]), more);
+    await sql`UPDATE buzzy_video_books SET data = ${JSON.stringify(kite.data)}::jsonb, status = 'done', budget_cents = NULL WHERE id = ${start.id}`;
+  }
+  const tl = VB.buildTimeline(kite.id, kite.data);
+  ok("the camera moves exactly as long as its picture is up, the fade into the next one included, and never sideways", tl.shots.every((s, i) => s.move.type !== "pan" && Math.abs(Number(s.move.seconds) - (s.end - s.start + (i === tl.shots.length - 1 ? 0 : s.fade))) < 0.011 && s.end === (tl.shots[i + 1]?.start ?? tl.duration)), tl.shots.map((s) => [s.start, s.end, s.fade, s.move.type, s.move.seconds]));
+  ok("the camera is told which pictures have a face, for how long, and never only slides past one", tl.shots.every((s, i) => Number(s.move.seconds) > 3 && (shots[i]!.size === "detail" ? s.move.face === false : s.move.face === true && s.move.type !== "pan")), tl.shots.map((s) => s.move));
+}
+
 // A thrown vision lookup releases its reservation unless the provider already answered.
 {
   const focusRow = structuredClone(row);
   focusRow.budget_cents = 200;
   focusRow.data.spend = VB.emptySpend();
-  const noAnswer = await job.__test.findFocus(sql, focusRow, 1, "a face", async () => { throw new Error("synthetic lookup error"); });
+  const noAnswer = await job.__test.lookOver(sql, focusRow, 1, "a face", async () => { throw new Error("synthetic lookup error"); });
   const released = focusRow.data.spend.looks === 0;
-  const afterAnswer = await job.__test.findFocus(sql, focusRow, 1, "a face", async (_sql, _user, _pick, config) => {
+  const afterAnswer = await job.__test.lookOver(sql, focusRow, 1, "a face", async (_sql, _user, _pick, config) => {
     config.onProviderAnswer?.();
     throw new Error("synthetic unusable answer");
   });
@@ -1627,17 +1742,26 @@ row = (await job.getBook(sql, started.id))!;
     heldId = start.id;
     await job.settled(start.id);
     const paused = (await job.getBook(sql, start.id))!;
-    ok("two failed image attempts hold the book with no retry time or subsequent picture spend",
-      requests === 2 && paused.status === "held" && paused.held_for === "provider" && paused.resume_at === null
-      && paused.data.pictureFailures === 2 && paused.data.spend.pictures === 2
-      && paused.data.log.some(line => JSON.stringify(line).includes("paused before spending more"))
+    ok("two unusable pictures of a character sheet make the book wait ten minutes, without another paid try before that",
+      requests === 2 && paused.status === "held" && paused.held_for === "provider" && Math.round((Date.parse(paused.resume_at ?? "") - Date.now()) / 60_000) === 10
+      && paused.data.pictureFailures === 2 && paused.data.spend.pictures === 2 && /try again by myself/.test(job.statusLine(paused))
       && paused.data.log.some(line => JSON.stringify(line).includes("paidPicture")), { requests, status: paused.status, resume: paused.resume_at, log: paused.data.log.slice(-4) });
+    // Each time it goes on by itself it pays for one try; after five in all it stops spending.
+    for (let i = 0; i < 6; i++) {
+      await sql`UPDATE buzzy_video_books SET resume_at = now() - interval '1 second' WHERE id = ${start.id} AND resume_at IS NOT NULL`;
+      await job.resumeBooks(sql, userId);
+      await job.settled(start.id);
+    }
+    const enough = (await job.getBook(sql, start.id))!;
+    ok("after five unusable pictures it pauses before spending more, until the person says go on",
+      requests === 5 && enough.status === "held" && enough.held_for === "provider" && enough.resume_at === null && enough.data.spend.pictures === 5
+      && /paused before spending more/.test(job.statusLine(enough)), { requests, status: enough.status, resume: enough.resume_at, line: job.statusLine(enough) });
     const view = await job.bookSummary(sql, paused);
     ok("the page says why a picture is missing, without code details",
       view.problems.some((p) => /call stack/i.test(p)) && !view.problems.some((p) => /videoBookJob\.ts:\d/.test(p)), view.problems);
-    await job.noteFromPerson(sql, paused, "Let's use $10 for it");
+    await job.noteFromPerson(sql, enough, "Let's use $10 for it");
     await job.settled(start.id);
-    ok("changing the budget does not bypass the picture failure pause", requests === 2 && (await job.getBook(sql, start.id))?.status === "held");
+    ok("changing the budget does not bypass the picture failure pause", requests === 5 && (await job.getBook(sql, start.id))?.status === "held");
   } finally {
     globalThis.fetch = priorFetch;
   }
@@ -1659,9 +1783,17 @@ row = (await job.getBook(sql, started.id))!;
   runInNewContext(readFileSync("public/buzzy/videobook.js", "utf8"), { window: localWindow });
   const ctx = { save() {}, restore() {}, fillRect() {}, drawImage() { events.push("picture"); }, fillText(title: string) { events.push(title); } };
   const sim = { title: "Jonah", palette: {}, chapters: [{ start: 0, title: "At the port" }, { start: 5, title: "The storm" }],
-    shots: [{ id: "first", start: 0, end: 12, motionEnd: 3, fade: 0.6 }, { id: "later", start: 10, end: 12, fade: 0.6 }] };
+    shots: [{ id: "first", start: 0, end: 12, fade: 0.6 }, { id: "later", start: 10, end: 12, fade: 0.6 }] };
   localWindow.BeeZillaVideoBook.drawFrame(ctx, sim, { first: { width: 40, height: 30 } }, 6, 640, 360);
   ok("the last good picture stays up through a missing scene", events.join() === "picture", events);
+  // The camera's clock runs from the moment a picture appears to the moment it is gone.
+  const clock: number[] = [];
+  localWindow.BeeZillaMotion.cropAt = ((_m: unknown, t: number) => { clock.push(Math.round(t * 1000) / 1000); return { x: 0, y: 0, w: 40, h: 30 }; }) as never;
+  const one = { ...sim, shots: [{ id: "first", start: 0, end: 6, fade: 0.6 }, { id: "first", start: 6, end: 12, fade: 0.6 }] };
+  for (const at of [0, 3.3, 6.59]) localWindow.BeeZillaVideoBook.drawFrame(ctx, one, { first: { width: 40, height: 30 } }, at, 640, 360);
+  ok("the move starts with the picture and ends with it, the fade included", clock[0] === 0 && clock[1] === 0.5 && clock[2]! > 0.997 && clock[3]! > 0.08, clock);
+  events.length = 0;
+  localWindow.BeeZillaMotion.cropAt = () => ({ x: 0, y: 0, w: 40, h: 30 });
   events.length = 0;
   localWindow.BeeZillaVideoBook.drawFrame(ctx, sim, {}, 6, 640, 360);
   ok("a scene with no available pictures draws its chapter title instead of black", events.join() === "The storm", events);

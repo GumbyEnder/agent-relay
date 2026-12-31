@@ -36,6 +36,11 @@ const browser = runInNewContext(brand + "\nbrandName");
 const examples = [
   ["Bezella, open Bee Zilla.", "BeeZilla, open BeeZilla."],
   ["Bezilla and Beezill", "BeeZilla and BeeZilla"],
+  // M-06 daily 2026-12-28: the recorder lane heard "Beezillic" (WER 0.08).
+  ["Beezillic", "BeeZilla"],
+  ["beezillic", "BeeZilla"],
+  ["Tell me in one sentence what Beezillic can do for a small bakery.", "Tell me in one sentence what BeeZilla can do for a small bakery."],
+  ["Beezillic dot net", "beezilla.net"],
   ["Bee-Zilla's name", "BeeZilla's name"],
   ["BeeZilla", "BeeZilla"],
   ["Visit Bee Zilla dot net.", "Visit beezilla.net."],
@@ -50,6 +55,7 @@ const examples = [
 const unchanged = [
   "Mozilla, Godzilla, a zillion, ZIL, Zill, Zilla, Zella, vanilla",
   "Brazilian bees, be silly, bee seller, bee's knees, Agent Relay",
+  "Beezilliant, Beezillica, Beezillary",
   "mybezilla.net bezilla2.net bébezilla.net bezillaé",
   "m.bezilla.net foo-bezilla.net hello@bezilla.net bezilla.net.example",
   "https://other.net/bezilla.net bezilla@example.net bezilla.net@other.net",

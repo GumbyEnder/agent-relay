@@ -46,6 +46,18 @@ const opSnippet = (host: string | undefined) =>
     "(function(){",
     "if(typeof window.op!=='function'){window.op=function(){var n=[];return new Proxy(function(){arguments.length&&n.push([].slice.call(arguments))},{get:function(t,r){return\"q\"===r?n:function(){n.push([r].concat([].slice.call(arguments)))}} ,has:function(t,r){return\"q\"===r}}) }();}",
     `try{window.op('init',{clientId:'${openpanelClientId(host)}',trackScreenViews:true,trackOutgoingLinks:false,trackAttributes:true});}catch(err){if(window.console)console.warn('[analytics] op init skipped:',err&&err.message);}`,
+    // One funnel helper for every page: talk.html, login.html and nav.js emit
+    // product events (flow_started … deliverable_viewed, magic_link_*, login_*)
+    // through bzTrack so the property set stays in one place. app:'web' is the
+    // split key for the desktop beacon (app:'desktop') once that lands. Guarded
+    // like op itself: analytics must never be able to take a page down.
+    "window.bzTrack=function(n,p){try{if(typeof window.op==='function'){var q=p||{};q.app='web';window.op('track',n,q);}}catch(e){}};",
+    "window.bzIdentify=function(id){try{if(typeof window.op==='function'&&id)window.op('identify',{profileId:String(id)});}catch(e){}};",
+    // Pages can fire events before this snippet runs (e.g. login.html's
+    // boot-time ?link=expired signal): they queue on window.__bzPending and
+    // we drain into bzTrack now that it exists. The op proxy buffers calls
+    // until op1.js loads, so nothing is lost below either.
+    "var bzP=window.__bzPending||[];window.__bzPending=[];for(var bzI=0;bzI<bzP.length;bzI++){try{window.bzTrack(bzP[bzI][0],bzP[bzI][1]);}catch(e){}}",
     "})();",
     "</script>",
     '<script src="https://openpanel.dev/op1.js" defer async></script>',
@@ -230,6 +242,11 @@ export default defineEventHandler(async (event) => {
   const baseDir = (sub: string) => resolve(process.cwd(), sub, "buzzy");
   const readBuzzyFile = async (rel: string): Promise<Buffer | null> => {
     const candidates = [
+      // The build moves the raw page templates here (scripts/move-page-templates.mjs)
+      // so Nitro's static handler can no longer answer /buzzy/<page>.html with the
+      // bare template; the clean route reads them from here. Assets never live in
+      // this dir, so an asset read falls straight through to the public candidates.
+      resolve(process.cwd(), ".output", "server", "pages", rel),
       join(baseDir("public"), rel),
       join(baseDir(".output/public"), rel),
     ];
@@ -245,6 +262,24 @@ export default defineEventHandler(async (event) => {
 
   if (name.includes(".")) {
     const ext = name.slice(name.lastIndexOf(".")).toLowerCase();
+    // The raw /buzzy/<page>.html alias must never serve the bare template: the
+    // serve-time seam (canonical nav, the account-link repaint, nav.css, and the
+    // device page's clickjacking headers) runs only on the clean route. The build
+    // moves the templates out of the static dir (scripts/move-page-templates.mjs)
+    // so Nitro's static handler stops answering these first; this branch turns any
+    // .html page request that arrives into a 301 to the clean route. A .html whose
+    // base is not a known page still 404s, exactly as before.
+    if (ext === ".html") {
+      const base = name.slice(0, name.lastIndexOf("."));
+      if (PAGES.has(base)) {
+        const qs = (event.path ?? "").includes("?")
+          ? "?" + (event.path ?? "").split("?").slice(1).join("?")
+          : "";
+        return sendRedirect(event, "/buzzy/" + base + qs, 301);
+      }
+      setResponseStatus(event, 404);
+      return out("<h1>Not found</h1>", 404);
+    }
     const mime = ASSET_MIME[ext];
     if (!mime) {
       setResponseStatus(event, 404);

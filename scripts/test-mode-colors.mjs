@@ -125,8 +125,8 @@ for (const mode of ["open", "advocate", "lockdown"]) {
 }
 // …and the button draws nothing but those two, so no state (pointer over it, its picker open) can bring the accent back.
 check("buttons.css paints a button's words with --btn-ink", /color: var\(--btn-ink\) !important;/.test(buttons));
-const main = /--btn-main:\s*linear-gradient\(([\s\S]*?)\);/.exec(buttons);
-check("and a filled one with --btn-tone alone", !!main && /var\(--btn-tone\)/.test(main[1]) && !/--bz-accent|#(?!ffffff|000000)[0-9a-f]{3,6}/i.test(main[1]), main ? main[1].replace(/\s+/g, " ") : "no --btn-main");
+const main = /--btn-main:\s*([^;]+);/.exec(buttons);
+check("and a filled one with --btn-tone alone", !!main && main[1].trim() === "var(--btn-tone)", main ? main[1].replace(/\s+/g, " ") : "no --btn-main");
 check("the focus ring is in the mode's colour", rules.some((r) => r.selector === ".privacy-btn:focus-visible" && /var\(--btn-ink\)/.test(r.decls.outline || "")));
 
 // 3. a rule for the button that names no mode sets no hue

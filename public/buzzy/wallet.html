@@ -18,6 +18,10 @@
     .stat .note { font-size:0.74rem; color:#7A7A7A; }
     h2 { font-size:0.78rem; letter-spacing:.12em; text-transform:uppercase; color:#8A8A8A; margin:2rem 0 0.75rem; padding-bottom:.5rem; border-bottom:1px solid #222; }
     table { width:100%; border-collapse: collapse; font-size:0.85rem; }
+    /* House pattern (shared.html): a table scrolls inside its wrapper instead of
+       widening the document. Without this the ledger's min-content width pushes
+       the page past the phone viewport and shifts the header sideways. */
+    .table-wrap { overflow-x:auto; max-width:100%; -webkit-overflow-scrolling:touch; }
     th { text-align:left; font-weight:600; color:#8A8A8A; font-size:0.72rem; letter-spacing:.08em; text-transform:uppercase; padding:0.5rem 0.6rem; border-bottom:1px solid #222; }
     td { padding:0.55rem 0.6rem; border-bottom:1px solid #1B1B1B; color:#C9CDD2; }
     td.num { text-align:right; font-variant-numeric: tabular-nums; }
@@ -50,19 +54,17 @@
        TALK. Active state is computed here from the path, not hard-coded per page. */
     (function () {
       var path = location.pathname.replace(/\.html$/, "").replace(/\/+$/, "");
-      // index.html serves ONLY /buzzy/library; every other /buzzy route
-      // redirects to the chat, so bare /buzzy counts as Talk here.
-      var section = "library";
+      // One rule: the page's segment names its nav anchor. The hard-coded list that
+      // used to live here defaulted to "library" for every route it did not name, so
+      // /buzzy/orchestrate (and sketch, studio, capabilities, project) lit Library.
+      var seg = (path.match(/^\/buzzy\/([a-z-]+)$/) || [])[1] || "";
+      var section = "";
       if (/^\/buzzy(\/talk)?$/.test(path)) section = "talk";
-      else if (/^\/buzzy\/library$/.test(path)) section = "library";
-      else if (/^\/buzzy\/(memory|remember)$/.test(path)) section = "memory";
-      else if (/^\/buzzy\/experts$/.test(path)) section = "experts";
-      else if (/^\/buzzy\/recipes$/.test(path)) section = "recipes";
-      else if (/^\/buzzy\/wallet$/.test(path)) section = "wallet";
-      else if (/^\/buzzy\/upload$/.test(path)) section = "publish";
-      // These screens are not in the nav, so nothing lights up — claiming
-      // "Library" was active on the business profile was simply wrong.
-      else if (/^\/buzzy\/(profile|landing)?$/.test(path)) section = "";
+      else if (seg === "remember") section = "memory";
+      else if (seg === "upload") section = "publish";
+      else if (seg) section = seg;
+      // Only light a link that exists; screens that are not in the nav light nothing.
+      if (section && !document.querySelector('#bzNav a[data-nav="' + section + '"]')) section = "";
       var links = document.querySelectorAll("#bzNav a[data-nav]");
       for (var i = 0; i < links.length; i++) {
         var on = links[i].getAttribute("data-nav") === section;
@@ -146,7 +148,9 @@
           tr.appendChild(el("td", "num", money(e.balance_after)));
           table.appendChild(tr);
         });
-        box.appendChild(table);
+        var wrap = el("div", "table-wrap");
+        wrap.appendChild(table);
+        box.appendChild(wrap);
       }
 
       function renderSales(s) {
@@ -181,7 +185,9 @@
           tr.appendChild(el("td", "num pos", "+" + money(r.earned)));
           table.appendChild(tr);
         });
-        box.appendChild(table);
+        var wrap = el("div", "table-wrap");
+        wrap.appendChild(table);
+        box.appendChild(wrap);
         box.appendChild(el("p", "empty",
           "Total: " + money(s.sales) + " sold to " + money(s.distinctBuyers) +
           " buyer" + (s.distinctBuyers === 1 ? "" : "s") + ", " + money(s.earned) +
@@ -200,7 +206,9 @@
           tr.appendChild(el("td", "num pos", "+" + money(r.credit)));
           lt.appendChild(tr);
         });
-        led.appendChild(lt);
+        var lwrap = el("div", "table-wrap");
+        lwrap.appendChild(lt);
+        led.appendChild(lwrap);
       }
 
       // A figure is printed only when the server sent a number for it. `money()`
@@ -257,5 +265,6 @@
       }
     })();
   </script>
+<script src="/buzzy/nav.js" defer></script>
 </body>
 </html>

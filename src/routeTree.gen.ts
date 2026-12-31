@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AdminRouteImport } from './routes/admin'
 import { Route as CheckEmailRouteImport } from './routes/check-email'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as OverviewRouteImport } from './routes/overview'
 import { Route as RegisterRouteImport } from './routes/register'
 
 const IndexRoute = IndexRouteImport.update({
@@ -35,6 +36,11 @@ const LoginRoute = LoginRouteImport.update({
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
+const OverviewRoute = OverviewRouteImport.update({
+  id: '/overview',
+  path: '/overview',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const RegisterRoute = RegisterRouteImport.update({
   id: '/register',
   path: '/register',
@@ -46,6 +52,7 @@ export interface FileRoutesByFullPath {
   '/admin': typeof AdminRoute
   '/check-email': typeof CheckEmailRoute
   '/login': typeof LoginRoute
+  '/overview': typeof OverviewRoute
   '/register': typeof RegisterRoute
 }
 export interface FileRoutesByTo {
@@ -53,6 +60,7 @@ export interface FileRoutesByTo {
   '/admin': typeof AdminRoute
   '/check-email': typeof CheckEmailRoute
   '/login': typeof LoginRoute
+  '/overview': typeof OverviewRoute
   '/register': typeof RegisterRoute
 }
 export interface FileRoutesById {
@@ -61,14 +69,23 @@ export interface FileRoutesById {
   '/admin': typeof AdminRoute
   '/check-email': typeof CheckEmailRoute
   '/login': typeof LoginRoute
+  '/overview': typeof OverviewRoute
   '/register': typeof RegisterRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/admin' | '/check-email' | '/login' | '/register'
+  fullPaths:
+    '/' | '/admin' | '/check-email' | '/login' | '/overview' | '/register'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/admin' | '/check-email' | '/login' | '/register'
-  id: '__root__' | '/' | '/admin' | '/check-email' | '/login' | '/register'
+  to: '/' | '/admin' | '/check-email' | '/login' | '/overview' | '/register'
+  id:
+    | '__root__'
+    | '/'
+    | '/admin'
+    | '/check-email'
+    | '/login'
+    | '/overview'
+    | '/register'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -76,6 +93,7 @@ export interface RootRouteChildren {
   AdminRoute: typeof AdminRoute
   CheckEmailRoute: typeof CheckEmailRoute
   LoginRoute: typeof LoginRoute
+  OverviewRoute: typeof OverviewRoute
   RegisterRoute: typeof RegisterRoute
 }
 
@@ -109,6 +127,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/overview': {
+      id: '/overview'
+      path: '/overview'
+      fullPath: '/overview'
+      preLoaderRoute: typeof OverviewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/register': {
       id: '/register'
       path: '/register'
@@ -124,6 +149,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminRoute: AdminRoute,
   CheckEmailRoute: CheckEmailRoute,
   LoginRoute: LoginRoute,
+  OverviewRoute: OverviewRoute,
   RegisterRoute: RegisterRoute,
 }
 export const routeTree = rootRouteImport

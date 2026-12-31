@@ -19,6 +19,9 @@
  *   GET  /api/buzzy/sessions        — list user's sessions (?companyId= scopes)
  *   POST /api/buzzy/sessions        — create a session
  *   PATCH /api/buzzy/sessions/:id   — rename session title
+ *   DELETE /api/buzzy/sessions/:id  — delete the conversation and everything inside it
+ *                                    (the job, documents, papers, video books and the
+ *                                    usage ledger survive — see deleteSession)
  *   POST /api/buzzy/sessions/:id/summary — generate AI summary
  *   POST /api/buzzy/papers          — read a dropped or pasted paper into proposed lines
  *   GET  /api/buzzy/papers          — latest paper on the active company (?companyId, ?jobId)
@@ -73,8 +76,11 @@ import { agentsRoute, agentForSession, ownsAgent, AGENT_BODY_MAX_BYTES, type Age
 import { attachTalks, facesFor, talkersIn, talksIn, BEEZILLA, type TalkEvent } from "./agentTalk";
 import { brainRoute, noteTurn } from "./brain";
 import type { VoiceHandlers } from "./voice";
+import { hush, speakingNow } from "./liveVoice";
+import { readBeatNow } from "./onBeat";
+import type { BeatEvent } from "./beatVoice";
 import { summarizeSessionNow } from "./sessions";
-import { AGENT_PARAM, listSessions, patchSession, pinFields } from "./sessionList";
+import { AGENT_PARAM, deleteSession, listSessions, patchSession, pinFields } from "./sessionList";
 import { publicCategories } from "./sessionCategories";
 import { readChatBody, ChatBodyTooLarge } from "./chatBody";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
@@ -212,7 +218,7 @@ import { ownerWordsFromJobData } from "./ownerWords";
 import { resolveActingAccount, guard, canPerform, denialReason, TEAM_ACTIONS, DELEGATABLE, authorize, type MemberRole } from "./team";
 import { STATEMENT_IDS, DEEPENING_IDS } from "./questions";
 import { createHash } from "node:crypto";
-import { transcribeAudio, formatFromContentType, ASR_MAX_BYTES, normalizeVocab } from "./asr";
+import { transcribeAudio, transcribeFirst, formatFromContentType, ASR_MAX_BYTES, normalizeVocab, transcribeErrorPayload } from "./asr";
 import {
   ASR_MAX_SECONDS,
   ASR_PER_IP_HOUR,
@@ -1232,7 +1238,7 @@ export default defineEventHandler(async (event) => {
     // clip is a time-to-transcript number, so guesses are not recorded.
     const partial = queryValue(fullPath, "partial") === "1";
     try {
-      const r = await transcribeAudio(audio, format, vocab);
+      const r = await (partial ? transcribeAudio : transcribeFirst)(audio, format, vocab);
       // Time to transcript is a product number, not a log line. Recorded with
       // lane "asr" so ops can tell the browser recognizer apart from this path.
       if (!partial) {
@@ -1248,12 +1254,17 @@ export default defineEventHandler(async (event) => {
       }
       return { ok: true, text: r.text, ms: r.ms, model: r.model };
     } catch (e) {
-      setResponseStatus(event, 502);
-      return {
-        ok: false,
-        error: e instanceof Error ? e.message : "transcription failed",
-        code: "transcribe_failed",
-      };
+      // Dec 29 incident (#20315): a gateway key at its spend limit answers
+      // with the provider's raw JSON, and the dictation line showed it
+      // verbatim. The raw exception message never goes out — asr.ts
+      // classifies the failure (outage / busy / invalid audio) into a
+      // person-facing sentence, and transcribeErrorPayload maps it to the
+      // status + code. Everything unclassified gets one fixed sentence; the
+      // detail stays in the log.
+      console.error("[buzzy/transcribe] failed:", e instanceof Error ? e.message : e);
+      const payload = transcribeErrorPayload(e);
+      setResponseStatus(event, payload.httpStatus);
+      return { ok: false, error: payload.error, code: payload.code };
     }
   }
 
@@ -2437,6 +2448,18 @@ export default defineEventHandler(async (event) => {
     return { ok: false, error: "Use GET, POST or DELETE.", code: "method_not_allowed" };
   }
 
+  // ── POST /api/buzzy/chat/hush — they talked over this reply (liveVoice.ts) ──
+  if (method === "POST" && path === "/api/buzzy/chat/hush") {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    const body = (await event.req.json().catch(() => null)) as { attemptId?: unknown } | null;
+    const attempt = typeof body?.attemptId === "string" ? body.attemptId.trim().slice(0, 80) : "";
+    return { ok: true, stopped: !!attempt && hush(user.id, attempt) };
+  }
+
   // ── POST /api/buzzy/chat — session-gated ─────────────────────────────
   if (method === "POST" && path === "/api/buzzy/chat") {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
@@ -2474,6 +2497,8 @@ export default defineEventHandler(async (event) => {
     // The composer's "Do it now": an instruction the person pressed, so it does
     // not depend on the model reading intent out of phrasing.
     const execute = body.execute === true;
+    // A sub-board's own job, sent by the page (public/buzzy/sub-boards.js).
+    const passedDown = body.passedDown === true;
     // The button pressed under BeeZilla's last reply (oneMode.ts): a few questions,
     // just go, the suggested answer, or a tapped budget amount. There is one mode, so an
     // old page's `mode: "work"` means nothing any more and is ignored.
@@ -2534,6 +2559,8 @@ export default defineEventHandler(async (event) => {
     const voice = body.voice === true;
     const voiceName = typeof body.voiceName === "string" ? body.voiceName.trim().slice(0, 24) : undefined;
     const surface: "text" | "voice" = voice ? "voice" : "text";
+    const liveBody = voice && typeof body.live === "object" && body.live !== null ? (body.live as { heard?: unknown }) : null;
+    const live = liveBody ? { heard: typeof liveBody.heard === "string" ? liveBody.heard.slice(0, 4000) : undefined } : null;
 
     const sql = await getSql();
 
@@ -2691,6 +2718,8 @@ export default defineEventHandler(async (event) => {
       onTalk?: (e: TalkEvent) => void;
       /** The "How it works" box: each step the turn takes and each model call (boardTrace.ts). */
       onTrace?: TraceSink;
+      /** Words for the page to put on the beat (beatVoice.ts). */
+      onBeat?: (e: BeatEvent) => void;
     }) =>
       withLlmOverride(ownKey, () => withBoardTrace(opts?.onTrace, { message, surface }, async () => {
         const done = await chatLoop({
@@ -2705,6 +2734,7 @@ export default defineEventHandler(async (event) => {
         execute,
         choice,
         cloudChoice,
+        passedDown,
         privacy,
         companyName: company?.name ?? null,
         companyFacts: company?.facts ?? [],
@@ -2712,6 +2742,9 @@ export default defineEventHandler(async (event) => {
         agent,
         surface,
         speech: opts?.speech,
+        live,
+        beatNow: readBeatNow(body.beat),
+        onBeat: opts?.onBeat,
         voiceName,
         onText: opts?.onText,
         // Drop this and the SSE sink above is dead code: the loop fires, nothing
@@ -2761,12 +2794,13 @@ export default defineEventHandler(async (event) => {
       });
 
     // ── Voice lane: text + audio streamed as Server-Sent Events ────────
-    // Events: text {t} · audio {b64,format} · done {ChatResponse} · error {error}
+    // Events: text {t} · audio {b64,format} · beat {BeatEvent} · done {ChatResponse} · error {error}
     // The final `done` payload is the SAME ChatResponse the text lane returns,
     // so the client runs one post-processing path for both.
     if (voice) {
       const encoder = new TextEncoder();
       const readout = new AbortController();
+      const spoken = speakingNow(userId, attemptId, readout);
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
           let closed = false;
@@ -2808,6 +2842,8 @@ export default defineEventHandler(async (event) => {
               onTalk: (t) => send("talk", t),
               // trace {turn,id,kind,label,detail,…} — the "How it works" box on the board (boardTrace.ts).
               onTrace: (e) => send("trace", e),
+              // beat {parts,clips,beat,…} — words for the page to say in exact time (beatVoice.ts).
+              onBeat: (set) => send("beat", set),
             });
             send("done", result);
             if (result.timings) {
@@ -2835,6 +2871,7 @@ export default defineEventHandler(async (event) => {
             console.error("[buzzy/voice] turn failed:", err instanceof Error ? err.message : err);
             send("error", { error: "The voice turn failed. Try again — the text chat still works." });
           } finally {
+            spoken();
             clearInterval(beat);
             signal.removeEventListener("abort", disconnected);
             closed = true;
@@ -2891,6 +2928,7 @@ export default defineEventHandler(async (event) => {
               onFlow: (f) => send("flow", f),
               onTalk: (t) => send("talk", t),
               onTrace: (e) => send("trace", e),
+              onBeat: (set) => send("beat", set),
             });
             send("done", result);
           } catch (err) {
@@ -4139,8 +4177,9 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, read.code === "bad_url" || read.code === "blocked" ? 400 : 422);
       return { error: read.error, code: read.code };
     }
+    // The name they typed in the first step stays; the website's own is only used when they gave none.
     const named = read.lines.find((l) => l.key === "name");
-    const name = companyName(named?.value) || fallbackCompanyName(read.page);
+    const name = companyName(body.name) || companyName(named?.value) || fallbackCompanyName(read.page);
     const id = `co_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
     const sql = await getSql();
     const rows = await sql<CompanyRow>`
@@ -7073,6 +7112,11 @@ export default defineEventHandler(async (event) => {
         code: "stale_action",
       };
     }
+    // Lockdown: nothing leaves BeeZilla, so an email stays here and keeps waiting for a yes.
+    if (action.kind === "email" && ((await lockdownOn(sql, user.id)) || (await lockdownOn(sql, acting.accountId)))) {
+      setResponseStatus(event, 403);
+      return { error: "Sending an email is off in Lockdown, so nothing was sent. It still waits for your yes: the privacy button on the Talk bar switches Lockdown off.", code: "lockdown" };
+    }
     // CR-42 (#596): the decision comes from mailGate.ts — plan ceiling
     // (`PLANS[plan].mailSendsPerDay`, counted in bz_usage over a rolling 24 h) and
     // an allowlist of the person's own address plus CONFIRMED directory entries.
@@ -7646,6 +7690,26 @@ export default defineEventHandler(async (event) => {
         ...pinFields(s),
       },
     };
+  }
+
+  // ── DELETE /api/buzzy/sessions/:id — delete a conversation (ownership enforced) ──────
+  // The conversation and everything that only exists inside it go; the job, its
+  // documents, papers, video books and the usage ledger survive (deleteSession).
+  // The receipt counts the rows removed, per table, like account deletion does.
+  const deleteMatch = path.match(/^\/api\/buzzy\/sessions\/([A-Za-z0-9_-]+)$/);
+  if (method === "DELETE" && deleteMatch) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    const deleted = await deleteSession(sql, { id: deleteMatch[1]!, userId: user.id });
+    if (!deleted) {
+      setResponseStatus(event, 404);
+      return { error: "session not found", code: "not_found" };
+    }
+    return { ok: true, deleted };
   }
 
   // ── POST /api/buzzy/sessions/:id/summary — one-line conversation label ──

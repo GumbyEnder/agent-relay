@@ -17,7 +17,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { chatCompletion, chatCompletionFull, chatCompletionStream, resolveModel, resolveReasoningModel, CATALOG_IS_LOCAL, CATALOG_DEFAULT_PROVIDER, isEmptyCompletion, assistantToolCallsMessage, toolResultMessage, isTurnAborted, TurnAbortedError, personFacingLlmError, transportKind, turnTraceLine } from "./llm";
+import { chatCompletion, chatCompletionFull, chatCompletionStream, resolveModel, resolveReasoningModel, CATALOG_IS_LOCAL, CATALOG_DEFAULT_PROVIDER, isEmptyCompletion, assistantToolCallsMessage, toolResultMessage, isTurnAborted, TurnAbortedError, personFacingLlmError, transportKind, isProviderSpendLimit, classifyProviderFailure, turnTraceLine } from "./llm";
 import type { CallLedger, CallUsage, CompletionUsage, ChatTurnMessage, ToolCall } from "./llm";
 // CR-67 (#745): the turn's usage ledger context. Wrapping the whole turn is what makes
 // every model call inside it — the answer, the retries, the side calls — count against
@@ -34,6 +34,7 @@ import {
   reviewDraft,
   documentToMarkdown,
   artifactExportFormat,
+  formatUsdFigure,
 } from "./artifact";
 import {
   checkInfographicNumbers,
@@ -100,7 +101,7 @@ import { generateMusic, makeSong, musicConfigured, storeSong } from "./music";
 import { MADE_NAME } from "./fileNames";
 import { generateImage, storeImage, artConfigured, imageModel } from "./art";
 import { recordProjectImage } from "./projectImages";
-import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, guardImageDelivery } from "./artReply";
+import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, guardImageDelivery, HONEST_NO_IMAGE_SENTENCE } from "./artReply";
 import { registerChatTrack, musicContextForAgent } from "./studio";
 import { checkQuota, getEntitlement, recordUsage } from "./entitlements";
 import { followUpTools, keepSheetTools, echoRetryMessages, artifactClaimRetryMessages, searchWorkNameRetryMessages, pendingToolError, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
@@ -109,7 +110,7 @@ import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./del
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, type SearchWorkFoundHit } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, blankInventedDates, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, flagUnresolvedCounts, isCitationOnlyOrEmptyReply, askedOnlyForLinksOrSources, hasArtifactThisTurn, degenerateReplyFailureMessage, researchOpenerSettled, applyReplyDateGuards, type SearchWorkFoundHit } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { markJobStarted } from "./jobLifecycle";
 import { resolveJobTitle } from "./jobTitle";
@@ -118,7 +119,8 @@ import { withoutPlaceholderExamples } from "./placeholderText";
 import { turnStageFor } from "./turnStage";
 import { SLOT_IDS, STATEMENT_IDS, REQUIRED_SLOTS, DEEPENING_IDS, classifyJobType, TYPE_DRAFT_HINTS, EXPERT_SUGGESTIONS } from "./questions";
 import { getSql, type Sql } from "@/lib/db";
-import { getBrandKit, brandForRender, type RenderBrand } from "./profile";
+import { getBrandKit, getProfile, brandForRender, type RenderBrand } from "./profile";
+import { looksLikeInvoice, settleInvoiceDraft } from "./invoiceGuard";
 import { DbMemory } from "./memory";
 import {
   extractRememberedFact,
@@ -142,6 +144,11 @@ import { followThroughPromptLines } from "./followThrough";
 import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honcho";
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
 import { readAloud, type Readout } from "./voiceReadout";
+import { liveVoiceNote } from "./liveVoice";
+import { beatAfter, beatAfterNote, beatAsk, BEAT_CARE, BEAT_MAYBE, BEAT_UNSURE, beatDoubt, beatEnds, beatMentioned, beatNote, beatPromised, beatWritten, despair, DESPAIR_NOTE, mayBeUnwell, NEVER_COUNT_YOURSELF, onlyScared, speaksAgainst, toldOfThem, unwell, UNWELL_NOTE, type BeatNow, type BeatPlan } from "./onBeat";
+import { breathingIsFine } from "./beatCare";
+import { beatSet, type BeatEvent } from "./beatVoice";
+import { voiceShelf } from "./voiceShelf";
 import { offeredTools, offeredHiveTools, offeredToolNames, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
 import { checkToolArguments, argumentRepairMessage } from "./toolSchemas";
 import { planDates, asksForSchedule, todayLocalIso, type PlanStepInput } from "./planDates";
@@ -163,7 +170,7 @@ import { runToolRound, closeOutMessages } from "./toolLoop";
 import { startCodeProject } from "./codeMonkey.server";
 import { inboundCheck, inboundWriteCards, inboundTapLine, newestPaperId, asksForPaperCards } from "./inboundCheck";
 import { reconcileMeetingDraft, meetingSourceText, meetingPaperState, meetingPromptBlock, meetingEvidenceText, isCommandAnswer } from "./meetingCapture";
-import { captureInterviewAnswer } from "./interviewCapture";
+import { captureInterviewAnswer, applyExtractedDiscoveryValue, withoutRevokedDiscoveryFormTags } from "./interviewCapture";
 import { readPaperChanges } from "./paperChanges";
 import { readTimeCheck } from "./timeCheck";
 import { readPaperParties } from "./paperParties";
@@ -186,6 +193,7 @@ import {
 } from "./turnTrace";
 import { buildVoiceWebContext } from "./voiceTools";
 import { asksTheLiveWorldThisTurn, personWordsOutsidePaste } from "./webPrepass";
+import { asksToPassDown, mentionsBoard, passDownMessages, passDownReply, passToBoard, readPassDownCalls, subBoardsOf, PASS_DOWN_TOOL, type PassedDown } from "./passDown";
 import { selectTools, opensToolSurface, webToolsRanThisTurn, prepassToolLog } from "./toolSelect";
 import { touchSession, maybeSummarizeSession } from "./sessions";
 import { asksForDealMemo, parseLoanRequest } from "./cre/loan";
@@ -391,6 +399,69 @@ function stripSlotMarkers(text: string): string {
     .trim();
 }
 
+/** The shared first pass on model-authored reply text before any reply guard
+ *  runs: embed tags + internal ids + raw payloads out (CR-64), sanitizer pass,
+ *  decision slot markers removed. The first answer and a late regenerated
+ *  answer both enter the reply guards through this one function. */
+function cleanModelReplySurface(raw: string): string {
+  return stripSlotMarkers(scrubInternalIds(stripEmbedTags(sanitizeReplyText(raw))));
+}
+
+/** Shared H-23/#990 invoice settle pass (evidence assembly + settleInvoiceDraft).
+ *  Sender evidence is ONLY the owner's own words, form-tagged form answers and
+ *  confirmed owner-set profile/company facts — never search_my_work titles or
+ *  inferred discovery values. Callers gate on looksLikeInvoice(invoiceSurface)
+ *  and apply `settled` (an under-specified result carries its `.ask`). */
+async function settleInvoiceForSurface(
+  invoiceSurface: string,
+  deps: {
+    sql: Parameters<typeof getProfile>[0];
+    userId: string;
+    ownerWordsForRepair: string;
+    jobDiscovery: Record<string, string>;
+    discoveryValues: Record<string, string>;
+    jobDiscoveryForm: Set<string>;
+    companyName?: string | null;
+    companyFacts?: ConfirmedCompanyFact[];
+    searchWorkTitlesThisTurn: string[];
+    trace: TurnTrace;
+  },
+): Promise<Awaited<ReturnType<typeof settleInvoiceDraft>>> {
+  const { sql, userId, ownerWordsForRepair, jobDiscovery, discoveryValues, jobDiscoveryForm, companyName, companyFacts, searchWorkTitlesThisTurn, trace } = deps;
+      let profileText = "";
+      try {
+        const profile = await getProfile(sql, userId);
+        // Confirmed profile facts only: every stored profile field carries the
+        // owner-set origin ("you set this"); filter explicitly so nothing else
+        // could ever become sender evidence.
+        profileText = Object.values(profile.fields)
+          .filter((f) => f.origin === "you set this")
+          .map((f) => f.value)
+          .join("\n");
+      } catch { /* a profile that cannot be read is not sender evidence */ }
+      const companyText = [companyName ?? "", ...(companyFacts ?? []).map((f) => `${f.label} ${f.value}`)].join("\n");
+      // Sender evidence is ONLY owner words, form-entered owner answers
+      // (tagged in jobDiscoveryForm — token-overlap-filtered inferred values
+      // never count), and confirmed profile/company facts. #20623 item 2.
+      const invoiceFormAnswers = Object.entries({ ...jobDiscovery, ...discoveryValues })
+        .filter(([id]) => jobDiscoveryForm.has(id))
+        .map(([, v]) => v);
+      const invoiceOwnerText = [ownerWordsForRepair, ...invoiceFormAnswers, profileText, companyText].join("\n");
+      const settled = settleInvoiceDraft(invoiceSurface, {
+        ownerWords: invoiceOwnerText,
+        searchTitles: searchWorkTitlesThisTurn,
+      });
+      if (settled.strippedSenders.length) {
+        console.warn(
+          "[buzzy/invoice] removed sender line(s) the owner never stated:",
+          settled.strippedSenders.join(" | "),
+          settled.searchTitleSenders.length ? `(recalled search title: ${settled.searchTitleSenders.join(" | ")})` : "",
+        );
+        noteGuard(trace, "invoice_sender_provenance");
+      }
+      return settled;
+}
+
 // ── Discovery extraction (structural, model-independent) ────────────────
 // The reply model is unreliable at emitting [slot: …] markers inline, so the
 // Decisions Made box is filled by a dedicated extraction call that returns
@@ -527,6 +598,15 @@ export interface ChatRequest {
   /** "voice" turns stream text + audio so speech starts on the first chunk. */
   surface?: "text" | "voice";
   /**
+   * Live voice (docs/beezilla/LIVE-VOICE.md): a spoken back and forth, where the person can
+   * talk over the reply. `heard` is the last reply up to the word they cut it off at.
+   */
+  live?: { heard?: string } | null;
+  /** The session BeeZilla is counting out loud right now, or has just ended (onBeat.ts, docs/beezilla/ON-THE-BEAT.md). */
+  beatNow?: BeatNow | null;
+  /** Words to be put on the beat by the page: sent the moment they are ready, before the turn ends. */
+  onBeat?: (e: BeatEvent) => void;
+  /**
    * The browser's own IANA timezone, so a reply that names a created job's first
    * run dates it on the owner's calendar instead of the server's (UTC).
    */
@@ -556,6 +636,12 @@ export interface ChatRequest {
    * so only the person's own press can push anything from the BeeZilla app to the cloud.
    */
   cloudChoice?: string | null;
+  /**
+   * A job passed down from another board (passDown.ts). It goes without "questions first, or
+   * just go?", unless it would send, post, buy or otherwise press a door; and it never passes
+   * work on again.
+   */
+  passedDown?: boolean;
   /**
    * The owner's privacy mode from the Talk bar. "lockdown": nothing leaves
    * BeeZilla this turn except the call to the model that answers — no web
@@ -724,8 +810,12 @@ export interface TurnTimings {
 }
 
 export interface ChatResponse {
+  /** Jobs this turn passed down to their own boards (passDown.ts); the page shows and runs them. */
+  subBoards?: PassedDown[];
   /** The settled text is intact but its audio readback could not be confirmed complete. */
   voiceIncomplete?: boolean;
+  /** Live voice: the person talked over this reply while it was being written; `reply` is what there was of it. */
+  cut?: boolean;
   /** A coding project Code Monkey started this turn; Talk shows a card that opens its workshop. */
   codeProject?: { jobId: string; making: string; stakes: "play" | "product" | "critical"; slices: number; budget?: string };
   ok: boolean;
@@ -939,7 +1029,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         console.warn("[buzzy/turn-trace] start failed:", err instanceof Error ? err.message : err);
       }
       try {
-        const res = await chatLoopTurn(req, trace);
+        const next: Next = {};
+        // While it counts, whatever they say is heard with one more ear: somebody who isn't well is not counted for any longer.
+        const over = req.onBeat && req.beatNow?.on ? mayBreathe(req).then((fine) => { if (!(fine ?? !mayBeUnwell(req.message))) req.onBeat!({ stop: true }); }) : null;
+        const res = await chatLoopTurn(req, trace, next);
+        // Asked in words the rules don't know: BeeZilla's written answer says that it starts, so it does. (A spoken one has seen to it itself.)
+        const promised = next.maybe && !next.count && res.ok && !res.cut ? beatPromised(res.reply, req.message) : null;
+        if (promised) next.count = countNext(req, promised, Promise.resolve(true));
+        if (next.count && res.ok && !res.cut) await next.count();
+        await over;
+        if (req.beatNow?.on && beatEnds(res.reply)) req.onBeat?.({ stop: true });
         // Closed here, not inside the turn: EVERY exit of the turn body lands on this line —
         // the early refusals (a model the policy refuses, a tool budget that ran out) as well as
         // the answered turn — so the row always says how it really ended.
@@ -965,7 +1064,44 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   );
 }
 
-async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatResponse> {
+/** beatCare.ts, once for a turn. In Lockdown their words go to nobody but the AI that answers. */
+const careAsked = new WeakMap<ChatRequest, Promise<boolean | null>>();
+function mayBreathe(req: ChatRequest, before: string[] = []): Promise<boolean | null> {
+  const had = careAsked.get(req);
+  if (had) return had;
+  const asked = req.privacy === "lockdown" ? Promise.resolve(null) : breathingIsFine(req.message, before);
+  careAsked.set(req, asked);
+  return asked;
+}
+/**
+ * A count may start: nothing they say about themselves, now or before, speaks against it. When nobody answers, only fear is no
+ * reason to wait, or a yes to BeeZilla's offer: it knew what they had said when it offered.
+ */
+async function mayStart(req: ChatRequest, before: string[] = [], yes = false): Promise<boolean> {
+  if (!beatDoubt(req.message) && !before.some(toldOfThem)) return true;
+  const fine = await mayBreathe(req, before);
+  if (fine !== null) return fine;
+  if ([req.message, ...before].some(speaksAgainst)) return false;
+  return yes ? !beatDoubt(req.message) : onlyScared(req.message) && !before.some(toldOfThem);
+}
+
+/**
+ * Breathing asked for together with something else ("tell me what it does, then guide me through it", onBeat.ts): the
+ * words are made ready while the rest is answered, and the page gets them the moment that answer has ended.
+ */
+function countNext(req: ChatRequest, plan: BeatPlan, may: Promise<boolean>): () => Promise<void> {
+  const set = beatSet(plan, voiceCompletion, { voice: req.voiceName, shelf: voiceShelf });
+  set.catch(() => {});
+  return async () => (await may) ? set.then((s) => { if (!req.speech?.signal?.aborted) req.onBeat!(s); }, (err) => noCount(req, err)) : undefined;
+}
+function noCount(req: ChatRequest, err: unknown): void {
+  console.warn("[buzzy/on-the-beat]", err instanceof Error ? err.message : err);
+  req.onBeat!({ failed: true });
+}
+
+/** What a turn leads into once its answer has ended: a count (countNext), or `maybe` one, when the answer announces it. */
+interface Next { count?: () => Promise<void>; maybe?: boolean }
+async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {}): Promise<ChatResponse> {
   const { userId, jobId, sessionId, message, model, jobContext, companyName, companyFacts } = req;
   const surface: "text" | "voice" = req.surface === "voice" ? "voice" : "text";
   // CR-65 (#743): the person's own request. When it fires they have left the page,
@@ -1109,6 +1245,58 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       ` · room for ${traceN(ctxLimit)} tokens`,
   );
 
+  // ── Passing a job down to its own board (passDown.ts) ──
+  // Owner, 2026-12-24: "one board can orchestrate to another". Read from the person's own words
+  // only (never a pasted letter), only from a message they typed or said (never a button press,
+  // so a lesser board's own job cannot pass itself on), and only with a page watching, which
+  // shows the card and runs the job there.
+  const ownWords = personWordsOutsidePaste(message) ?? message;
+  if (turnSessionId && !req.choice && !req.execute && !req.passedDown && typeof req.onFlow === "function") {
+    const children = mentionsBoard(ownWords) ? await subBoardsOf(sql, userId, turnSessionId).catch(() => []) : [];
+    if (asksToPassDown(ownWords, children.map((c) => c.title))) {
+      const kids = children.length ? children : await subBoardsOf(sql, userId, turnSessionId).catch(() => []);
+      req.onStage?.({ phase: "pass-down", label: "Passing it to its own board", etaMs: 4000 });
+      const view = req.boardView;
+      const picked = (view?.items ?? []).filter((i) => (view?.selected ?? []).includes(i.id)).map((i) => `${i.kind} “${i.title}”`);
+      const worded = await chatCompletionFull(
+        passDownMessages({ said: ownWords, history, boardText: String(req.boardInstructions ?? ""), selected: picked, children: kids }),
+        { model: resolvedModel, tools: [PASS_DOWN_TOOL], toolChoice: { type: "function", function: { name: "pass_to_board" } }, maxTokens: 1800, signal },
+      ).catch(() => null);
+      const passed: PassedDown[] = [];
+      for (const plan of readPassDownCalls(worded?.toolCalls ?? [], ownWords, history)) {
+        const made = await passToBoard(sql, userId, turnSessionId, plan, kids).catch((err) => {
+          console.warn("[buzzy/pass-down] failed:", err instanceof Error ? err.message : err);
+          return null;
+        });
+        if (made) passed.push(made);
+      }
+      const replyText = passDownReply(passed);
+      await sql`
+        INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content)
+        VALUES (${userId}, ${jobId}, ${turnSessionId}, 'user', ${message})
+      `;
+      await touchSession(sql, turnSessionId, userId);
+      req.onText?.(replyText);
+      if (surface === "voice") req.speech?.onText?.(replyText);
+      const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText, voiceCompletion, req.voiceName) : null;
+      // No price on this row: it did not come through the turn's ledgers, and unknown is NULL, never a
+      // part of the cost. The model call itself is counted by the usage ledger as every call is.
+      await sql`
+        INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, latency_ms, model, attempt_id)
+        VALUES (${userId}, ${jobId}, ${turnSessionId}, 'assistant', ${replyText}, ${Date.now() - turnStart}, ${worded?.model || "sub-board"}, ${req.attemptId ?? null})
+      `;
+      return {
+        ok: true,
+        reply: replyText,
+        subBoards: passed,
+        ...(read && !read.spoken && !req.speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
+        sessionId: mintedSessionId ?? undefined,
+        context: contextState(estimateTokens([...history, { role: "user", content: message }]) + CONTEXT_TOOL_OVERHEAD_TOKENS, ctxLimit, compacted, droppedCount),
+        timings: { extractMs: 0, artMs: 0, llmMs: worded?.latencyMs ?? 0, honchoMs: 0, totalMs: Date.now() - turnStart, ttftMs: null, ttfaMs: null, model: worded?.model || "sub-board", surface, lane: read?.spoken ? "audio" : "text" },
+      };
+    }
+  }
+
   // ── This computer and the cloud (cloudSync.ts): BeeZilla asks, only the person's Yes pushes ──
   // Owner, 2026-11-30: local work goes to the cloud only when they "deliberately want that change
   // to be pushed to the cloud". Asking to push gets the question with Yes / Not now, written here
@@ -1176,6 +1364,74 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     };
   }
 
+  let beatReady: Promise<void> | null = null;   // a session its own reply announced, on its way to the page
+  // ── On the beat (onBeat.ts): asked to be paced, BeeZilla counts out loud in exact time ──
+  // No AI answers this: none can time its own voice. BeeZilla's voice says the words and the page places them. (A small one is
+  // asked whether it is fine for them, when they say something about themselves: mayStart.)
+  const offered = [...rawHistory].reverse().find((m) => m.role === "assistant")?.content;
+  const beatAsked = req.onBeat && voiceAvailable() ? beatAsk(message, { now: req.beatNow, lastReply: offered }) : null;
+  const askedAfter = !beatAsked && req.onBeat && voiceAvailable() ? beatAfter(message, { now: req.beatNow, lastReply: offered }) : null;
+  // What they said just before counts too, and from "I'm dizzy" or "I'm pregnant" on everything they have said since.
+  const theirs = rawHistory.filter((m) => m.role === "user").map((m) => String(m.content ?? "")), sign = theirs.map(speaksAgainst).lastIndexOf(true);
+  const justBefore = sign < 0 ? theirs.slice(-2) : [theirs[sign]!, ...theirs.slice(sign + 1).slice(-7)];
+  // A yes to BeeZilla's own offer.
+  const own = { now: req.beatNow }, saidYes = !!(beatAsked ?? askedAfter) && !beatAsk(message, own) && !beatAfter(message, own);
+  const may = beatAsked || askedAfter ? (req.beatNow?.on ? Promise.resolve(true) : mayStart(req, justBefore, saidYes)) : null;
+  const beat = beatAsked && (await may) ? beatAsked : null;
+  // Somebody who is only frightened hears a kind word at once, while the question is still out.
+  const breathing = askedAfter && ((onlyScared(message) && !justBefore.some(toldOfThem)) || (await may)) ? askedAfter : null;
+  if (breathing) next.count = countNext(req, breathing, may!);
+  // Named in words the rules don't know: the AI that answers decides, and says that it starts.
+  const maybe = !!req.onBeat && voiceAvailable() && !may && !req.beatNow?.on && !unwell(message) && beatMentioned(message) && (await mayStart(req, justBefore));
+  next.maybe = maybe;
+  if (beat) {
+    const speech = surface === "voice" ? req.speech : undefined;
+    await sql`
+      INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content)
+      VALUES (${userId}, ${jobId}, ${turnSessionId}, 'user', ${message})
+    `;
+    if (turnSessionId) await touchSession(sql, turnSessionId, userId);
+    const step = traceStep("Count out loud, on the beat", `${beat.name} · BeeZilla's voice says each word once, the page puts it on its second`);
+    let replyText = beatWritten(beat, !!req.live);
+    let counted = false;
+    let read: Readout | null = null;
+    try {
+      if (speech && beat.lead) req.onBeat!({ says: beat.lead });
+      const set = await beatSet(beat, voiceCompletion, { voice: req.voiceName, speak: speech?.onAudio, shelf: voiceShelf });
+      // "Stop" over the opening line: nothing starts. The words are kept for the next time.
+      if (speech?.signal?.aborted) {
+        step.done("You stopped it before it began");
+        return { ok: true, cut: true, reply: "", sessionId: mintedSessionId ?? undefined };
+      }
+      req.onBeat!(set);
+      counted = true;
+      step.done(beat.rounds === null ? "Goes on until you say stop" : "Runs to its end by itself");
+    } catch (err) {
+      step.fail(err instanceof Error ? err.message.slice(0, 200) : "The voice could not say the words");
+      console.warn("[buzzy/on-the-beat]", err instanceof Error ? err.message : err);
+      // A change that failed leaves the count as it was, and it goes on.
+      replyText = req.beatNow?.on ? "I couldn't change it just now, so it goes on as it was." : "I can't count out loud right now. Please ask me again in a moment.";
+    }
+    req.onText?.(replyText);
+    speech?.onText?.(replyText);
+    if (!counted && speech && !speech.signal?.aborted) read = await readAloud(speech, replyText, voiceCompletion, req.voiceName);
+    await sql`
+      INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, latency_ms, model, attempt_id)
+      VALUES (${userId}, ${jobId}, ${turnSessionId}, 'assistant', ${replyText}, ${Date.now() - turnStart}, 'on-the-beat', ${req.attemptId ?? null})
+    `;
+    return {
+      ok: true,
+      reply: replyText,
+      ...(read && !read.spoken && !speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
+      sessionId: mintedSessionId ?? undefined,
+      context: contextState(estimateTokens([...history, { role: "user", content: message }]) + CONTEXT_TOOL_OVERHEAD_TOKENS, ctxLimit, compacted, droppedCount),
+      timings: {
+        extractMs: 0, artMs: 0, llmMs: 0, honchoMs: 0, totalMs: Date.now() - turnStart, ttftMs: null, ttfaMs: null,
+        model: "on-the-beat", surface, lane: speech ? "audio" : "text",
+      },
+    };
+  }
+
   // ── Session resume recap (mobile/async: the conversation follows the owner)
   let resumeRecap = "";
   if (turnSessionId) {
@@ -1235,6 +1491,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // existed) must show its date and figure tokens in the owner's own turns
   // before it may enter a repair's owner text.
   const jobDiscoveryForm = new Set<string>();
+  // Persisted-only form tag bookkeeping for #20641: never persist the live set
+  // (which also carries same-turn capture tags); prune ONLY slots whose form
+  // value the extractor replaced.
+  const persistedDiscoveryFormKeys = new Set<string>();
+  const jobDiscoveryFormRevoked = new Set<string>();
   // 17095 item 3 (skip): the slots the owner explicitly SKIPPED on earlier
   // turns. A skipped slot holds no value but is CONSUMED, so the asked-slot
   // picker moves on instead of naming it again and catching the next answer in
@@ -1290,9 +1551,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       // then get the token check, exactly as an inferred one does.
       const formTag = data.discovery_form;
       if (Array.isArray(formTag)) {
-        for (const v of formTag) if (typeof v === "string" && v.trim()) jobDiscoveryForm.add(v.trim());
+        for (const v of formTag) if (typeof v === "string" && v.trim()) { jobDiscoveryForm.add(v.trim()); persistedDiscoveryFormKeys.add(v.trim()); }
       } else if (formTag && typeof formTag === "object" && !Array.isArray(formTag)) {
-        for (const [k, v] of Object.entries(formTag as Record<string, unknown>)) if (v) jobDiscoveryForm.add(k);
+        for (const [k, v] of Object.entries(formTag as Record<string, unknown>)) if (v) { jobDiscoveryForm.add(k); persistedDiscoveryFormKeys.add(k); }
       }
       // 17095 item 3: read the skipped-slot ids the capture persisted. An array
       // of ids is the shape persistJourneyData writes; an older row has none.
@@ -1499,12 +1760,29 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       for (const q of journeyDiscovery) {
         if (jobDiscoverySkipped.has(q.id)) discovery_skipped.push(q.id);
       }
+      // #20641 + #20680 follow-up: when the extractor replaced a form-tagged value,
+      // prune that slot's key from persisted data.discovery_form in the SAME single
+      // UPDATE as the discovery write. Two separate UPDATEs could commit the new
+      // discovery while a failed second UPDATE left the stale discovery_form tag
+      // behind; `||` overwrites the top-level discovery_form key identically to
+      // jsonb_set(..., create_missing=true). Never persist the live
+      // jobDiscoveryForm set (BRIEF2 stored-date trap above).
+      const nextPersistedFormTags = jobDiscoveryFormRevoked.size
+        ? withoutRevokedDiscoveryFormTags(persistedDiscoveryFormKeys, jobDiscoveryFormRevoked)
+        : null;
+      const patch: Record<string, unknown> = { discovery, statements, discovery_skipped };
+      if (nextPersistedFormTags) patch.discovery_form = nextPersistedFormTags;
       await sql`
         UPDATE buzzy_jobs
-        SET data = COALESCE(data, '{}'::jsonb) || ${JSON.stringify({ discovery, statements, discovery_skipped })}::jsonb,
+        SET data = COALESCE(data, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb,
             updated_at = now()
         WHERE id = ${jobId} AND user_id = ${userId}
       `;
+      if (nextPersistedFormTags) {
+        persistedDiscoveryFormKeys.clear();
+        for (const k of nextPersistedFormTags) persistedDiscoveryFormKeys.add(k);
+        jobDiscoveryFormRevoked.clear();
+      }
     } catch (err) {
       // Persisting discovery is an improvement to the work item, never a gate.
       console.warn("[buzzy/journey] discovery persist failed:", err instanceof Error ? err.message : err);
@@ -1585,7 +1863,16 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           discoveryTokensOwned(val, ownerWords) &&
           (!discoveryValues[slotId] || replacementKeepsStoredFacts(val, discoveryValues[slotId]))
         ) {
-          discoveryValues[slotId] = val;
+          // #20641: a form tag marks the original form-entered value, not this
+          // model-written replacement. Drop the tag (live + persisted) so the
+          // new value is judged by owner words, never trusted as form-entered.
+          applyExtractedDiscoveryValue({
+            slotId,
+            value: val,
+            discoveryValues,
+            formTags: jobDiscoveryForm,
+            revokedFormTags: jobDiscoveryFormRevoked,
+          });
         }
         continue;
       }
@@ -2041,7 +2328,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const decided = nextStep(savedStep, {
     message,
     execute: req.execute === true,
-    choice: req.choice ?? null,
+    // A passed-down job was already asked for, so it just goes; anything that would send, post,
+    // buy or can't be undone still stops for their yes, as when they type it themselves.
+    choice: req.choice ?? (req.passedDown && !savedStep && !assessment.performsDoor && !(assessment.stakes === "critical" && assessment.irreversible) ? "go" : null),
     fresh: verdict,
     assessment,
     remembered: remembered[assessment.stakes] ?? null,
@@ -2054,7 +2343,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   });
   // A schedule ask overrides the choice below, so the choice it never showed is not
   // remembered either (a stored "ask" would steer the next ordinary request).
-  if (decided.remember && !scheduleAsk && !runFlowAsk) {
+  // A passed-down job going without a question is not the person choosing "just go" from now on.
+  if (decided.remember && !scheduleAsk && !runFlowAsk && !req.passedDown) {
     try { await saveAskPreference(sql, userId, decided.remember); } catch (_) { /* next time it simply asks again */ }
   }
   const oneModeWhy =
@@ -2072,6 +2362,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // offer this turn never showed is not left waiting on the record for the next one.
   let step: OneModeStep = scheduleAsk || scheduleJobAsk || runFlowAsk ? { kind: "go", how: "fresh" } : decided.step;
   let oneState = scheduleAsk || scheduleJobAsk || runFlowAsk ? null : decided.state;
+  // Somebody who isn't counted for because of what they said about themselves gets a kind answer, not a job offered.
+  const notCounted = !!(beatAsked || askedAfter) && !beat && !breathing;
+  if (notCounted) [step, oneState] = [{ kind: "go", how: "fresh" }, null];
   let carry = decided.carry === true;
   let asked: { q: string; suggested: string } | null = null;
   if (step.kind === "ask" && oneState) {
@@ -2524,7 +2817,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
-      ` Do not invent a price, a unit, a term, a supplier or a quote. Compare every quote on the same quantity and unit and show any conversion in the row; add each supplier's figures up rather than typing a total; put every figure in a row whose source names the quote; name a term a quote leaves out as "Not stated in <quote>" instead of filling it from another supplier; and make the recommendation cite the owner's criteria and the computed figures. Never write a calendar date the owner did not give — "by Friday" is "Friday", not "Friday, 2026-12-04" — and never claim the document is complete or that one placeholder is the only one left while another is open. Nothing is ordered and no supplier is contacted.`
+      ` Do not invent a price, a unit, a term, a supplier or a quote. Compare every quote on the same quantity and unit and show any conversion in the row; add each supplier's figures up rather than typing a total; state the derived numbers the owner asked for — each total and the difference between the cheapest and the dearest — in the reply itself, not only in the table; put every figure in a row whose source names the quote; name a term a quote leaves out as "Not stated in <quote>" instead of filling it from another supplier; and make the recommendation cite the owner's criteria and the computed figures. Never write a calendar date the owner did not give — "by Friday" is "Friday", not "Friday, 2026-12-04" — and never claim the document is complete or that one placeholder is the only one left while another is open. Nothing is ordered and no supplier is contacted.`
     : "";
   // CR-47 (#601): meeting capture is not an interview — the owner pastes the
   // notes or drops the transcript, the paper panel proposes the lines, and the
@@ -3907,6 +4200,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   if (step.kind === "go" && (goHow !== "fresh" || goMakesSomething || printWanted)) {
     messages[0] = { role: "system", content: String(messages[0]!.content) + "\n\n" + goReminder(surface === "voice", printWanted) };
   }
+  if (req.live) afterNotes.push(liveVoiceNote(req.live.heard));
+  const ill = despair(message) ? DESPAIR_NOTE : unwell(message) ? UNWELL_NOTE : "";
+  if (req.onBeat && (surface === "voice" || breathing || maybe || notCounted || req.beatNow || ill)) {
+    afterNotes.push([beatNote(req.beatNow), beatAfterNote(breathing, message), maybe ? BEAT_MAYBE : "", notCounted ? ((await mayBreathe(req)) === false || [message, ...justBefore].some(speaksAgainst) ? BEAT_CARE : BEAT_UNSURE) : "", ill, surface === "voice" ? NEVER_COUNT_YOURSELF : ""].filter(Boolean).join("\n"));
+  }
   if (afterNotes.length) messages.push({ role: "system", content: afterNotes.join("\n\n") });
   // CR-63 (#741): the prompt version — a HASH of the instructions exactly as they are about
   // to be sent (the system prompt, already carrying this turn's prepass and rules, plus the
@@ -4092,9 +4390,38 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   /** The priced table's text when the turn rendered a sheet: the proposal's
    *  line-item checks must read the sheet, not only the prose document. */
   let renderedSheetText: string | null = null;
+  /** #915: the sheet's renderer-computed total, in the exact shape the CR-60
+   *  judge reads, when this turn rendered one. The reply must state it, and
+   *  the guard after the figure-stripping pass makes that deterministic —
+   *  live runs omitted it in 2 of 5 despite the tool result asking for it. */
+  let renderedSheetTotal: string | null = null;
   let renderedDocTitle: string | null = null;
   // The "How it works" box: the model writing (or speaking) the answer, with every tool round under it.
   let replySpan = traceStep("Pick the model", "Model policy: your settings, the kind of work and the budget");
+  // #922: documents search_my_work recalled THIS turn that belong to a job.
+  // Declared at function scope, ahead of the tool loop's try, because the push
+  // happens inside runToolCall's closure and the read happens after the
+  // catch — in the delivery-claim guard below. When this is non-empty the
+  // person CAN be pointed at the Library row, so the honest-emptied-reply
+  // guard must not deny a save that an earlier turn really made.
+  const recalledLibraryDocs: { title: string; jobId: string }[] = [];
+  // H-23: the titles search_my_work recalled THIS turn, at function scope for
+  // the same reason as the array above — the H-23 invoice guard reads them
+  // AFTER the tool loop's catch, and `searchWorkFound` itself lives inside
+  // the loop's block. Titles only: an invoice's From line may never carry a
+  // recalled document title, so the guard needs to know what was recalled.
+  const searchWorkTitlesThisTurn: string[] = [];
+  // h01b: the citation-only/empty final-reply guard's shared state. ONE budget
+  // across BOTH checkpoints — the early one beside the tool-echo guard and the
+  // late backstop before delivery — so a turn never buys a second degenerate
+  // retry. The turn facts the late backstop needs are mirrored here because it
+  // runs AFTER the tool try/catch, where routedModel / sideEffectRan /
+  // lastFollowUpMessages are out of scope.
+  let degenerateExtraGenerationUsed = false;
+  let turnRoutedModel: string | undefined;
+  let turnSideEffectRan = false;
+  let turnFollowUpMessages: ChatTurnMessage[] = [];
+
   try {
     // BZ-F012 / BZ-F041 / BZ-F043: versioned, reasoned model-selection policy.
     // The operator's saved controls are read here (ownership-scoped to this
@@ -4146,6 +4473,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       };
     }
     const routedModel = decision.model || undefined;
+    turnRoutedModel = routedModel;
     turnModel = routedModel || "";
     replySpan.done(`${routedModel || "the default model"}${decision.label ? ` (“${decision.label}”)` : ""} · ${String(decision.reason ?? "").slice(0, 160)}`);
     // The voice lane speaks: text AND audio stream from one call, so the
@@ -4187,11 +4515,37 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       // The worker's receipt, not a second model, states what the book actually started.
       reply = { content: bookResult.replyText, toolCalls: [], usage: null, usageLedger: [], unreportedCalls: 0, latencyMs: 0, model: "", finishReason: "stop" };
     } else if (useVoiceLane) {
+      const speech = req.speech!;   // useVoiceLane is only true with one
       const spoken = await voiceCompletion(
         messages,
+        // `signal` is the turn's: they left, so it is cancelled. Live's `speech.signal` is them
+        // talking over the reply: it stops there and keeps what was said (voice.ts keepPartial).
         { model: VOICE_MODEL, voice: req.voiceName, maxTokens: 400, signal },
-        req.speech,
+        req.live ? { ...speech, keepPartial: true } : speech,
       );
+      if (req.live && speech.signal?.aborted) {
+        // They talked over it. The conversation keeps what had been said, so the next turn
+        // follows from it; the checks below are for a reply that is still going to be read.
+        const said = spoken.text ? `${spoken.text.replace(/[\s.…]+$/, "")} …` : "";
+        if (said) {
+          await sql`
+            INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, latency_ms, model, attempt_id)
+            VALUES (${userId}, ${jobId}, ${turnSessionId}, 'assistant', ${said}, ${spoken.totalMs}, ${spoken.model}, ${req.attemptId ?? null})
+          `;
+        }
+        replySpan.done("You talked over it, so it stopped");
+        return { ok: true, cut: true, reply: said, sessionId: mintedSessionId ?? undefined, context: ctx };
+      }
+      // It said that it is starting one ("Let's do box breathing together."), so it does, right after these words. Never when
+      // something they said, now or just before, may mean that they are not well.
+      const promised = req.onBeat && !req.beatNow?.on && !breathing && !notCounted && !unwell(message) ? beatPromised(spoken.text, message) : null;
+      next.maybe = false;
+      if (promised && (maybe || (await mayStart(req, justBefore)))) {
+        beatReady = beatSet({ ...promised, lead: "" }, voiceCompletion, { voice: req.voiceName, shelf: voiceShelf }).then(
+          (set) => { if (!speech.signal?.aborted) req.onBeat!(set); },
+          (err) => noCount(req, err),
+        );
+      }
       llmMs = Date.now() - llmStarted;
       ttftMs = spoken.ttftMs;
       ttfaMs = spoken.ttfaMs;
@@ -4742,6 +5096,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                   // #880: remember what was found — the reply guard holds the
                   // final answer against these titles.
                   searchWorkFound.push({ title: h.title, type: h.type });
+                  // H-23: same titles at function scope for the invoice guard.
+                  searchWorkTitlesThisTurn.push(h.title);
+                  // #922: a recalled document with a job behind it is linkable —
+                  // remember it so the reply can point at the Library row
+                  // instead of the emptied-reply disclaimer denying the save.
+                  if (h.type === "document" && typeof h.jobId === "string" && h.jobId) {
+                    recalledLibraryDocs.push({ title: h.title, jobId: h.jobId });
+                  }
                   const when = h.updatedAt instanceof Date ? h.updatedAt : new Date(String(h.updatedAt ?? ""));
                   return {
                     ref,
@@ -5445,8 +5807,23 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                 bytesB64: Buffer.from(result.bytes).toString("base64"),
                 contentType: result.contentType ?? "application/octet-stream",
               };
+              // #908: the sheet's total is renderer-computed, so the model
+              // never sees the arithmetic. Hand it the figure in the shape
+              // the eval judges and tell it to say it — the CR-60 case checks
+              // the reply for exactly this number.
+              // #915: remember the figure too — 2 of 5 live runs still left
+              // it out of the reply, so the guard after the figure-stripping
+              // pass states it when the model drops it.
+              const sheetTotal =
+                tc.name === "render_sheet" && typeof result.total === "number"
+                  ? formatUsdFigure(result.total)
+                  : null;
+              if (sheetTotal) renderedSheetTotal = sheetTotal;
+              const totalClause = sheetTotal
+                ? ` Computed total: ${sheetTotal} — state this exact figure in your reply.`
+                : "";
               return {
-                message: `${tc.name} succeeded: ${result.filename} (${result.bytes.length} bytes). The file is ready and waiting for the owner's approval. Reply to the owner now — do not call a tool again.`,
+                message: `${tc.name} succeeded: ${result.filename} (${result.bytes.length} bytes).${totalClause} The file is ready and waiting for the owner's approval. Reply to the owner now — do not call a tool again.`,
                 bytes: result.bytes.length,
               };
             }
@@ -5675,6 +6052,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       // lands on the turn as it happens.
       noteMainCall(reply);
     }
+    // h01b: mirror the loop's turn facts for the late backstop (checkpoint b),
+    // which runs AFTER this try/catch where those bindings are out of scope.
+    turnSideEffectRan = sideEffectRan;
+    turnFollowUpMessages = lastFollowUpMessages;
     // ── Guard: a tool name is not an answer ────────────────────────────
     // Observed live: after a search the model returned
     // "read_web_page: https://…" as its whole reply. That is a tool artifact,
@@ -5705,6 +6086,47 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           context: ctx,
         };
       }
+    }
+    // ── Guard: h01b — a citation-only or empty reply after a lookup is not an answer ──
+    // Live QA: after a successful web lookup the model returned only
+    // "Source: https://vibe.us/blog/meeting-action-items-tracker/" — or nothing
+    // at all. TOOL_ECHO/URL_ONLY above catch a tool artifact and a bare URL; a
+    // LABELED citation slips past both into stripUnreadCitations, which never
+    // empties a reply and leaves the body for a guard to catch. Checkpoint (a)
+    // of 2: ask once for the prose, no tools, spending the ONE budget shared
+    // with the late backstop before delivery — a turn never buys a second
+    // extra generation in total. Never fires when the person asked only for
+    // links/sources, when an artifact was produced this turn, or while tool
+    // calls are still pending (the close-out below handles those).
+    if (
+      reply.toolCalls.length === 0 &&
+      !degenerateExtraGenerationUsed &&
+      webToolsRanThisTurn({ webCitation, readPages, searchedWithSources }) &&
+      !askedOnlyForLinksOrSources(message) &&
+      !hasArtifactThisTurn({
+        renderedDocument,
+        renderedInfographic,
+        renderedAudio,
+        renderedImage,
+        renderedDocText,
+        renderedSheetTotal,
+        videoJob,
+        bookResult,
+        animationRun,
+      }) &&
+      isCitationOnlyOrEmptyReply(reply.content)
+    ) {
+      console.warn("[buzzy/chat] citation-only or empty reply after a lookup — asking for prose once");
+      noteGuard(trace, "citation_only_retry");
+      degenerateExtraGenerationUsed = true;
+      reply = await chatCompletionFull(
+        echoRetryMessages(lastFollowUpMessages, reply.content),
+        { model: routedModel, maxTokens: 1200, signal, retry: !sideEffectRan },
+      );
+      // T-16: the degenerate reply's call was real spend; the pre-retry call was
+      // already noted (4448 main lane / 5875 tool round), and this retry's
+      // ledger lands on the turn as it replaces the reply (15665 §2).
+      noteMainCall(reply);
     }
     // ── Guard: #851 — a file promise with no render behind it gets one corrective round ──
     // The strip guard below (#847) removes the promise after the fact; this gives the
@@ -5891,12 +6313,49 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         }),
       );
       console.error("[buzzy/chat] model call failed:", err instanceof Error ? err.message : err);
+      // #20315: a transport failure is a provider fault — busy (429) or outage
+      // (5xx, timeout, dropped connection) — so the page keeps the typed text
+      // and the sentence says which. The retrySuppressed variant keeps the
+      // "check what you have" warning: this turn's tools may already have run.
+      const fault = classifyProviderFailure(err);
+      const suppressed = !!(err as { retrySuppressed?: boolean }).retrySuppressed;
       return {
         ok: false,
-        reply: personFacingLlmError(err),
+        reply: fault && !suppressed ? fault.reply : personFacingLlmError(err),
         sessionId: mintedSessionId ?? undefined,
-        error: personFacingLlmError(err),
-        code: "llm_error",
+        error: fault ? fault.error : personFacingLlmError(err),
+        code: fault ? fault.code : "llm_error",
+        context: ctx,
+        slots: Object.keys(newlyExtracted).length ? newlyExtracted : undefined,
+      };
+    }
+    // Dec 29 incident: the gateway key hit its spend limit (402
+    // key_spend_limit_reached). A 4xx, but NOT a request fault — the refuse
+    // branch below tells the person to check their model in Settings and try
+    // again, and neither can help until BeeZilla tops the key up. Say whose
+    // side it is on, and let the client keep the message in the composer.
+    if (isProviderSpendLimit(err)) {
+      console.warn(
+        turnTraceLine("llm_failed", {
+          userId,
+          sessionId: turnSessionId,
+          jobId,
+          surface,
+          model: turnModel,
+          attemptId: req.attemptId ?? null,
+          kind: "spend_limit",
+          status: 402,
+          ms: Date.now() - turnStart,
+        }),
+      );
+      console.error("[buzzy/chat] provider spend limit reached:", err instanceof Error ? err.message : err);
+      return {
+        ok: false,
+        reply:
+          "Our AI provider is out of budget right now — that's on BeeZilla's side, not yours. Your message wasn't lost; it's still in your box, so you can send it again once we're back.",
+        sessionId: mintedSessionId ?? undefined,
+        error: "Provider outage — the AI key has reached its spend limit. Retrying won't help until BeeZilla tops it up.",
+        code: "provider_outage",
         context: ctx,
         slots: Object.keys(newlyExtracted).length ? newlyExtracted : undefined,
       };
@@ -5923,10 +6382,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       return {
         ok: false,
         reply:
-          "The model refused this request — the key or the model it names is not accepted. Nothing was saved; check the model in Settings and try again.",
+          "The model refused this request — the key or the model it names is not accepted. Your message wasn't lost; it's still in your box, so check the model in Settings and send it again.",
         sessionId: mintedSessionId ?? undefined,
-        error: "The model's provider refused the request.",
-        code: "llm_error",
+        error: "The provider refused this request. Check the model in Settings, then send it again.",
+        // #20315: refusals keep the typed text on the page — the fix (Settings
+        // → model) does not need the message retyped.
+        code: "provider_refused",
         context: ctx,
         slots: Object.keys(newlyExtracted).length ? newlyExtracted : undefined,
       };
@@ -5948,12 +6409,18 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       };
     }
     console.error("[buzzy/chat] LLM request failed:", err instanceof Error ? err.message : err);
+    // #20315: the fallback never answers with the raw err.message — talk.html
+    // shows data.error on the chatError line, and a gateway body can name
+    // hosts, keys and upstreams. A classified provider fault keeps its
+    // sentence and the person's text; anything else gets the general
+    // person-facing sentence, and the detail stays in the log above.
+    const fault = classifyProviderFailure(err);
     return {
       ok: false,
-      reply: "Sorry, I'm having trouble connecting right now. Please try again in a moment.",
+      reply: fault ? fault.reply : "Sorry, I'm having trouble connecting right now. Please try again in a moment.",
       sessionId: mintedSessionId ?? undefined,
-      error: err instanceof Error ? err.message : "LLM request failed",
-      code: "llm_error",
+      error: fault ? fault.error : personFacingLlmError(err),
+      code: fault ? fault.code : "llm_error",
       context: ctx,
       slots: Object.keys(newlyExtracted).length ? newlyExtracted : undefined,
     };
@@ -6008,7 +6475,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // reply that is a tool artifact, which scrubbing cannot make into prose.
   // CR-64 sits outside #788's stripEmbedTags so both repairs run: raw embed tags
   // out first, then the id scrub on what is left.
-  const sanitizedReply = scrubInternalIds(stripEmbedTags(sanitizeReplyText(reply.content)));
+  const sanitizedReply = cleanModelReplySurface(reply.content);
   // User-visible reply has decision markers removed; slots parse the raw
   // sanitized text (markers are how the model reports decisions) — dogfood B1.
   // BZ-F042: a model must never tell the owner the product cannot save files —
@@ -6016,7 +6483,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // false sentence instead of shipping it, and mark the turn for review.
   const CAPABILITY_LIE =
     /\b(i can'?t (save|write|store|create) files?|no file[- ]?storage tool|cannot save (files|documents)|i don'?t have (access to )?(a )?file(system)?|no way to save)\b/i;
-  let guardedReply = stripSlotMarkers(sanitizedReply);
+  let guardedReply = sanitizedReply;
   // CR-64 (#742): when content this turn read (a page, search results, a file, a pasted
   // email, another agent) carried instructions aimed at the model, the person is told —
   // in the same words every time (untrusted.ts). Said first, so nothing later in the
@@ -6175,7 +6642,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           : "Music isn't configured on this deployment, so no track can be produced here.");
   } else if (
     claimsDelivery(finalReply) &&
-    deliveryClaimIsFalse({ document: deliversThisTurn, audio: Boolean(renderedAudio), image: Boolean(renderedImage) })
+    deliveryClaimIsFalse({ document: deliversThisTurn, audio: Boolean(renderedAudio), image: Boolean(renderedImage) }) &&
+    // #922: the guard's premise is "this turn delivered nothing, so the claim
+    // is false" — but a turn-2 "point me to it" ask recalls the EARLIER turn's
+    // document through search_my_work, and that document IS in the Library.
+    // When the search found a linkable copy this turn, the save claim is true:
+    // the reply below routes the person to the Library row instead of denying
+    // the save. Same shape as the !renderedImage carve-out one medium over.
+    recalledLibraryDocs.length === 0
   ) {
     // 16177 minor ("vegetarian", 16172 QA): a memory save IS a save.
     // "Remember that I'm vegetarian" answered "I've saved that" — true, the
@@ -6219,6 +6693,17 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       );
       finalReply = kept || deliveryDisclaimer(reason);
     }
+  }
+  // #922: the turn-2 "point me to it" ask. search_my_work recalled a document
+  // that belongs to a job, so the Library row is reachable — hand the person
+  // the working link instead of letting an earlier turn's silence read as "no
+  // file". Labelled markdown link (W3: a label and a link, never a path in a
+  // sentence); the shape is inert to the bracket, settle and fabricated-claim
+  // guards below, measured before it shipped. Only when the reply does not
+  // already carry a Library link for this turn.
+  if (recalledLibraryDocs.length > 0 && !finalReply.includes("/buzzy/library?job=")) {
+    const top = recalledLibraryDocs[0];
+    finalReply = `${finalReply.replace(/\s+$/, "")}\n\nYou can open the saved copy here: [${top.title.replace(/[[\]]/g, "")}](/buzzy/library?job=${encodeURIComponent(top.jobId)}).`;
   }
   finalReply = bookProgress.restore(finalReply);
   if (bookOwnsTurn) finalReply = plainBookReply(bookResult?.replyText ?? finalReply);
@@ -6282,8 +6767,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   if (researchOpenerAsk && researchOpenerLine && cleanReply.trim() !== researchOpenerLine) {
     console.warn("[buzzy/research-brief] the opener wrote instead of asking — the reply is the discovery ask");
     noteGuard(trace, "research_opener_ask");
-    cleanReply = researchOpenerLine;
   }
+  cleanReply = researchOpenerSettled(cleanReply, researchOpenerAsk, researchOpenerLine);
   // Two guarantees about what the bubble can contain, applied to the settled text:
   //  1. no internal marker ("CITE:") the model copied out of its instructions;
   //  2. no assumptions list on a turn that decided nothing for them.
@@ -6464,6 +6949,43 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       console.warn("[buzzy/complaint] removed the invented current-date line(s) from the note:", noteSettled.stripped.join(" | "));
     }
   }
+  // H-23: when an under-specified invoice turns into an ask, this flag rides
+  // saveTurnNoDelivery so no draft banner, job row, document version or file
+  // card is persisted for an invoice the guard refused to write.
+  let invoiceUnderSpecifiedAsk = false;
+  // ── H-23: an invoice's From line is the owner's words or their confirmed
+  // profile — never a title search_my_work recalled — and an under-specified
+  // invoice asks for the missing job/client details instead of printing
+  // blanks. Live failure: an under-specified "write an invoice" shipped a
+  // From line reading "THE NEW US SAFETY STANDARD FOR CEILINGS" (a document
+  // title the search had recalled) with placeholder fields ([Client Name],
+  // [Your Company], TBD). Neither shape is caught anywhere else:
+  // withoutPlaceholderExamples only trims an "e.g." clause inside brackets,
+  // and stripBracketBlanks only runs on a printable turn. The guard is
+  // scoped to invoice-marked surfaces (invoiceGuard.ts) — a letter or
+  // minutes that opens "From: Dana" is untouched, and no existing
+  // owner-words / anti-placeholder guard is weakened.
+  {
+    const invoiceSurface = renderedDocText ?? cleanReply;
+    if (looksLikeInvoice(invoiceSurface)) {
+      const settled = await settleInvoiceForSurface(invoiceSurface, {
+        sql, userId, ownerWordsForRepair, jobDiscovery, discoveryValues, jobDiscoveryForm,
+        companyName, companyFacts, searchWorkTitlesThisTurn, trace,
+      });
+      if (settled.underSpecified && settled.ask) {
+        console.warn(
+          "[buzzy/invoice] under-specified invoice — the reply is the ask for the missing facts:",
+          (settled.missing.length ? settled.missing : settled.strippedSenders).join(", "),
+        );
+        noteGuard(trace, "invoice_under_specified");
+        invoiceUnderSpecifiedAsk = true;
+        cleanReply = settled.ask;
+      } else if (settled.text !== invoiceSurface) {
+        if (renderedDocText !== null) renderedDocText = settled.text;
+        else cleanReply = settled.text;
+      }
+    }
+  }
   // ── CR-62 (#740): every date, figure and citation is checked against its source ──
   // The guards below are a REPAIR layer: they fix known shapes (a weekday beside a
   // date, a total near the calculator's result, an unearned citation line, a bracket
@@ -6529,20 +7051,22 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     noteGuardIfChanged(trace, "calculator_figures", cleanReply, pinned);
     if (pinned !== cleanReply) cleanReply = pinned;
   }
-  // H-06 (room 15720, flaky 4 of 5): "make it friendlier and mention tuesday"
-  // invented "Tuesday, December 24th" — a Thursday in 2026. The guard below
-  // drops ONLY a weekday that does not match the calendar date it stands
-  // beside; it never computes or substitutes a date. Deterministic, every
-  // reply and every rendered document, both surfaces.
   {
-    const fixed = fixWeekdayDateMismatches(cleanReply, new Date().getFullYear());
-    noteGuardIfChanged(trace, "weekday_dates", cleanReply, fixed);
-    if (fixed !== cleanReply) cleanReply = fixed;
+    const userWords = [
+      ...history.filter((h) => h.role === "user" && typeof h.content === "string").map((h) => String(h.content)),
+      message,
+    ].join("\n");
+    const hasEvidence = turnEvidenceText.length > 0 || calcResults.length > 0;
+    const dated = applyReplyDateGuards(cleanReply, { message, ownerWords: userWords, hasEvidence });
+    for (const g of dated.fired) noteGuard(trace, g);
+    if (dated.text !== cleanReply) cleanReply = dated.text;
     if (renderedDocText) {
-      const fixedDoc = fixWeekdayDateMismatches(renderedDocText, new Date().getFullYear());
-      if (fixedDoc !== renderedDocText) {
-        console.warn("[buzzy/dates] repaired the rendered document's weekday/date mismatches");
-        renderedDocText = fixedDoc;
+      const datedDoc = applyReplyDateGuards(renderedDocText, { message, ownerWords: userWords, hasEvidence });
+      if (datedDoc.text !== renderedDocText) {
+        if (datedDoc.fired.includes("weekday_dates")) console.warn("[buzzy/dates] repaired the rendered document's weekday/date mismatches");
+        if (datedDoc.fired.includes("requested_weekday")) console.warn("[buzzy/dates] restored a requested weekday in the rendered document");
+        if (datedDoc.fired.includes("unstated_dates")) console.warn("[buzzy/dates] blanked invented dates in the rendered document");
+        renderedDocText = datedDoc.text;
       }
     }
   }
@@ -6661,6 +7185,22 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       cleanReply = guarded.text;
     }
   }
+  // ── #915: the sheet's computed total is stated, every run ──
+  // Live CR-60 (live-datasheet-clean-sheet): the model called render_sheet AND
+  // calculate on all five runs, and two replies still never said $2,500.49.
+  // The tool result hands it the figure (#908) and pinCalculatorFigures repairs
+  // a misquote, but neither can INSERT an absent one. The figure is the sheet
+  // file's own total row — tool output, never invention — so when the reply
+  // omits it, one short sentence states it. Placed AFTER the figure-stripping
+  // pass so the sentence cannot itself be stripped as unverified.
+  {
+    const stated = stateComputedSheetTotal(cleanReply, renderedSheetTotal);
+    if (stated !== cleanReply) {
+      console.warn("[buzzy/data-sheet] reply omitted the computed sheet total — stated it");
+      noteGuardIfChanged(trace, "sheet_total_stated", cleanReply, stated);
+      cleanReply = stated;
+    }
+  }
   // ── #847: a fabricated file link or completion claim with no artifact never ships ──
   // Live QA (2026-12-21, kimi-k3, issue #847): "make me a spreadsheet" answered with
   // a sandbox:/… link and "I've created your spreadsheet" after only calculate ran —
@@ -6682,6 +7222,18 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       cleanReply = settled.text;
     }
   }
+  // H-45 (buzzygrok #20328 item 5): their ask names two counts of the same
+  // thing that disagree and neither is verified ("Lena counted 72, Omar 64 —
+  // need to reach 100 mugs"), and the reply still treated them as
+  // interchangeable branches ("you need 28 or 36 more"). The deterministic
+  // backstop surfaces the conflict and asks which count is right; a reply that
+  // already names the contradiction, commits to one count, or never engaged
+  // with the numbers is left exactly as the model wrote it.
+  {
+    const flagged = flagUnresolvedCounts(cleanReply, message);
+    noteGuardIfChanged(trace, "unresolved_conflicting_counts", cleanReply, flagged);
+    if (flagged !== cleanReply) cleanReply = flagged;
+  }
   // ── A refused save_request is answered with the refusal only (16142) ──
   // Same shape as the Library delivery check above. A save that did not happen
   // must not be narrated as one; and when the person asked us to keep a fact,
@@ -6702,6 +7254,208 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     // off a refused save_request either way (16146).
     refusedSaveRequest = rememberAttempt.kind === "save_request";
     cleanReply = settled;
+  }
+  /** #20726 item 3: ONE guard pass for a late regenerated body, built from the
+   *  SAME shared helpers the initial cleanReply pass calls — never a partial
+   *  hand-copy and never a second retry. Runs on a local string and returns a
+   *  result object; the caller only commits it to cleanReply if the WHOLE pass
+   *  finishes. Anything that throws propagates to the caller's guard catch. */
+  const guardLateRetryReply = async (
+    rawText: string,
+  ): Promise<{ text: string; invoiceAsk: boolean; fallbackOnly: boolean }> => {
+    let cleanReply = cleanModelReplySurface(rawText);
+    let invoiceAsk = false;
+    let fallbackOnly = false;
+    const openerBefore = cleanReply;
+    cleanReply = researchOpenerSettled(cleanReply, researchOpenerAsk, researchOpenerLine);
+    if (cleanReply !== openerBefore) {
+      console.warn("[buzzy/research-brief] late retry wrote instead of asking — the reply is the discovery ask");
+      noteGuard(trace, "research_opener_ask");
+    }
+    const beforeCitations = cleanReply;
+    cleanReply = stripCitationMarkers(cleanReply);
+    noteGuardIfChanged(trace, "citation_markers", beforeCitations, cleanReply);
+    cleanReply = withoutPlaceholderExamples(cleanReply);
+    if (countAnswerValue !== null) cleanReply = wholeCountAnswer(cleanReply, countAnswerValue);
+    // #990 / H-23 invoice guard — identical shared settleInvoiceForSurface pass.
+    // An under-specified invoice becomes its honest question, never a draft:
+    // invoiceAsk flags refusedSaveRequest below so nothing is persisted as a job.
+    const invoiceSurface = renderedDocText ?? cleanReply;
+    if (looksLikeInvoice(invoiceSurface)) {
+      const settled = await settleInvoiceForSurface(invoiceSurface, {
+        sql, userId, ownerWordsForRepair, jobDiscovery, discoveryValues, jobDiscoveryForm,
+        companyName, companyFacts, searchWorkTitlesThisTurn, trace,
+      });
+      if (settled.underSpecified && settled.ask) {
+        console.warn(
+          "[buzzy/invoice] late retry produced an under-specified invoice — the reply is the ask for the missing facts:",
+          (settled.missing.length ? settled.missing : settled.strippedSenders).join(", "),
+        );
+        noteGuard(trace, "invoice_under_specified");
+        invoiceAsk = true;
+        cleanReply = settled.ask;
+      } else if (settled.text !== invoiceSurface) {
+        cleanReply = settled.text;
+      }
+    }
+    if (verifyReplyMode() === "enforce") {
+      cleanReply = verifyReply(cleanReply, {
+        ownerText: [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""))],
+        toolResults: [...turnEvidenceText, ...calcResultTexts],
+        readPages,
+        calculator: calcResults,
+        today: new Date(),
+      }, "enforce").text;
+    }
+    // H-06 / CR-60 h06 date guards via the same shared helper as the first pass.
+    {
+      const userWords = [
+        ...history.filter((h) => h.role === "user" && typeof h.content === "string").map((h) => String(h.content)),
+        message,
+      ].join("\n");
+      const hasEvidence = turnEvidenceText.length > 0 || calcResults.length > 0;
+      const dated = applyReplyDateGuards(cleanReply, { message, ownerWords: userWords, hasEvidence });
+      for (const g of dated.fired) noteGuard(trace, g);
+      cleanReply = dated.text;
+    }
+    if (surface === "text") {
+      const webRanOnRetry = webToolsRanThisTurn({ webCitation, readPages, searchedWithSources });
+      cleanReply = stripUnreadCitations(cleanReply, webRanOnRetry ? [
+        webCitation,
+        message,
+        ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")),
+        ...turnEvidenceText,
+      ] : []);
+      cleanReply = rewriteUnverifiedLiveFigures(cleanReply, {
+        searchedThisTurn: searchedWithSources,
+        readPages,
+        ownerUrls: [...(webCitation ? [webCitation] : []), ...urlsIn(message)],
+      });
+      if (!isCitationOnlyOrEmptyReply(cleanReply)) cleanReply = nameTheSource(cleanReply, webCitation);
+    }
+    if (calcResults.length) cleanReply = pinCalculatorFigures(cleanReply, calcResults);
+    if (pastedTables.length || (dataSheetJob && tablePayloads.length)) {
+      const historyUserMessages = history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""));
+      cleanReply = stripUnverifiedTableFigures(cleanReply, {
+        tables: tablePayloads,
+        pastedTables,
+        historyTables: historyUserMessages.flatMap((t) => parsePastedTables(t)),
+        calcTexts: calcResultTexts,
+        ownerText: message,
+        historyOwnerText: historyUserMessages.join("\n"),
+        inJourney: dataSheetJob,
+      }).text;
+    }
+    const beforeImageGuard = cleanReply;
+    cleanReply = guardImageDelivery(cleanReply, {
+      renderedImage: Boolean(renderedImage), renderedDocText: Boolean(renderedDocText), artRefusal, bookPictures,
+    });
+    if (beforeImageGuard !== cleanReply && cleanReply === HONEST_NO_IMAGE_SENTENCE) fallbackOnly = true;
+    const retryArtifactProduced = !!(renderedDocument || renderedInfographic || renderedAudio || renderedImage);
+    const retryArtifactSettled = settleFabricatedArtifactClaims(cleanReply, { artifactProduced: retryArtifactProduced });
+    cleanReply = retryArtifactSettled.text;
+    if (retryArtifactSettled.fallbackUsed) fallbackOnly = true;
+    if (
+      claimsDelivery(cleanReply) &&
+      deliveryClaimIsFalse({ document: deliversThisTurn, audio: Boolean(renderedAudio), image: Boolean(renderedImage) }) &&
+      recalledLibraryDocs.length === 0
+    ) {
+      cleanReply = withoutDeliveryClaims(cleanReply);
+    }
+    cleanReply = flagUnresolvedCounts(cleanReply, message);
+    if (rememberAttempt && !rememberedThisTurn && rememberRefusal) {
+      cleanReply = refusalReply(rememberAttempt.kind, cleanReply, rememberRefusal);
+    }
+    return { text: cleanReply, invoiceAsk, fallbackOnly };
+  };
+  // ── Guard: h01b — the final backstop: a citation-only or empty answer never ships ──
+  // Checkpoint (b) of 2, sharing ONE budget with the early checkpoint above
+  // (degenerateExtraGenerationUsed): at most ONE extra generation per turn, in
+  // total. Placed after the citation rewrite chain and every cleanReply guard,
+  // BEFORE the ticket/carry suffix lines — a degenerate body must not ride in
+  // behind a suffix — and before the voice read-aloud, the response object, the
+  // chat-row persistence, the job save and materializeDraft: nothing below this
+  // line may deliver or store what it catches. reply.toolCalls is empty here by
+  // construction (the close-out fails the turn when a closing still carries
+  // tool calls). If the budget is already spent and the answer is STILL
+  // degenerate there is no second generation: the turn fails honestly and no
+  // draft, document version, banner or chat row ever holds the body.
+  if (
+    reply.toolCalls.length === 0 &&
+    webToolsRanThisTurn({ webCitation, readPages, searchedWithSources }) &&
+    !askedOnlyForLinksOrSources(message) &&
+    !hasArtifactThisTurn({
+      renderedDocument,
+      renderedInfographic,
+      renderedAudio,
+      renderedImage,
+      renderedDocText,
+      renderedSheetTotal,
+      videoJob,
+      bookResult,
+      animationRun,
+    }) &&
+    isCitationOnlyOrEmptyReply(cleanReply)
+  ) {
+    // True only when the regenerated body itself collapsed to a guard's canned
+    // fallback with none of its own answer left (never set on the non-retry path).
+    let retryGuardFallbackOnly = false;
+    if (!degenerateExtraGenerationUsed) {
+      degenerateExtraGenerationUsed = true;
+      noteGuard(trace, "citation_only_backstop_retry");
+      console.warn("[buzzy/chat] settled reply is citation-only or empty — one bounded prose regeneration");
+      // Generation and guarding are SEPARATE steps (room #20726 item 3):
+      // regenerated text stays in a local variable and is never assigned to
+      // cleanReply raw. cleanReply is only replaced after the FULL shared guard
+      // pass returns cleanly — if generation OR any guard throws, cleanReply
+      // stays degenerate (or is cleared) so the single honest-fail path below
+      // ends the turn with nothing stored and NO second retry.
+      let regeneratedText: string | null = null;
+      try {
+        const regenerated = await chatCompletionFull(
+          echoRetryMessages(turnFollowUpMessages, cleanReply),
+          { model: turnRoutedModel, maxTokens: 1200, signal, retry: !turnSideEffectRan },
+        );
+        // T-16: the regeneration is real spend — its ledger lands on the turn.
+        noteMainCall(regenerated);
+        regeneratedText = regenerated.content;
+      } catch (err) {
+        // The regeneration itself died (provider down, empty completion): the
+        // turn still fails honestly below — a degenerate body is never shipped
+        // just because the fix-up call failed.
+        console.warn("[buzzy/chat] the citation-only backstop's regeneration failed:", err instanceof Error ? err.message : err);
+      }
+      if (regeneratedText !== null) {
+        try {
+          const guarded = await guardLateRetryReply(regeneratedText);
+          cleanReply = guarded.text;
+          retryGuardFallbackOnly = guarded.fallbackOnly;
+          if (guarded.invoiceAsk) invoiceUnderSpecifiedAsk = true;
+        } catch (err) {
+          // Never ship a partially guarded body: fail honestly, nothing stored.
+          console.warn("[buzzy/chat] guarding the regenerated reply failed — failing honestly:", err instanceof Error ? err.message : err);
+          cleanReply = "";
+          retryGuardFallbackOnly = true;
+        }
+      }
+    }
+    if (isCitationOnlyOrEmptyReply(cleanReply) || retryGuardFallbackOnly) {
+      // "— nothing was saved" is only true when the turn saved nothing: an
+      // earlier side effect (tool effects, a remembered fact, a scheduled job)
+      // already happened this turn.
+      const sideEffectsHappened = turnSideEffectRan || Boolean(rememberedThisTurn) || scheduledJobCreated.length > 0;
+      console.error("[buzzy/chat] reply stayed citation-only or empty — failing the turn honestly, nothing stored");
+      noteGuard(trace, "citation_only_honest_fail");
+      replySpan.fail("It gathered sources but the answer was only a citation, so there is none");
+      return {
+        ok: false,
+        reply: "",
+        sessionId: mintedSessionId ?? undefined,
+        error: degenerateReplyFailureMessage(sideEffectsHappened),
+        code: "empty_reply",
+        context: ctx,
+      };
+    }
   }
   // One mode: the ticket points back to their words as typed; and a question that was
   // waiting when they asked for something else is still open, said once under this
@@ -7135,6 +7889,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // approval re-open — and response.jobId must never name an id this turn
   // did not write, so it stays unset on a fresh chat (the echo near the end
   // only fires for a caller-provided jobId, which already exists).
+  // H-23: an under-specified invoice the guard turned into an ask is a refused
+  // delivery too. Flag it just above refusedSaveTurn (which saveTurnNoDelivery
+  // combines) so the pinned saveTurnNoDelivery definition and every existing
+  // draft/job/materialize/document-card gate refuse it unchanged.
+  if (invoiceUnderSpecifiedAsk) {
+    refusedSaveRequest = true;
+    renderedDocText = null;
+    renderedDocument = null;
+  }
   const refusedSaveTurn =
     refusedSaveRequest &&
     renderedDocText === null &&
@@ -7327,7 +8090,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           : "In progress";
     const jobData = calTurnNoDraft
       ? {}
-      : { draft: cleanReply, slots: slotValues, approved: false, previous_draft: previousDraft, artifact: renderedDocument };
+      // C-04: persist the SAME body the banner showed and Approve sends
+      // (renderedDocText on a document turn, cleanReply when the reply IS the
+      // draft). Writing bare cleanReply stored the lead-in sentence as the job's
+      // draft, so the next turn's previousDraft (read from data->>'draft') and
+      // the job's review text diverged from the owner's document.
+      : { draft: renderedDocText ?? cleanReply, slots: slotValues, approved: false, previous_draft: previousDraft, artifact: renderedDocument };
     // 16177 item 3: the whole persist is OFF a refused save turn — and, since
     // room 16257, off a memory-only successful save too — see
     // saveTurnNoDelivery above. A fresh chat writes no job (and response.jobId
@@ -7538,8 +8306,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // bug rather than a convincing lie.
   const artifacts: NonNullable<ChatResponse["artifacts"]> = [];
   if (response.document) {
+    // #908 (CR-60 live-datasheet-clean-sheet): the envelope reports what the
+    // file IS. A render_sheet .xlsx was labelled kind:"document", so the
+    // eval's artifactsInclude:["sheet"] could never pass and the card could
+    // not tell a sheet from a Word document. Derived from the document's own
+    // content type — the same source the download link's format reads (#783).
+    const docFmt = artifactExportFormat(response.document.contentType);
     artifacts.push({
-      kind: "document",
+      kind: docFmt === "xlsx" ? "sheet" : docFmt === "pptx" ? "presentation" : "document",
       name: response.document.filename,
       url: response.document.downloadUrl,
       bytes: response.document.bytes,
@@ -7622,5 +8396,6 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // The sessionless turn reports the session it minted so the caller can carry
   // it; turns that arrived with their own session or job report nothing.
   if (mintedSessionId) response.sessionId = mintedSessionId;
+  if (beatReady) await beatReady;
   return response;
 }

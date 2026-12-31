@@ -25,7 +25,7 @@ Most pages styled their own.
 
 | Part | What it is | How you ask for it |
 |---|---|---|
-| **Main button** | the Feedback button's size and shape, the Talk button's gradient | `class="primary"` |
+| **Main button** | the Feedback button's size and shape, filled flat | `class="primary"` |
 | **Lesser button** | the same button, dark, one thin line, its words in the accent (New conversation) | nothing: every `<button>` is one |
 | **Panel** | a box with its top left and bottom right corners cut, its line following the cut | its class goes in the list "Panels" in `shapes.css` |
 
@@ -66,3 +66,10 @@ an invitation). Guarded by `scripts/test-buttons.mjs` (the sheet, the icons, the
 screen, a phone and a small phone, for its look and for anything that cuts it off.
 
 **Supersedes:** the 40px and 44px buttons of the Talk bar and the board, and each page's own button styles.
+
+## 24 December 2026: flat again
+
+The owner: "I've decided that I'm wrong about the gradients. I think everything should go back to being flat,
+except for the talk to beezilla or talk to code monkey or whatever button. It's just a special highlight for
+that button, I think." So the gradient belongs to the Talk button alone (`calm.css`, `agents.css`); every
+other filled button is one flat colour (`--btn-main` in `buttons.css`). `scripts/test-buttons.mjs` holds it.

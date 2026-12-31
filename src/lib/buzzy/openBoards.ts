@@ -57,10 +57,11 @@
  *   POST /api/buzzy/open-boards/changes/<id>/decline
  *   GET  /api/buzzy/open-boards/opportunities                Advocate: work that could help me
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { cleanWhiteboard, getWhiteboard, VERSIONS_KEPT, VERSIONS_MAX_DAYS, type CleanBoard, type WhiteboardCard, type WhiteboardState } from "./whiteboards";
 import { MADE_NAME } from "./fileNames";
+import { PLAIN_TYPE, plainMedia } from "./plainMedia";
 import { songTitleOf } from "./songNames";
 import { CONSUMER_ORIGIN } from "@/lib/product-hosts";
 
@@ -171,9 +172,12 @@ export async function setMode(sql: Sql, userId: string, body: unknown, env: Reco
     const after = await readMode(sql, userId);
     return reply(200, { ok: true, mode: "open", sharing: after.sharing, openSince: after.openSince });
   }
+  // updated_at is when they chose this mode: choosing it again must not turn off the board they share by
+  // link from it (pageShare.ts OPENS).
   await sql`
     INSERT INTO buzzy_privacy_mode (user_id, mode, open_since, updated_at) VALUES (${userId}, ${mode}, NULL, now())
-    ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode, open_since = NULL, updated_at = now()`;
+    ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode, open_since = NULL,
+      updated_at = CASE WHEN buzzy_privacy_mode.mode = EXCLUDED.mode THEN buzzy_privacy_mode.updated_at ELSE now() END`;
   return reply(200, { ok: true, mode, sharing: false });
 }
 
@@ -345,12 +349,20 @@ const hasWork = (cards: OpenCard[]) => cards.some((c) => !/^(?:chat|ask|trace)$/
 export interface FileRead { status: number; type: string; filename: string; body: Uint8Array | null; error?: string }
 const noFile = (status = 404, error = "That file isn't shared."): FileRead => ({ status, type: "", filename: "", body: null, error });
 
+/**
+ * One of a person's files as it goes to somebody else: without where, when and with what it was made (plainMedia.ts).
+ * What is left out makes it a file of its own, with a checksum of its own. What may still say where, or isn't what
+ * its label says, stays home; a 3D model goes as it is stored.
+ */
 async function fileRow(sql: Sql, userId: string, id: number) {
   const rows = await sql<{ filename: string; content_type: string | null; body: Buffer | Uint8Array; sha256: string; bytes: number }>`
     SELECT filename, content_type, body, sha256, bytes FROM buzzy_assets WHERE id = ${id} AND user_id = ${userId} LIMIT 1`;
   const r = rows[0];
   if (!r || !SHAREABLE_TYPE.test(typeOf(r.content_type))) return null;
-  return r;
+  const body = new Uint8Array(r.body), clean = plainMedia(body, typeOf(r.content_type))?.body;
+  if (!clean) return PLAIN_TYPE.test(typeOf(r.content_type)) ? null : r;
+  if (clean.byteLength === body.byteLength && Buffer.compare(clean, body) === 0) return r;
+  return { ...r, body: Buffer.from(clean), bytes: clean.byteLength, sha256: createHash("sha256").update(clean).digest("hex") };
 }
 
 /** Copy one of `fromUser`'s files into `toUser`'s account; the same file is kept once. */
@@ -377,7 +389,11 @@ async function sameStoredFile(sql: Sql, owner: string, current: number | undefin
     WHERE current_file.id = ${current} AND current_file.user_id = ${owner}
       AND before_file.id = ${before} AND before_file.user_id = ${builder}
     LIMIT 1`;
-  return rows.length > 0;
+  if (rows.length) return true;
+  // A photo loses where it was taken on its way out (fileRow), and so its checksum: then only what the
+  // owner's file would go out as now says whether it is still the one that was copied.
+  const copy = (await sql<{ sha256: string; content_type: string | null }>`SELECT sha256, content_type FROM buzzy_assets WHERE id = ${before} AND user_id = ${builder} LIMIT 1`)[0];
+  return !!copy && PLAIN_TYPE.test(typeOf(copy.content_type)) && (await fileRow(sql, owner, current))?.sha256 === copy.sha256;
 }
 
 /**
@@ -979,9 +995,10 @@ async function accept(sql: Sql, userId: string, id: string): Promise<Reply> {
         const nowText = { title: String(c.title ?? ""), body: String(c.body ?? ""), url: outsideLink(c.url) };
         const ownFile = OWN_FILE.exec(clip(c.url, 2048).trim());
         const currentFile = ownFile ? Number(ownFile[1]) : undefined;
-        const file = await fetchFile(ch.after.file);
         const unchanged = !instruction && nowText.title === ch.before.title && nowText.body === ch.before.body && nowText.url === ch.before.url
           && await sameStoredFile(sql, userId, currentFile, r.from_user_id, ch.before.file);
+        // A picture they didn't touch stays the owner's own, not the copy that went out and came back.
+        const file = unchanged && ch.after.file === ch.before.file ? currentFile : await fetchFile(ch.after.file);
         if (unchanged) {
           c.title = ch.after.title;
           c.body = ch.after.body;

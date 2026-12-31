@@ -218,9 +218,14 @@ const usageFrame = (model: string, usage: object) => ({ model, choices: [], usag
     "each entry is priced with its OWN model and tokens — costOf never sees the usage object");
   check(/turnUnreportedCalls === 0 && pricedEntries\.length > 0/.test(pin),
     "§5's NULL rule: any call that ran and reported nothing keeps cost_usd NULL (never 0)");
-  const noted = count(/noteMainCall\(reply\);/g);
-  check(noted === 6,
-    `§2 multi-round summation: every main-path round lands on the ledger — after the lane branches, the follow-up round, the tool-echo retry, the #851 artifact-claim retry, the go retry and the #880 search-work naming re-ask (found ${noted})`);
+  // 7 noteMainCall(reply) (lane branches, follow-up round, tool-echo retry,
+  // h01b early prose retry, #851 artifact-claim retry, go retry, #880 search-work
+  // naming re-ask) + noteMainCall(closing) (final tool round) + the h01b late
+  // backstop's noteMainCall(regenerated). Counting all three forms keeps a
+  // future retry on a differently named binding from slipping past the pin.
+  const noted = count(/\bnoteMainCall\([a-zA-Z]+\);/g);
+  check(noted === 9 && count(/noteMainCall\(reply\);/g) === 7 && count(/noteMainCall\(regenerated\);/g) === 1,
+    `§2 multi-round summation: every main-path round lands on the ledger — after the lane branches, the follow-up round, the tool-echo retry, the h01b early prose retry, the #851 artifact-claim retry, the go retry, the #880 search-work naming re-ask, the final closing round and the h01b late backstop regeneration (found ${noted})`);
   check(count(/onLedger: noteSideLedger/g) === 1 && count(/\bnoteSideLedger,\n/g) === 1,
     "both named side calls (extractDecisions, interviewQuestion) land on the ledger");
   check(/unreportedCalls: 1,/.test(pin),

@@ -10,7 +10,7 @@
 //      the Edit button in the picture's top-right corner, lit while the pointer is on the picture;
 //      Edit: words, the model, the shape; while it works a line runs round the card; the new picture
 //      comes back in the asked shape (the stand-in always sends a square: BeeZilla trims it)
-//   C. a card's own colour from the right-click menu, kept with the board
+//   C. a card's own colour from its menu (the three dots), kept with the board
 //   D. Show in folder: offered only in the BeeZilla app on a computer (BZ_RUNTIME=local), where it
 //      writes the thing into the folder and asks the computer to show it (BZ_REVEAL_LOG in tests:
 //      no window ever opens); the website never offers it
@@ -426,11 +426,12 @@ console.log("C. Card colours");
 await page.evaluate(() => { const c = document.querySelector(".wb-canvas"); c.focus(); c.dispatchEvent(new KeyboardEvent("keydown", { key: "1", altKey: true, bubbles: true })); });
 await page.waitForTimeout(700);
 const picBox = await card(first.id).locator(".wb-imgwrap").boundingBox();
-await page.mouse.click(picBox.x + picBox.width / 2, picBox.y + picBox.height / 2, { button: "right" });
+await page.mouse.move(picBox.x + picBox.width / 2, picBox.y + 12);
+await card(first.id).locator(":scope > .wb-cardmenu").click();
 await page.waitForSelector(".wb-menu:not([hidden]) .wb-menu-colours button", { timeout: 5000 }).catch(() => {});
 const menuNow = await page.evaluate(() => [...document.querySelectorAll(".wb-menu:not([hidden]) .wb-menu-item span:first-child")].map((s) => s.textContent));
 const swatches = await page.evaluate(() => [...document.querySelectorAll(".wb-menu:not([hidden]) .wb-menu-colours button")].map((b) => b.getAttribute("aria-label")));
-check("right-click offers a colour for the card (Default and ten colours)", swatches.length === 11 && swatches.includes("Blue"), JSON.stringify(swatches));
+check("its menu offers a colour for the card (Default and ten colours)", swatches.length === 11 && swatches.includes("Blue"), JSON.stringify(swatches));
 check(LOCAL ? "Show in folder is offered for a picture (the app on a computer)" : "the website never offers Show in folder", LOCAL ? menuNow.includes("Show in folder") : !menuNow.includes("Show in folder"), JSON.stringify(menuNow));
 await shot("C1-menu");
 await page.locator('.wb-menu:not([hidden]) .wb-menu-colours button[aria-label="Blue"]').click();
@@ -455,7 +456,8 @@ await shot("C2-tinted");
 console.log("D. Show in folder");
 if (LOCAL) {
   const before = existsSync(REVEAL_LOG) ? readFileSync(REVEAL_LOG, "utf8").trim().split("\n").filter(Boolean).length : 0;
-  await page.mouse.click(picBox.x + picBox.width / 2, picBox.y + 12, { button: "right" });
+  await page.mouse.move(picBox.x + picBox.width / 2, picBox.y + 12);
+  await card(first.id).locator(":scope > .wb-cardmenu").click();
   await page.locator(".wb-menu:not([hidden]) .wb-menu-item", { hasText: "Show in folder" }).click();
   await page.waitForTimeout(1500);
   const lines = existsSync(REVEAL_LOG) ? readFileSync(REVEAL_LOG, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
@@ -475,7 +477,8 @@ if (LOCAL) {
   }
   const chatTop = await boxOf(".wb-k-chat .wb-chat-bar");
   console.log("      chat bar:", JSON.stringify(chatTop), "under the pointer:", await page.evaluate((p) => { const e = document.elementFromPoint(p.x, p.y); return e ? e.className && String(e.className.baseVal ?? e.className) : null; }, { x: chatTop.x + 40, y: chatTop.y + chatTop.h / 2 }));
-  await page.mouse.click(chatTop.x + 40, chatTop.y + chatTop.h / 2, { button: "right" });
+  await page.mouse.move(chatTop.x + 40, chatTop.y + chatTop.h / 2);
+  await page.locator(".wb-card.wb-k-chat > .wb-cardmenu").click();
   await page.waitForTimeout(300);
   await shot("D1-chat-menu");
   const chatMenu = await page.evaluate(() => [...document.querySelectorAll(".wb-menu:not([hidden]) .wb-menu-item span:first-child")].map((s) => s.textContent));

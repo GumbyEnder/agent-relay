@@ -178,6 +178,13 @@ jobs:
       - name: Probe — relocated toolbar nav links stay styled (Bug B)
         run: node scripts/test-toolbar-nav-links.mjs
 
+      # QA (room 18811, live QA on 3c17d596): on phones #bzTip auto-popped over the nav on
+      # load — the pointerover path had no narrow/hover/pre-interaction guard. This probe
+      # serves public/ itself and pins the guard at the QA widths. Same rule as the probes
+      # above — a probe wired to nothing only fails when a person runs it.
+      - name: Probe — the nav tooltip never auto-pops on phones (#888 follow-up)
+        run: node scripts/test-bztip-no-autoload.mjs
+
       # Owner, 23 Dec 2026: "We've got to have like one way of having a button … And that
       # one way has got to be the only way." There were 88 different looks over 25 pages.
       # scripts/test-buttons.mjs (in test:ci) reads the sheets; this one opens 23 pages at
@@ -842,6 +849,14 @@ jobs:
         env:
           NODE_ENV: production
         run: npm run test:eval-live
+
+      # CR-60 (#738): the nightly job wrapper is hermetic — stand-in runners
+      # and a local stand-in bus prove the gate exit codes, the HOLD marker,
+      # the secrets audit and the signed bus body without a server, a password
+      # or a route to production. The real nightly run is an approval-lane
+      # schedule; see docs/evals.md "Scheduling the nightly".
+      - name: Probe — the CR-60 nightly job gates, marks and audits (#738)
+        run: npm run test:eval-nightly
 
       - name: Upload build output on failure
         if: failure()
