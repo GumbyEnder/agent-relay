@@ -173,11 +173,19 @@ const SUM_VERB = /\b(count|counting|counted|total|sum|add|add\s+up|tally|bill|ch
  * dedupe by invoice. Ordinary totals, bare numbers and prose never match.
  */
 export function asksToCountRepeatedOnce(message: string): boolean {
-  const raw = String(message ?? "");
-  // Respect negated requests FIRST: "Do not deduplicate these invoices; count
-  // every line" must never arm dedupe just because the word 'deduplicate' is in it.
-  const NEGATED_DEDUP = /\b(?:do\s+not|don't|dont|never)\s+(?:[^.\n;]{0,30}?\s)?(?:de-?duplicat\w*|dedup\w*)\b/gi;
-  const text = raw.replace(NEGATED_DEDUP, " ");
+  // Normalize curly/typographic apostrophes (U+2019 is the iPhone default) so
+  // "Don’t" and "Don't" are the same text to the matcher below.
+  const raw = String(message ?? "").replace(/[\u2018\u2019\u02bc]/g, "'");
+  // Respect explicit declines of deduplication FIRST, and mask the ENTIRE
+  // declined phrase out of the text — not just the "do not/don't" prefix — so
+  // the removed phrase cannot leave "only once"/"count" cues or a leftover
+  // "deduplicat*" fragment behind to re-arm the checks below. Covers:
+  //   do not / don't / never / without / no need to / not
+  //   [count|treat|use|...] dedup* | duplicate* | treat ... as one | count ... once
+  const DECLINE = /\b(?:do\s+not|don't|dont|never|without|no\s+need\s+to|not)\b\s*(?:[^.\n;!?]{0,40}?\s+)?(?:de-?duplicat\w*|dedup\w*|duplicat\w*|treat[^.\n;!?]{0,30}?\bas\s+one\b|count[^.\n;!?]{0,30}?\bonce\b)/gi;
+  const text = raw.replace(DECLINE, " ");
+  // "count duplicates twice / every line / separately" is an every-line ask.
+  if (/\b(?:count|total|include|treat|keep)\w*\s+(?:duplicat\w*|dedup\w*|repeats?)\s+(?:twice|again|separately|every\s+line|in\s+full)\b/i.test(text)) return false;
   if (/\b(?:count|include|keep)\s+(?:every|all|each)\b/i.test(text) && !ONCE_CUE.test(text)) return false;
   if (/\bde-?duplicat\w*|dedup\b/i.test(text)) return true;
   return REPEAT_CUE.test(text) && ONCE_CUE.test(text) && SUM_VERB.test(text);
@@ -275,16 +283,24 @@ function replaceMoneyFigure(text: string, fromCents: number, toCents: number): s
   // Scan complete money tokens via MONEY_RE and rewrite only exact value hits —
   // structurally impossible to splice a replacement inside a longer figure.
   // Also never rewrite inside a subtotal/partial-sum sentence.
+  // Original line breaks are preserved byte-for-byte: split on "\n", rewrite
+  // each line's sentences (splitting on [ \t]+ ONLY, so a paragraph break
+  // inside a line chunk is never eaten), and rejoin with "\n".
   const target = formatCents(toCents);
   return text
-    .split(/(?<=[.!?])\s+/)
-    .map((sentence) => {
-      if (SUBTOTAL_CUE.test(sentence)) return sentence;
-      return sentence.replace(new RegExp(MONEY_RE.source, "g"), (found) =>
-        parseAmountToCents(found) === fromCents ? target : found,
-      );
-    })
-    .join(" ");
+    .split("\n")
+    .map((line) =>
+      line
+        .split(/(?<=[.!?])[ \t]+/)
+        .map((sentence) => {
+          if (SUBTOTAL_CUE.test(sentence)) return sentence;
+          return sentence.replace(new RegExp(MONEY_RE.source, "g"), (found) =>
+            parseAmountToCents(found) === fromCents ? target : found,
+          );
+        })
+        .join(" "),
+    )
+    .join("\n");
 }
 
 /**

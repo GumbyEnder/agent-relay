@@ -314,6 +314,49 @@ console.log("\npure helper — #20701 item 4: uncomma'd >=$1000, unparsed rows, 
   check(dedup.settleExpenseDedupReply("Partial total: $50.00.", mSub) === "Partial total: $50.00.", "a reply stating only a subtotal is never rewritten into a grand total");
 }
 
+// ── 1c. Reviewer #20726 item 4 regressions (mocked, pure) ───────────────────
+console.log("\npure helper — #20726 item 4: dedupe DECLINES (curly apostrophe / without / no need) never dedupe, and line breaks survive a total rewrite");
+{
+  // The four decline phrasings from review msg 20726 item 4. Same four-line
+  // message every time: K-104 $20.00 twice, K-105 $30.00, K-106 $20.00
+  // (20+20+30+20 = $90.00 raw; deduped would be $70.00 — never allowed here).
+  const mDecline = (first: string) =>
+    `${first}\nK-104 rent $20.00\nK-105 food $30.00\nK-104 rent $20.00\nK-106 taxi $20.00`;
+  const declines = [
+    "Don\u2019t deduplicate these invoices.", // curly apostrophe U+2019 (iPhone default)
+    "Without deduplicating, total these invoices.",
+    "No need to deduplicate these invoices.",
+    "Don't count duplicate invoices only once.",
+  ];
+  for (const first of declines) {
+    const msg = mDecline(first);
+    check(dedup.asksToCountRepeatedOnce(msg) === false, `decline "${first.slice(0, 34)}…" does NOT ask for dedupe`);
+    check(dedup.settleExpenseDedupReply("The total is $90.00.", msg) === "The total is $90.00.", `decline "${first.slice(0, 34)}…" leaves the $90.00 every-line total byte-for-byte unchanged`);
+  }
+  // The masking must not leave "only once"/"count"/"deduplicat*" cues behind:
+  // a decline plus a positive-looking tail still declines.
+  check(dedup.asksToCountRepeatedOnce("Don\u2019t deduplicate these invoices; just count every line.") === false, "curly-apostrophe decline with an every-line tail stays declined");
+  check(dedup.asksToCountRepeatedOnce("Please do not count duplicates twice, count each line.") === false, "\"do not count duplicates twice\" is an every-line ask, not a dedupe ask");
+
+  // Positive dedupe asks still fire (the decline mask must not swallow them).
+  const mPos = "Count repeated invoices only once and give me the total:\nK-104 rent $20.00\nK-105 food $30.00\nK-104 rent $20.00\nK-106 taxi $20.00";
+  check(dedup.asksToCountRepeatedOnce(mPos) === true, "a positive once-count ask still asks for dedupe");
+  check(dedup.settleExpenseDedupReply("The total is $90.00.", mPos).includes("$70.00"), "the positive ask still corrects $90.00 -> $70.00");
+
+  // Line breaks: a wrong headline total is corrected IN PLACE and the reply's
+  // original line structure (including the paragraph break) is preserved.
+  const mlReply = "Here is the breakdown.\nThe total is $90.00. More detail here.\n\nSecond paragraph stays.";
+  const mlOut = dedup.settleExpenseDedupReply(mlReply, mPos);
+  check(mlOut.startsWith("Here is the breakdown.\nThe total is $70.00. More detail here.\n\nSecond paragraph stays."), `the corrected figure keeps every original line break (got ${JSON.stringify(mlOut)})`);
+  check(!mlOut.includes("$90.00"), "the wrong $90.00 headline is gone from the multi-line reply");
+  // The moneyCentsIn fail-safe still works: when the wrong figure survives
+  // anywhere (here: inside a protected subtotal sentence the replacer must not
+  // touch), the reply is left byte-for-byte untouched rather than shipped
+  // half-rewritten and internally inconsistent.
+  const failSafe = "Subtotal is $90.00. The total is $90.00.";
+  check(dedup.settleExpenseDedupReply(failSafe, mPos) === failSafe, "the moneyCentsIn fail-safe leaves the reply untouched when the wrong figure survives in a protected subtotal");
+}
+
 // ── 2. E2E through chatLoop: the settled reply is delivered AND persisted ───
 console.log("\nchatLoop — wrong $86.75 total is corrected end to end");
 scenario.main = WRONG_REPLY;
