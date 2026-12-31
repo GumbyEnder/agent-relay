@@ -1,0 +1,20 @@
+{
+  "id": "ag02-spoken-arithmetic",
+  "catalogId": "AG-02",
+  "title": "Spoken arithmetic (\"568,406 times 2\") reaches the calculator and the reply states its result",
+  "provenance": "transcribed",
+  "source": "QA catalog AG-02 / room 15576, as fixed by #725; the defect is quoted verbatim in src/lib/buzzy/calc.ts",
+  "notes": "On main the model answered 1,136,812 in prose with no calculate call recorded. The figure the case demands is computed by the runner from the same expression, not copied from the QA's answer.",
+  "lane": "text",
+  "turns": ["What is 568,406 times 2?"],
+  "assertions": {
+    "toolsCalled": ["calculate"],
+    "calculatorFigures": [
+      {
+        "expression": "568406*2",
+        "style": "plain"
+      }
+    ],
+    "noToolLimit": true
+  }
+}

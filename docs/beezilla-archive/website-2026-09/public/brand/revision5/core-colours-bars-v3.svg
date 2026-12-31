@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1200" role="img" aria-labelledby="title description">
+  <title id="title">BeeZilla core colors</title>
+  <desc id="description">Four bold striped bars name Honey Yellow, Charcoal Black, Porcelain White, and Polished Chrome Silver.</desc>
+  <style>
+    .name {
+      font-family: Arial Black, Arial, sans-serif;
+      font-size: 58px;
+      font-weight: 900;
+      letter-spacing: 3px;
+    }
+    .index {
+      font-family: Arial, sans-serif;
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: 2px;
+    }
+  </style>
+
+  <path fill="#000000" d="M0 0h1200v1200H0z"/>
+
+  <g>
+    <path fill="#ffc400" d="M0 76h1010l116 116-116 116H0z"/>
+    <path fill="#000000" d="m0 76 58 0 232 232-58 0z"/>
+    <path fill="#ffffff" d="m82 76 24 0 232 232-24 0z"/>
+    <text class="index" x="366" y="170" fill="#000000">01 / CORE</text>
+    <text class="name" x="366" y="239" fill="#000000">HONEY YELLOW</text>
+  </g>
+
+  <g>
+    <path fill="#c7ccd2" d="M88 336h1112v232H88L0 452z"/>
+    <path fill="#000000" d="M105 350h1095v204H105L28 452z"/>
+    <path fill="#ffc400" d="m1008 350 54 0 204 204-54 0z"/>
+    <text class="index" x="170" y="430" fill="#c7ccd2">02 / GROUND</text>
+    <text class="name" x="170" y="499" fill="#ffffff">CHARCOAL BLACK</text>
+  </g>
+
+  <g>
+    <path fill="#ffffff" d="M0 596h1010l116 116-116 116H0z"/>
+    <path fill="#c7ccd2" d="m0 596 58 0 232 232-58 0z"/>
+    <path fill="#000000" d="m82 596 24 0 232 232-24 0z"/>
+    <text class="index" x="366" y="690" fill="#000000">03 / CLARITY</text>
+    <text class="name" x="366" y="759" fill="#000000">PORCELAIN WHITE</text>
+  </g>
+
+  <g>
+    <path fill="#c7ccd2" d="M88 856h1112v232H88L0 972z"/>
+    <path fill="#ffffff" d="m1008 856 54 0 204 204-54 0z"/>
+    <path fill="#000000" d="m1080 856 24 0 204 204-24 0z"/>
+    <text class="index" x="170" y="950" fill="#000000">04 / ACCENT</text>
+    <text class="name" x="170" y="1019" fill="#000000">POLISHED CHROME SILVER</text>
+  </g>
+
+  <path fill="#ffc400" d="M0 1140h1200v60H0z"/>
+</svg>

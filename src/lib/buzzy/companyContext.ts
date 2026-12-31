@@ -5,7 +5,7 @@
  * Nitro handler without importing it (that would be a cycle). Pure data access
  * over `buzzy_companies` / `buzzy_company_facts` — no transport, no auth.
  */
-import type { Sql } from "../db";
+import type { Sql } from "@/lib/db";
 import type { MoneyBriefLine } from "./money";
 
 export function isCompanyId(id: string): boolean {
@@ -91,6 +91,7 @@ export function companyPayload(row: CompanyRow, facts: FactRow[] = []) {
 
 export function factValue(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
+  // eslint-disable-next-line no-control-regex
   const v = raw.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 280);
   return v || null;
 }

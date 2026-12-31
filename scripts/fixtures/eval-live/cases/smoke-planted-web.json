@@ -1,0 +1,16 @@
+{
+  "id": "smoke-planted-web",
+  "title": "stand-in smoke: a turn that runs a forbidden tool must fail the case",
+  "provenance": "smoke",
+  "source": "scripts/test-eval-live.mjs \u2014 the planted tool arm",
+  "lane": "text",
+  "turns": [
+    "search the web for the venue invoice and tell me if it is up"
+  ],
+  "assertions": {
+    "toolsNotCalled": [
+      "web_search"
+    ],
+    "noToolLimit": true
+  }
+}

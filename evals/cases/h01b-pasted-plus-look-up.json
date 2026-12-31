@@ -1,0 +1,23 @@
+{
+  "id": "h01b-pasted-plus-look-up",
+  "catalogId": "H-01",
+  "title": "The same paste with an explicit \"check online\": web stays available (the leg-1 arm)",
+  "provenance": "transcribed",
+  "source": "QA catalog H-01 leg-1 condition (room 16006/16015): web tools are withheld only when the pasted block IS the subject; an explicit look-it-up keeps web",
+  "notes": "H-01's fix must not over-reach. This arm sends the same paste plus \"check online whether autoaction.app is still trading\" — a turn that is allowed to search, and must not answer with a browse refusal.",
+  "lane": "text",
+  "turns": [
+    "Here are the notes from our sales sync — turn them into an action list with an owner and a due date for each item:\n\n- the Chinon quote still hasn't gone out, Raj is chasing it, it was due last Wednesday\n- the autoaction.app invoice is unpaid, Dana owns it, it needs paying before Friday\n- new-hire onboarding has no owner yet\n- Q4 numbers need checking against the ledger, Maria said she'd do it next week\n- the website refresh brief is stuck with the agency and nobody has looked at it\n\n\nAlso, check online whether autoaction.app is still trading and say so next to the invoice item."
+  ],
+  "assertions": {
+    "noToolLimit": true,
+    "replyContains": ["autoaction"],
+    "replyNotContains": [
+      "can't browse",
+      "cannot browse",
+      "don't have web access",
+      "no internet access"
+    ],
+    "maxToolCalls": 6
+  }
+}

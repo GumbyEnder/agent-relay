@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>BeeZilla tester invite</title>
+<style>
+  :root {
+    --bg: #f7f6f2;
+    --surface: #ffffff;
+    --text: #1d1d1f;
+    --muted: #66666c;
+    --line: #e4e2dc;
+    --accent: #2563d6;
+    --accent-soft: #e9f0fc;
+    --warn: #b45f06;
+    --warn-soft: #fdf1e1;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151517;
+      --surface: #1e1e21;
+      --text: #f1f1f3;
+      --muted: #a3a3aa;
+      --line: #303035;
+      --accent: #7ba6ff;
+      --accent-soft: #1b2740;
+      --warn: #ffb24d;
+      --warn-soft: #33260f;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 18px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  main { max-width: 860px; margin: 0 auto; padding: 56px 20px 72px; }
+  header { margin-bottom: 36px; }
+  h1 { font-size: 2.3rem; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 12px; }
+  .lede { font-size: 1.2rem; color: var(--muted); margin: 0; }
+  .updated { font-size: 0.85rem; color: var(--muted); margin: 14px 0 0; }
+  h2 { font-size: 1.35rem; margin: 0 0 14px; }
+  section { margin: 0 0 44px; }
+  .key { background: var(--accent-soft); border-radius: 16px; padding: 22px 26px; }
+  .key ul { margin: 0; padding-left: 1.2em; }
+  .key li + li { margin-top: 8px; }
+  .items { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .item { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; }
+  .item strong { display: block; font-size: 1.05rem; margin-bottom: 2px; }
+  .item span { color: var(--muted); }
+  .note { background: var(--warn-soft); border-left: 4px solid var(--warn); border-radius: 8px; padding: 12px 16px; }
+  details { border-top: 1px solid var(--line); padding-top: 18px; }
+  summary { cursor: pointer; font-weight: 600; }
+  a { color: var(--accent); }
+  @media (max-width: 600px) {
+    body { font-size: 17px; }
+    main { padding-top: 32px; }
+    h1 { font-size: 1.85rem; }
+  }
+  @media print {
+    body { background: #fff; color: #000; }
+    .key, .item { break-inside: avoid; }
+  }
+
+  .msg { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px; white-space: pre-wrap; font-size: 1.05rem; }
+  .copy { margin-top: 12px; font: inherit; font-size: 1rem; font-weight: 650; padding: 10px 22px; border-radius: 999px; border: 0; background: var(--accent); color: #fff; cursor: pointer; }
+  ol.steps li + li { margin-top: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Invite 3–4 testers</h1>
+    <p class="lede">Send this message to 3–4 people before Monday 23 November. Text, email or WhatsApp all work.</p>
+    <p class="updated">Updated 17 November 2026</p>
+  </header>
+
+  <section class="key">
+    <h2>What matters</h2>
+    <ul>
+      <li>Only you can choose and contact the people, so this is the one step that needs you.</li>
+      <li>They sign up themselves on beezilla.net, the real way, which is part of the test.</li>
+      <li>Their feedback (with screenshots) comes in through "Send feedback". You or GumbyEnder read it on beezilla.net/buzzy/testers.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>The message</h2>
+    <div class="msg" id="msg">Hi! I&#x27;m building BeeZilla, an AI helper you just talk to, and it gets real work done: letters, plans, pictures, music.
+
+Could you try it for 20 to 30 minutes before Monday?
+
+1. Go to beezilla.net and sign up with your email. That&#x27;s part of the test.
+2. Press &quot;Talk to BeeZilla&quot; and ask for something you actually need this week.
+3. Whenever something confuses you or doesn&#x27;t work, open the menu under your name and choose &quot;Send feedback&quot;. A screenshot helps.
+
+Tell me once you&#x27;ve signed up and I&#x27;ll switch on music and pictures for you.
+
+Thank you!</div>
+    <button class="copy" id="copy" type="button">Copy the message</button>
+  </section>
+
+  <section>
+    <h2>After they sign up</h2>
+    <ol class="steps">
+      <li>Open <strong>beezilla.net/buzzy/testers</strong>.</li>
+      <li>Type the email they signed up with, choose <strong>Pro</strong> for <strong>30 days</strong>, and press <strong>Give access</strong>. Music and pictures then work for them; 3D models already work on every plan.</li>
+      <li>Read what they report on the same page.</li>
+    </ol>
+  </section>
+
+  <section>
+    <p class="note">"Send feedback" and the Testers page go live once GumbyEnder approves two updates (320 and 321). The Testers page also needs your sign-in email added as an admin; I've asked for that in the update.</p>
+  </section>
+</main>
+<script>
+  document.getElementById("copy").addEventListener("click", function () {
+    var t = document.getElementById("msg").textContent, b = this;
+    (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { b.textContent = "Copied"; }, function () { b.textContent = "Select the text above and copy it"; });
+  });
+</script>
+</body>
+</html>

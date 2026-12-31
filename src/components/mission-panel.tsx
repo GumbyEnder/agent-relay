@@ -21,6 +21,7 @@ import {
   PRIORITY_LABELS,
 } from "@/lib/types";
 import { formatTime } from "@/lib/utils";
+import { MarkdownText } from "@/components/markdown-lite";
 
 function Section({
   title,
@@ -224,13 +225,13 @@ export function MissionPanel({ missionId }: { missionId: string }) {
       <div className="flex-1 space-y-5 overflow-y-auto p-4 scrollbar-thin">
         {!editing ? (
           <>
-            <Section title="Objective">{mission.objective}</Section>
-            {mission.context && <Section title="Context">{mission.context}</Section>}
+            <Section title="Objective"><MarkdownText text={mission.objective} /></Section>
+            {mission.context && <Section title="Context"><MarkdownText text={mission.context} /></Section>}
             {mission.constraints && (
-              <Section title="Constraints">{mission.constraints}</Section>
+              <Section title="Constraints"><MarkdownText text={mission.constraints} /></Section>
             )}
             {mission.acceptance && (
-              <Section title="Acceptance">{mission.acceptance}</Section>
+              <Section title="Acceptance"><MarkdownText text={mission.acceptance} /></Section>
             )}
           </>
         ) : (
@@ -489,10 +490,14 @@ export function MissionPanel({ missionId }: { missionId: string }) {
             <Button
               size="sm"
               variant="secondary"
-              onClick={() => {
-                escalate(mission.id, escalateQ);
+              onClick={async () => {
+                const ok = await escalate(mission.id, escalateQ);
                 setEscalateQ("");
-                toast.message("Sent to Needs Human");
+                if (ok) {
+                  toast.message("Sent to Needs Human");
+                } else {
+                  toast.error("Could not call on this mission — it may not be in a valid state");
+                }
               }}
             >
               <MessageSquareWarning className="h-3.5 w-3.5" />

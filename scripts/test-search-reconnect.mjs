@@ -41,13 +41,14 @@ async function boot(dataDir) {
     try {
       const parsed = JSON.parse(readFileSyncSafe(join(dataDir, "runtime.json")));
       if (parsed?.port) rt = parsed;
+    // eslint-disable-next-line no-empty
     } catch {}
     if (!rt) await sleep(500);
   }
   return { child, rt };
 }
 function readFileSyncSafe(path) {
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
+   
   return require("node:fs").readFileSync(path, "utf8");
 }
 const { createRequire } = await import("node:module");

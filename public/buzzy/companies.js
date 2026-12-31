@@ -1,5 +1,7 @@
 /* Company tabs shared by Jobs, Chat, Library, and Memory.
    The active company is kept in localStorage so a switch moves the whole workspace.
+   Adding one goes in steps, like an installer: its name first, then whether it has a website (owner,
+   24 December 2026: "a lot of companies are not going to have a website. I would start with a name").
    Adding from a website shows a card. A line is a company fact only after Confirm or Change. */
 (function () {
   var KEY = "bz_active_company";
@@ -7,7 +9,7 @@
   var listeners = [];
   var mounts = [];
   var adding = false;
-  var addMode = "website";
+  var addStep = "name";   // name → site (do you have a website?) → url (yes: which one)
   var busy = false;
   var err = "";
   var draftUrl = "";
@@ -33,12 +35,18 @@
       ".bz-co-bar{max-width:1120px;margin:0 auto;padding:0.55rem 1.5rem 0.7rem;display:flex;flex-wrap:wrap;gap:0.45rem;align-items:center}" +
       ".bz-co-empty{color:#9a9a9a;font-size:0.85rem;margin-right:0.25rem}" +
       ".bz-co-tab{font:inherit;font-size:0.85rem;padding:0.38rem 0.8rem;border-radius:999px;border:1px solid #3a3a3a;background:transparent;color:#C9CDD2;cursor:pointer;font-weight:600}" +
-      ".bz-co-tab.is-on{background:#FFC107;color:#0A0A0A;border-color:#FFC107;font-weight:800;box-shadow:0 0 0 2px #FFC107}" +
-      ".bz-co-add{font:inherit;font-size:0.85rem;padding:0.38rem 0.8rem;border-radius:999px;border:1px dashed #B8860B;background:transparent;color:#FFC107;cursor:pointer;font-weight:700}" +
+      ".bz-co-tab.is-on{background:var(--bz-accent);color:var(--bz-accent-ink);border-color:var(--bz-accent);font-weight:800;box-shadow:0 0 0 2px var(--bz-accent)}" +
+      ".bz-co-add{font:inherit;font-size:0.85rem;padding:0.38rem 0.8rem;border-radius:999px;border:1px dashed var(--bz-accent);background:transparent;color:var(--bzag-text, var(--bz-accent));cursor:pointer;font-weight:700}" +
       ".bz-co-form,.bz-co-wait{max-width:1120px;margin:0 auto;padding:0 1.5rem 0.75rem;display:flex;flex-wrap:wrap;gap:0.45rem;align-items:center}" +
+      ".bz-co-form label,.bz-co-step,.bz-co-hint,.bz-co-q{flex:1 1 100%}" +
+      ".bz-co-form label{display:flex;flex-direction:column;gap:0.3rem}" +
+      ".bz-co-step{color:#9a9a9a;font-size:0.72rem;font-weight:700;letter-spacing:0.06em;text-transform:uppercase}" +
+      ".bz-co-hint{color:#a9a9a9;font-size:0.82rem;line-height:1.4;max-width:32rem}" +
+      ".bz-co-q{color:#f2f2f2;font-size:1rem;font-weight:700}" +
       ".bz-co-form input{font:inherit;padding:0.45rem 0.6rem;border-radius:6px;border:1px solid #333;background:#0A0A0A;color:#fff;min-width:16rem}" +
-      ".bz-co-form button,.bz-co-line button,.bz-co-edit button{font:inherit;font-size:0.85rem;padding:0.42rem 0.75rem;border-radius:6px;border:1px solid #FFC107;background:#FFC107;color:#0A0A0A;font-weight:800;cursor:pointer}" +
-      ".bz-co-form button.bz-co-cancel,.bz-co-form button.bz-co-byname,.bz-co-line button.bz-co-quiet,.bz-co-edit button.bz-co-quiet{background:transparent;color:#FFC107}" +
+      ".bz-co-form button,.bz-co-line button,.bz-co-edit button{font:inherit;font-size:0.85rem;padding:0.42rem 0.75rem;border-radius:6px;border:1px solid var(--bz-accent);background:var(--bz-accent);color:var(--bz-accent-ink);font-weight:800;cursor:pointer}" +
+      ".bz-co-form button.bz-co-cancel,.bz-co-form button.bz-co-byname,.bz-co-line button.bz-co-quiet,.bz-co-edit button.bz-co-quiet{background:transparent;color:var(--bzag-text, var(--bz-accent))}" +
+      ".bz-co-line button+button{margin-left:0.5rem}" +
       ".bz-co-line button.bz-co-drop{background:transparent;color:#e7b1b1;border-color:#5a3030}" +
       ".bz-co-err{color:#C45B5B;font-size:0.8rem}" +
       ".bz-co-wait{color:#C9CDD2;font-size:0.9rem}" +
@@ -50,15 +58,28 @@
       ".bz-co-k{color:#9a9a9a;font-size:0.72rem;font-weight:700;letter-spacing:0.03em;text-transform:uppercase}" +
       ".bz-co-val{display:block;color:#fff;font-size:0.98rem;margin:0.15rem 0}" +
       ".bz-co-src{color:#9a9a9a;font-size:0.78rem;margin:0.15rem 0 0.45rem}" +
-      ".bz-co-src a{color:#FFC107}" +
+      ".bz-co-src a{color:var(--bzag-text, var(--bz-accent))}" +
       ".bz-co-confirmed{color:#8FCB9B;font-size:0.78rem;font-weight:700}" +
       ".bz-co-edit input{font:inherit;padding:0.4rem 0.55rem;border-radius:6px;border:1px solid #333;background:#141414;color:#fff;width:min(36rem,100%);display:block;margin:0.35rem 0}" +
       ".bz-co-tools{margin-left:auto;display:inline-flex;gap:0.4rem;align-items:center}" +
       ".bz-co-view,.bz-co-edit-btn{font:inherit;font-size:0.8rem;padding:0.32rem 0.6rem;border-radius:6px;border:1px solid #3a3a3a;background:transparent;color:#C9CDD2;cursor:pointer;font-weight:600}" +
-      ".bz-co-view.is-on,.bz-co-edit-btn.is-on{background:#2A2A2A;color:#FFC107;border-color:#FFC107}" +
+      ".bz-co-view.is-on,.bz-co-edit-btn.is-on{background:#2A2A2A;color:var(--bzag-text, var(--bz-accent));border-color:var(--bz-accent)}" +
       ".bz-co-details{margin:0.4rem 0 0.8rem}" +
       ".bz-co-details input{font:inherit;padding:0.4rem 0.55rem;border-radius:6px;border:1px solid #333;background:#141414;color:#fff;width:min(36rem,100%);display:block;margin:0.2rem 0 0.5rem}" +
-      ".bz-co-save-details{font:inherit;font-size:0.85rem;padding:0.42rem 0.75rem;border-radius:6px;border:1px solid #FFC107;background:#FFC107;color:#0A0A0A;font-weight:800;cursor:pointer}";
+      ".bz-co-save-details{font:inherit;font-size:0.85rem;padding:0.42rem 0.75rem;border-radius:6px;border:1px solid var(--bz-accent);background:var(--bz-accent);color:var(--bz-accent-ink);font-weight:800;cursor:pointer}" +
+      // The window the company control at the bottom left opens (openAdd below).
+      "#bzCoWindow{position:fixed;left:calc(var(--bzag-w,72px) + 12px);bottom:12px;z-index:900;box-sizing:border-box;width:min(560px,calc(100vw - var(--bzag-w,72px) - 24px));max-height:calc(100vh - 24px);display:flex;flex-direction:column;background:#101010;border:1px solid #2c2c2c;box-shadow:0 24px 60px rgba(0,0,0,.55);color:#e8e8e8;font:15px/1.4 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}" +
+      "#bzCoWindow[hidden]{display:none}" +
+      "#bzCoWindow .bz-co-win-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px 4px 18px;font-size:1.1rem;font-weight:700}" +
+      "#bzCoWindow .bz-co-win-x{flex:0 0 auto;width:36px;height:36px;padding:0;border:1px solid #3a3a3a;background:#101010;color:#e8e8e8;font:inherit;cursor:pointer}" +
+      "#bzCoWindow .bz-co-win-x:hover{border-color:var(--bz-accent)}" +
+      "#bzCoWindow .bz-co-win-body{overflow:auto;overscroll-behavior:contain;padding-bottom:8px}" +
+      "#bzCoWindow .bz-co-bar,#bzCoWindow .bz-co-form,#bzCoWindow .bz-co-wait,#bzCoWindow .bz-co-card{padding-inline:18px}" +
+      "#bzCoWindow .bz-co-form label{flex:1 1 100%;display:flex;flex-direction:column;gap:6px;font-weight:600}" +
+      "#bzCoWindow .bz-co-form input{min-width:0;width:100%;box-sizing:border-box;min-height:44px}" +
+      "#bzCoWindow button:not(.bz-co-win-x){min-height:40px}" +
+      "#bzCoWindow .bz-co-err{flex:1 1 100%;color:#ff9a9a;font-size:1rem}" +
+      "@media (max-width:640px){#bzCoWindow{left:12px;right:12px;width:auto}}";
     document.head.appendChild(style);
   }
 
@@ -120,7 +141,7 @@
       if (!readOnly && editingId === line.id) {
         html += '<div class="bz-co-edit">' +
           '<input data-edit value="' + esc(editDraft) + '" maxlength="280">' +
-          '<button type="button" data-act="save">Save</button>' +
+          '<button type="button" class="primary" data-act="save">Save</button>' +
           '<button type="button" class="bz-co-quiet" data-act="cancel-edit">Cancel</button>' +
           "</div>";
       } else {
@@ -129,7 +150,7 @@
           (confirmed ? '<span class="bz-co-confirmed">Confirmed</span> · ' : "") +
           sourceHtml(line) + "</div>";
         if (!readOnly) {
-          if (!confirmed) html += '<button type="button" data-act="confirm">Confirm</button>';
+          if (!confirmed) html += '<button type="button" class="primary" data-act="confirm">Confirm</button>';
           html += '<button type="button" class="bz-co-quiet" data-act="change">Change</button>';
           html += '<button type="button" class="bz-co-drop" data-act="drop">Drop</button>';
         }
@@ -143,42 +164,53 @@
 
   function renderInto(el) {
     var current = active();
-    var html = '<div class="bz-co-bar" role="tablist" aria-label="Companies">';
-    if (!state.companies.length) html += '<span class="bz-co-empty">No company yet</span>';
-    state.companies.forEach(function (c) {
+    // While one is being added only that step shows, as in an installer.
+    var html = adding ? "" : '<div class="bz-co-bar" role="group" aria-label="Companies">';
+    if (!state.companies.length && !adding) html += '<span class="bz-co-empty">No company yet</span>';
+    if (!adding) state.companies.forEach(function (c) {
       var on = c.id === state.activeId;
-      html += '<button type="button" class="bz-co-tab' + (on ? " is-on" : "") + '" role="tab" aria-selected="' +
+      html += '<button type="button" data-bz-icon="company" class="bz-co-tab' + (on ? " is-on" : "") + '" aria-pressed="' +
         (on ? "true" : "false") + '" data-co="' + esc(c.id) + '"' +
         (on ? ' title="Current company"' : "") + ">" + esc(c.name) + "</button>";
     });
-    html += '<button type="button" class="bz-co-add">Add company</button>';
-    if (current) {
+    if (!adding) html += '<button type="button" class="bz-co-add">Add company</button>';
+    if (current && !adding) {
       html += '<span class="bz-co-tools">' +
         '<button type="button" class="bz-co-view' + (cardMode === "view" ? " is-on" : "") + '" data-tool="view">View</button>' +
         '<button type="button" class="bz-co-edit-btn' + (cardMode === "edit" ? " is-on" : "") + '" data-tool="edit">Edit</button>' +
         "</span>";
     }
-    html += "</div>";
+    if (!adding) html += "</div>";
+    var said = err ? '<span class="bz-co-err">' + esc(err) + "</span>" : "";
     if (adding && busy) {
       html += '<p class="bz-co-wait">' +
-        (addMode === "name" ? "Adding this company…" : "Reading the public website…") +
+        (addStep === "url" ? "Reading the public website…" : "Adding this company…") +
         "</p>";
-    } else if (adding && addMode === "name") {
+    } else if (adding && addStep === "name") {
       html += '<form class="bz-co-form">' +
-        '<label>Company name <input name="name" maxlength="80" required placeholder="The name you use for this business" value="' + esc(draftName) + '"></label>' +
-        '<button type="submit">Add company</button>' +
+        '<span class="bz-co-step">Step 1 of 2</span>' +
+        '<label>Name of your company <input name="name" maxlength="80" required autocomplete="organization" value="' + esc(draftName) + '"></label>' +
+        '<span class="bz-co-hint">This does not need to be an official registered company, but any group, association or business that you’d like to share content with.</span>' +
+        '<button type="submit" class="primary">Next</button>' +
         '<button type="button" class="bz-co-cancel">Cancel</button>' +
-        '<button type="button" class="bz-co-byname" data-mode="website">Use a website instead</button>' +
-        (err ? '<span class="bz-co-err">' + esc(err) + "</span>" : "") +
-        "</form>";
+        said + "</form>";
+    } else if (adding && addStep === "site") {
+      html += '<form class="bz-co-form">' +
+        '<span class="bz-co-step">Step 2 of 2</span>' +
+        '<span class="bz-co-q">Does ' + esc(draftName) + " have a website?</span>" +
+        '<button type="button" data-site="yes">Yes</button>' +
+        '<button type="button" data-site="no">No</button>' +
+        '<button type="button" data-site="back">Back</button>' +
+        '<button type="button" class="bz-co-cancel">Cancel</button>' +
+        said + "</form>";
     } else if (adding) {
       html += '<form class="bz-co-form">' +
+        '<span class="bz-co-step">Step 2 of 2</span>' +
         '<label>Website <input name="url" maxlength="300" required placeholder="yourbusiness.com" value="' + esc(draftUrl) + '"></label>' +
-        '<button type="submit">Read the website</button>' +
+        '<button type="submit" class="primary">Read the website</button>' +
+        '<button type="button" data-site="ask">Back</button>' +
         '<button type="button" class="bz-co-cancel">Cancel</button>' +
-        '<button type="button" class="bz-co-byname" data-mode="name">No website — use a name</button>' +
-        (err ? '<span class="bz-co-err">' + esc(err) + "</span>" : "") +
-        "</form>";
+        said + "</form>";
     }
     if (current && !adding && cardMode !== "hidden") html += cardHtml(current, cardMode === "view");
     el.innerHTML = html;
@@ -203,7 +235,8 @@
     var add = el.querySelector(".bz-co-add");
     if (add) add.addEventListener("click", function () {
       adding = true;
-      addMode = "website";
+      addStep = "name";
+      draftName = draftUrl = "";
       err = "";
       editingId = "";
       cardMode = "hidden";
@@ -216,12 +249,15 @@
       form.addEventListener("submit", function (e) {
         e.preventDefault();
         if (busy) return;
-        if (addMode === "name") {
+        if (addStep === "name") {
           draftName = input ? input.value.trim() : "";
           if (!draftName) { err = "Type the company name."; renderAll(); return; }
-          create(draftName);
+          err = "";
+          addStep = "site";
+          renderAll();
           return;
         }
+        if (addStep !== "url") return;
         draftUrl = input ? input.value.trim() : "";
         if (!draftUrl) { err = "Paste the website, like yourbusiness.com."; renderAll(); return; }
         createFromWebsite(draftUrl);
@@ -231,11 +267,15 @@
         err = "";
         renderAll();
       });
-      var modeBtn = form.querySelector("[data-mode]");
-      if (modeBtn) modeBtn.addEventListener("click", function () {
-        addMode = modeBtn.getAttribute("data-mode") === "name" ? "name" : "website";
-        err = "";
-        renderAll();
+      form.querySelectorAll("[data-site]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          if (busy) return;
+          var to = btn.getAttribute("data-site");
+          err = "";
+          if (to === "no") { create(draftName); return; }
+          addStep = to === "yes" ? "url" : to === "ask" ? "site" : "name";
+          renderAll();
+        });
       });
     }
     el.querySelectorAll(".bz-co-line").forEach(function (block) {
@@ -320,6 +360,51 @@
       });
   }
 
+  // The add form in a small window of its own, above the company at the bottom left (nav.js). Until
+  // 2026-12-23 "＋ Add a company…" went to Talk, where no form was ever shown. Only the X and Esc
+  // close it, like every BeeZilla window.
+  var win = null;
+  var opener = null;
+  function closeWindow() {
+    if (!win || win.hidden) return;
+    win.hidden = true;
+    adding = false;
+    err = "";
+    editingId = "";
+    if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+  }
+  function openAdd(from) {
+    opener = from || document.activeElement;
+    if (!win) {
+      win = document.createElement("div");
+      win.id = "bzCoWindow";
+      win.setAttribute("role", "dialog");
+      win.setAttribute("aria-label", "Your companies");
+      win.setAttribute("data-bz-resize", "n e ne");
+      win.setAttribute("data-bz-resize-anchor", "start end");
+      win.setAttribute("data-bz-resize-key", "companies");
+      win.setAttribute("data-bz-resize-min", "320 220");
+      win.setAttribute("data-bz-resize-name", "Your companies");
+      win.innerHTML = '<div class="bz-co-win-head"><span>Your companies</span>' +
+        '<button type="button" class="bz-co-win-x bz-hex-icon" aria-label="Close">&times;</button></div>' +
+        '<div class="bz-co-win-body"></div>';
+      document.body.appendChild(win);
+      win.querySelector(".bz-co-win-x").addEventListener("click", closeWindow);
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && !win.hidden && !e.defaultPrevented) { e.preventDefault(); closeWindow(); }
+      });
+      mounts.push(win.querySelector(".bz-co-win-body"));
+    }
+    win.hidden = false;
+    adding = true;
+    addStep = "name";
+    draftName = draftUrl = "";
+    err = "";
+    editingId = "";
+    cardMode = "hidden";
+    renderAll();
+  }
+
   function applyCreated(company) {
     replaceCompany(company);
     state.activeId = company.id;
@@ -333,6 +418,7 @@
     cardMode = company && company.lines && company.lines.length ? "edit" : "hidden";
     renderAll();
     emit();
+    if (cardMode === "hidden") closeWindow();   // added by its name: nothing to check, and the bottom left shows it
   }
 
   function readJson(r) {
@@ -370,7 +456,7 @@
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ url: url }),
+      body: JSON.stringify({ url: url, name: draftName }),
     }).then(readJson).then(function (res) {
       busy = false;
       if (res.status === 401) { err = "Sign in to add a company."; adding = true; renderAll(); return; }
@@ -444,6 +530,9 @@
     list: function () { return state.companies.slice(); },
     active: active,
     activeId: function () { return state.activeId; },
+    // The chrome's dropdown needs to switch companies without rendering tabs.
+    select: select,
+    openAdd: openAdd,
     onChange: function (fn) {
       listeners.push(fn);
       if (state.ready) {
@@ -460,7 +549,17 @@
 
   function boot() {
     injectStyle();
-    var el = document.getElementById("companyTabs");
+    // BZ-23: this used to be an unscoped getElementById("companyTabs"), which can
+    // hand back a copy sitting inside #bzPageCache (soft nav keeps the previous
+    // page alive there) instead of the live page's own node — the mount then
+    // renders into a display:none subtree and the visible control is empty.
+    // Only ever mount into the live page.
+    var el = document.querySelector("#bzPage #companyTabs") ||
+             (function () {
+               var cand = document.getElementById("companyTabs");
+               if (cand && (cand.closest("#bzPageCache") || cand.closest("#bzChrome"))) return null;
+               return cand;
+             })();
     if (el) api.mount(el);
     if (!state.started) { state.started = true; load(); }
   }

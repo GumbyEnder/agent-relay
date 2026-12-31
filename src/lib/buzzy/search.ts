@@ -104,7 +104,7 @@ function plain(html: string): string {
  */
 export async function webSearch(
   query: string,
-  opts?: { count?: number; freshness?: string },
+  opts?: { count?: number; freshness?: string; signal?: AbortSignal },
 ): Promise<SearchResult> {
   const q = String(query || "").trim().slice(0, 400);
   if (!q) return { ok: false, query: q, results: [], error: "empty query" };
@@ -132,10 +132,15 @@ export async function webSearch(
   else headers["X-Subscription-Token"] = key;
 
   try {
+    // CR-65 (#743): the search is dropped when the person leaves, and still
+    // gives up on its own after 8 s when they have not.
+    const signal = opts?.signal
+      ? AbortSignal.any([AbortSignal.timeout(8000), opts.signal])
+      : AbortSignal.timeout(8000);
     const res = await fetch(url.toString(), {
       method: "GET",
       headers,
-      signal: AbortSignal.timeout(8000),
+      signal,
     });
     if (!res.ok) {
       const body = await res.text().catch(() => "");
@@ -165,7 +170,12 @@ export async function webSearch(
       ok: false,
       query: q,
       results: [],
-      error: err instanceof Error && err.name === "TimeoutError" ? "search timed out" : "search failed",
+      error:
+        err instanceof Error && err.name === "AbortError"
+          ? "search stopped"
+          : err instanceof Error && err.name === "TimeoutError"
+            ? "search timed out"
+            : "search failed",
     };
   }
 }

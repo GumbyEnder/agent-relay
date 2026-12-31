@@ -74,6 +74,7 @@ async function boot(store) {
         rt = parsed;
         break;
       }
+    // eslint-disable-next-line no-empty
     } catch {}
     await sleep(500);
   }

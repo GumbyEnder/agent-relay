@@ -217,6 +217,7 @@ export function createTls({
     const at = now();
     if (previous && previous.leaf.validFromDate.getTime() <= at + CLOCK_SKEW
       && previous.leaf.validToDate.getTime() - at > 30 * DAY && sameNames(previous.leaf, selfNames)) {
+      // eslint-disable-next-line react-hooks/rules-of-hooks
       return use(previous, false);
     }
     const { privateKey, publicKey } = keyPair();
@@ -233,6 +234,7 @@ export function createTls({
       log("BeeZilla could not save its replacement self-signed certificate. It will serve it from memory.");
     }
     if (!current && previous) log("BeeZilla replaced TLS certificate " + previous.leaf.fingerprint256 + " with " + generated.leaf.fingerprint256 + ".");
+    // eslint-disable-next-line react-hooks/rules-of-hooks
     use(generated, false);
   }
 
@@ -240,6 +242,7 @@ export function createTls({
     if (!certFile || !keyFile) throw new Error("Set both BZ_TLS_CERT and BZ_TLS_KEY in files mode.");
     const stamp = fileVersion(certFile) + "/" + fileVersion(keyFile);
     if (stamp !== fileStamp) {
+      // eslint-disable-next-line react-hooks/rules-of-hooks
       use(pair(readFileSync(certFile, "utf8"), readFileSync(keyFile, "utf8")), true);
       fileStamp = stamp;
     }
@@ -271,6 +274,7 @@ export function createTls({
           warning = "The trusted certificate expired. BeeZilla is serving a self-signed certificate.";
           log(warning);
         } else if (cached.leaf.validFromDate.getTime() <= at + CLOCK_SKEW) {
+          // eslint-disable-next-line react-hooks/rules-of-hooks
           use(cached, true);
         }
       }
@@ -309,6 +313,7 @@ export function createTls({
         store(acmeFile, cert.trimEnd() + "\n" + key);
         downloaded.saved = true;
       }
+      // eslint-disable-next-line react-hooks/rules-of-hooks
       use(next, true);
       downloaded = undefined;
       warning = undefined;

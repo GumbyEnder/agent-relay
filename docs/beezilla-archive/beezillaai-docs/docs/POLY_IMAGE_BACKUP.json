@@ -1,0 +1,1005 @@
+{
+  "sourceCommit": "c27ee3eb075763fbb94e11be539f120bb739aa8d",
+  "destination": "//Home/Projects/BeeZillaAI/Images/",
+  "destinationUrl": "https://poly.app/file/id/GtLc2oOqgdTVZZFzQ5C7Lw",
+  "authorization": "Owner approved desktop upload for this backup only.",
+  "privacy": "Only the 99 visitor-facing images from public/. Private originals, studies and prompts excluded.",
+  "recoveryRoot": "/var/folders/4s/70mztv0j2t970d64zpfbn9h40000gn/T/beezilla-poly-readback-RkAz3x",
+  "records": [
+    {
+      "source": "public/brand/beezilla-faces.png",
+      "relativePath": "brand/beezilla-faces.png",
+      "bytes": 1250812,
+      "sha256": "860a1d5d1ad2282ed1b076dd8b7c1d09228c9fb6c4b2ee3963cc8a54f3837fa3",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/MIiBZFo9RQ-RoI0tChd9Ng",
+      "polyAppUrl": "polyapp://file/id/MIiBZFo9RQ-RoI0tChd9Ng",
+      "verifiedAt": "2026-09-04T04:34:48.317Z"
+    },
+    {
+      "source": "public/brand/beezilla-pointing-cutout-v1.png",
+      "relativePath": "brand/beezilla-pointing-cutout-v1.png",
+      "bytes": 1358137,
+      "sha256": "de28480b9cd44bf0c4147707c4195a4039c4dc06fde5c0f19a4ad963ae3e1cbe",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/Uwq76tRmkj1pBLoYIY7nvQ",
+      "polyAppUrl": "polyapp://file/id/Uwq76tRmkj1pBLoYIY7nvQ",
+      "verifiedAt": "2026-09-04T04:34:48.389Z"
+    },
+    {
+      "source": "public/brand/beezilla-pointing-white-v1.png",
+      "relativePath": "brand/beezilla-pointing-white-v1.png",
+      "bytes": 1291611,
+      "sha256": "62b26289ee6869e087bbc4e09c47df6e3976a78961ac4800aae1a29040945004",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/bJi0i3cerSEnTsC9NyCXGw",
+      "polyAppUrl": "polyapp://file/id/bJi0i3cerSEnTsC9NyCXGw",
+      "verifiedAt": "2026-09-04T04:34:48.476Z"
+    },
+    {
+      "source": "public/brand/chosen-4k-plain-v1.png",
+      "relativePath": "brand/chosen-4k-plain-v1.png",
+      "bytes": 1649821,
+      "sha256": "5a95d738079c82ab0b1deaa4840b197cfd540a47a45cb94748960ab321406e6d",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/hgAosJDC4C066cVcamUEUQ",
+      "polyAppUrl": "polyapp://file/id/hgAosJDC4C066cVcamUEUQ",
+      "verifiedAt": "2026-09-04T04:34:48.562Z"
+    },
+    {
+      "source": "public/brand/chosen-4k.jpg",
+      "relativePath": "brand/chosen-4k.jpg",
+      "bytes": 2237342,
+      "sha256": "16e0de3518d3bff106e3e44b07a33db605d794a3417a381920c657b6287813e2",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/oWnR7fo4YozJMQ785yCNuQ",
+      "polyAppUrl": "polyapp://file/id/oWnR7fo4YozJMQ785yCNuQ",
+      "verifiedAt": "2026-09-04T04:34:48.693Z"
+    },
+    {
+      "source": "public/brand/chosen-character-sheet-plain-v1.png",
+      "relativePath": "brand/chosen-character-sheet-plain-v1.png",
+      "bytes": 1613202,
+      "sha256": "82412c7a25f14fd4d7fe736e297d919f23da7b0a60cc951a1e9daa89f8b95488",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/2dtWdD3dfiSrp5DEHOaKWw",
+      "polyAppUrl": "polyapp://file/id/2dtWdD3dfiSrp5DEHOaKWw",
+      "verifiedAt": "2026-09-04T04:34:48.828Z"
+    },
+    {
+      "source": "public/brand/chosen-character-sheet.png",
+      "relativePath": "brand/chosen-character-sheet.png",
+      "bytes": 1512976,
+      "sha256": "0840d466918b1f9011454ffcba9d84200706cd93b635cd52d6a5c5bc1e62b7be",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/0jkRIOfZAjInSXhAsDBlrA",
+      "polyAppUrl": "polyapp://file/id/0jkRIOfZAjInSXhAsDBlrA",
+      "verifiedAt": "2026-09-04T04:34:48.977Z"
+    },
+    {
+      "source": "public/brand/chosen-character-transparent.png",
+      "relativePath": "brand/chosen-character-transparent.png",
+      "bytes": 680086,
+      "sha256": "140555edf6fc03eb46134d898703cc3ad771fe9a963794c3298e6b380c7a1483",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/xcKOZ6n0ACv8lDB43obbGA",
+      "polyAppUrl": "polyapp://file/id/xcKOZ6n0ACv8lDB43obbGA",
+      "verifiedAt": "2026-09-04T04:34:49.098Z"
+    },
+    {
+      "source": "public/brand/journey-full/a01.webp",
+      "relativePath": "brand/journey-full/a01.webp",
+      "bytes": 199106,
+      "sha256": "0be46a6f8c4a2984826949dc690851bde9d100c6957a669006569cc2c751e905",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/5KK353yVrX5bLOkt35tOaw",
+      "polyAppUrl": "polyapp://file/id/5KK353yVrX5bLOkt35tOaw",
+      "verifiedAt": "2026-09-04T04:34:54.275Z"
+    },
+    {
+      "source": "public/brand/journey-full/a02.webp",
+      "relativePath": "brand/journey-full/a02.webp",
+      "bytes": 206702,
+      "sha256": "040cd35e3463ecb023b016c612f821df4c4fe55446938e8451d4d6574b7d37e3",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/9h_EaAvQHcHZKCFkYVdASw",
+      "polyAppUrl": "polyapp://file/id/9h_EaAvQHcHZKCFkYVdASw",
+      "verifiedAt": "2026-09-04T04:34:54.441Z"
+    },
+    {
+      "source": "public/brand/journey-full/a03.webp",
+      "relativePath": "brand/journey-full/a03.webp",
+      "bytes": 220162,
+      "sha256": "9889b77eb49b3356c5d6386bbe757742888cc47c61c0b65013a6a2e42cd6daad",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/1tv6XLK8jsWdXycHxXgLKQ",
+      "polyAppUrl": "polyapp://file/id/1tv6XLK8jsWdXycHxXgLKQ",
+      "verifiedAt": "2026-09-04T04:34:54.545Z"
+    },
+    {
+      "source": "public/brand/journey-full/a04.webp",
+      "relativePath": "brand/journey-full/a04.webp",
+      "bytes": 223094,
+      "sha256": "d9b6d34659a482d653dd0b14278f070786fcf5595be4dab14cdc54ee0b82d0cb",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/YMtBNe5j0GnfLG2UXgmrpQ",
+      "polyAppUrl": "polyapp://file/id/YMtBNe5j0GnfLG2UXgmrpQ",
+      "verifiedAt": "2026-09-04T04:34:54.658Z"
+    },
+    {
+      "source": "public/brand/journey-full/a05.webp",
+      "relativePath": "brand/journey-full/a05.webp",
+      "bytes": 308032,
+      "sha256": "918368dd4b7d9df0dea248a2f4eaacab53ed98a8a90bcf408afd76c97e6b6fd7",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/Oj4RyEyDhioRLC7z56cRtg",
+      "polyAppUrl": "polyapp://file/id/Oj4RyEyDhioRLC7z56cRtg",
+      "verifiedAt": "2026-09-04T04:34:54.790Z"
+    },
+    {
+      "source": "public/brand/journey-full/a06.webp",
+      "relativePath": "brand/journey-full/a06.webp",
+      "bytes": 241114,
+      "sha256": "041c27f41a8fd1e8fec3c7ecc6660a582542ec73aee042acced47db6f7aa05e2",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/3UjaBViaPxWB9eIkRcFMeg",
+      "polyAppUrl": "polyapp://file/id/3UjaBViaPxWB9eIkRcFMeg",
+      "verifiedAt": "2026-09-04T04:34:54.908Z"
+    },
+    {
+      "source": "public/brand/journey-full/a07.webp",
+      "relativePath": "brand/journey-full/a07.webp",
+      "bytes": 265206,
+      "sha256": "0e1f17e9e631edcef52f3a63f4587305331d5e26ac88e4c6bd32b2a8ecce1766",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/Pe5ek2M1tQ6Q9pCZBBv1MQ",
+      "polyAppUrl": "polyapp://file/id/Pe5ek2M1tQ6Q9pCZBBv1MQ",
+      "verifiedAt": "2026-09-04T04:34:55.031Z"
+    },
+    {
+      "source": "public/brand/journey-full/a08.webp",
+      "relativePath": "brand/journey-full/a08.webp",
+      "bytes": 280752,
+      "sha256": "cfd7e1476aeec2c433abd66b2f9ccb242be38fd9c5d3b052db1a9ff0aca5f08a",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/L513HDXk2l77JVvwAaIWHQ",
+      "polyAppUrl": "polyapp://file/id/L513HDXk2l77JVvwAaIWHQ",
+      "verifiedAt": "2026-09-04T04:34:55.138Z"
+    },
+    {
+      "source": "public/brand/journey-full/a09.webp",
+      "relativePath": "brand/journey-full/a09.webp",
+      "bytes": 261360,
+      "sha256": "eaeae9e16c8af17b349363b8845d69effd565caaf862e3734ef0b9d6b9166035",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/J-cZ7lKuHaXiZY2cPZOIvg",
+      "polyAppUrl": "polyapp://file/id/J-cZ7lKuHaXiZY2cPZOIvg",
+      "verifiedAt": "2026-09-04T04:34:55.249Z"
+    },
+    {
+      "source": "public/brand/journey-full/a10.webp",
+      "relativePath": "brand/journey-full/a10.webp",
+      "bytes": 220144,
+      "sha256": "513a70ae9521d59b0d70176660835463806aab256db536097670ae9ea07fef09",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/h6a1Jq6ZFYBIuX4_nf-t2Q",
+      "polyAppUrl": "polyapp://file/id/h6a1Jq6ZFYBIuX4_nf-t2Q",
+      "verifiedAt": "2026-09-04T04:34:55.411Z"
+    },
+    {
+      "source": "public/brand/journey-full/a11.webp",
+      "relativePath": "brand/journey-full/a11.webp",
+      "bytes": 257636,
+      "sha256": "d88d55dbf7fa266faa8fd789b17996e7094be3c7f4d9409dc400f63e9e54017a",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/GRolfzd4CCq9hPQJ5ZKW8A",
+      "polyAppUrl": "polyapp://file/id/GRolfzd4CCq9hPQJ5ZKW8A",
+      "verifiedAt": "2026-09-04T04:34:55.561Z"
+    },
+    {
+      "source": "public/brand/journey-full/a12.webp",
+      "relativePath": "brand/journey-full/a12.webp",
+      "bytes": 246622,
+      "sha256": "e28da209ecd85cdcd39d2c94d8d937e58d21c646e6767ced35cda51d18b6adfb",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/7v2Av92_OsPX7jYbXVdnHw",
+      "polyAppUrl": "polyapp://file/id/7v2Av92_OsPX7jYbXVdnHw",
+      "verifiedAt": "2026-09-04T04:34:55.663Z"
+    },
+    {
+      "source": "public/brand/journey-full/a13.webp",
+      "relativePath": "brand/journey-full/a13.webp",
+      "bytes": 283324,
+      "sha256": "09e8706c3c12b7eedf489e1f54bfd14c37df9105c76900b1dea8eb3f4f38b453",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/inxK1nA3lytov5l1CLLapg",
+      "polyAppUrl": "polyapp://file/id/inxK1nA3lytov5l1CLLapg",
+      "verifiedAt": "2026-09-04T04:34:55.806Z"
+    },
+    {
+      "source": "public/brand/journey-full/a14.webp",
+      "relativePath": "brand/journey-full/a14.webp",
+      "bytes": 242714,
+      "sha256": "f09c50130450347e0a8ab50033244390082a3fc89ea37987e81abbe28e0d15a7",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/2-VHakaaJuh-Wi-sSmUAmA",
+      "polyAppUrl": "polyapp://file/id/2-VHakaaJuh-Wi-sSmUAmA",
+      "verifiedAt": "2026-09-04T04:34:55.925Z"
+    },
+    {
+      "source": "public/brand/journey-full/a15.webp",
+      "relativePath": "brand/journey-full/a15.webp",
+      "bytes": 250448,
+      "sha256": "f792c36dc2100f67804e8a2939d6fb0e9e888b3ce3c8da4b330197203236a4d4",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/5UGgLXjUz5MIN8ViuWzwGw",
+      "polyAppUrl": "polyapp://file/id/5UGgLXjUz5MIN8ViuWzwGw",
+      "verifiedAt": "2026-09-04T04:34:56.075Z"
+    },
+    {
+      "source": "public/brand/journey-full/b01.webp",
+      "relativePath": "brand/journey-full/b01.webp",
+      "bytes": 173596,
+      "sha256": "398019986cf25ab127db5ca10795261a34f8d4bf09aef9e65e16139cfec67bcb",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/ijq0C5P7kGMOftiiucL_Jw",
+      "polyAppUrl": "polyapp://file/id/ijq0C5P7kGMOftiiucL_Jw",
+      "verifiedAt": "2026-09-04T04:34:56.178Z"
+    },
+    {
+      "source": "public/brand/journey-full/b02.webp",
+      "relativePath": "brand/journey-full/b02.webp",
+      "bytes": 210050,
+      "sha256": "de3aa19bad7a9c64f48e15ce9251f18a441f8a4ae5f509d79f5dfac290beff62",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/D5wBLog82gLWvyLk7_zfbg",
+      "polyAppUrl": "polyapp://file/id/D5wBLog82gLWvyLk7_zfbg",
+      "verifiedAt": "2026-09-04T04:34:56.262Z"
+    },
+    {
+      "source": "public/brand/journey-full/b03.webp",
+      "relativePath": "brand/journey-full/b03.webp",
+      "bytes": 171278,
+      "sha256": "6bb8d0d6f9fb4b37ae4241078bd53e0650276fa9a11c35ea30782304e860be2f",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/vLnM1njbHuutoLKqLKiY6Q",
+      "polyAppUrl": "polyapp://file/id/vLnM1njbHuutoLKqLKiY6Q",
+      "verifiedAt": "2026-09-04T04:34:56.407Z"
+    },
+    {
+      "source": "public/brand/journey-full/b04.webp",
+      "relativePath": "brand/journey-full/b04.webp",
+      "bytes": 207160,
+      "sha256": "a0d98d2ea49dc96cf04ed2f05456b6d957fbf2728e713eec9ed07d1de4266142",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/6Jt4dHTipzInM7vhOfFJEA",
+      "polyAppUrl": "polyapp://file/id/6Jt4dHTipzInM7vhOfFJEA",
+      "verifiedAt": "2026-09-04T04:34:56.479Z"
+    },
+    {
+      "source": "public/brand/journey-full/b05.webp",
+      "relativePath": "brand/journey-full/b05.webp",
+      "bytes": 282084,
+      "sha256": "87c392b27c655d9e520107553cd2c9fd74e2d9ecd8139f782ddff380297be7ab",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/mfWzmGS_1azp2s6Vc0OjTg",
+      "polyAppUrl": "polyapp://file/id/mfWzmGS_1azp2s6Vc0OjTg",
+      "verifiedAt": "2026-09-04T04:34:56.642Z"
+    },
+    {
+      "source": "public/brand/journey-full/b06.webp",
+      "relativePath": "brand/journey-full/b06.webp",
+      "bytes": 215004,
+      "sha256": "c9b59e3c5dc7461eb16114dbaca0306f3ee554c7b687dd3229815217b72dd58f",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/2-SbTQ1xkNRlNMLFLMZs9g",
+      "polyAppUrl": "polyapp://file/id/2-SbTQ1xkNRlNMLFLMZs9g",
+      "verifiedAt": "2026-09-04T04:34:56.811Z"
+    },
+    {
+      "source": "public/brand/journey-full/b07.webp",
+      "relativePath": "brand/journey-full/b07.webp",
+      "bytes": 243040,
+      "sha256": "f321d61ad3c0ac75947479744ee176d64033669421b9c10efb1ad69e1a1e6a38",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/4jhwsi5KBPtOuEagO2GziA",
+      "polyAppUrl": "polyapp://file/id/4jhwsi5KBPtOuEagO2GziA",
+      "verifiedAt": "2026-09-04T04:35:02.020Z"
+    },
+    {
+      "source": "public/brand/journey-full/b08.webp",
+      "relativePath": "brand/journey-full/b08.webp",
+      "bytes": 201624,
+      "sha256": "2707abd1f34825c967c9e07e035373520ea1c6608ef444ead2f30159d9c6f031",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/B6gPPCfBoFbb9s6PSVZS8Q",
+      "polyAppUrl": "polyapp://file/id/B6gPPCfBoFbb9s6PSVZS8Q",
+      "verifiedAt": "2026-09-04T04:35:02.206Z"
+    },
+    {
+      "source": "public/brand/journey-full/b09.webp",
+      "relativePath": "brand/journey-full/b09.webp",
+      "bytes": 257602,
+      "sha256": "4f35ee13edccdd0c59b2e33f5de0e84a8aa1cb7527930a3ae7dccae93a71019f",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/v60oCnpStfFBv3ZkzQfS5g",
+      "polyAppUrl": "polyapp://file/id/v60oCnpStfFBv3ZkzQfS5g",
+      "verifiedAt": "2026-09-04T04:35:02.311Z"
+    },
+    {
+      "source": "public/brand/journey-full/b10.webp",
+      "relativePath": "brand/journey-full/b10.webp",
+      "bytes": 201028,
+      "sha256": "179ede9a7c8e4a56a5128afe6bf7953540ee9f116d5ebf3dedf674e3f687900f",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/3QDzJGILZRvxWOxLN99P7w",
+      "polyAppUrl": "polyapp://file/id/3QDzJGILZRvxWOxLN99P7w",
+      "verifiedAt": "2026-09-04T04:35:02.429Z"
+    },
+    {
+      "source": "public/brand/journey-full/b11.webp",
+      "relativePath": "brand/journey-full/b11.webp",
+      "bytes": 232172,
+      "sha256": "94a213e4db088233023e5efb922aa8a24a4e157e97a3aebca37057c7c2d0a6af",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/CQ9tA6lsNGM5M69zEDrxSw",
+      "polyAppUrl": "polyapp://file/id/CQ9tA6lsNGM5M69zEDrxSw",
+      "verifiedAt": "2026-09-04T04:35:07.594Z"
+    },
+    {
+      "source": "public/brand/journey-full/b12.webp",
+      "relativePath": "brand/journey-full/b12.webp",
+      "bytes": 232660,
+      "sha256": "542d4df2e2a81ebc11832920d0c1d481ed066ca7161473c722a10613f24be20a",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/SAPofVLHMNHj_oUrzKDM2g",
+      "polyAppUrl": "polyapp://file/id/SAPofVLHMNHj_oUrzKDM2g",
+      "verifiedAt": "2026-09-04T04:35:07.762Z"
+    },
+    {
+      "source": "public/brand/journey-full/b13.webp",
+      "relativePath": "brand/journey-full/b13.webp",
+      "bytes": 258968,
+      "sha256": "ec45256ebef57d30b3f4753d1f81c196f8189669443a6dd55f94bdb684ff14c2",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/tysMWDEgH1fsMWlfwyahpg",
+      "polyAppUrl": "polyapp://file/id/tysMWDEgH1fsMWlfwyahpg",
+      "verifiedAt": "2026-09-04T04:35:07.898Z"
+    },
+    {
+      "source": "public/brand/journey-full/b14.webp",
+      "relativePath": "brand/journey-full/b14.webp",
+      "bytes": 212674,
+      "sha256": "a1ca2f86a38f4d0de809a11a53ab93fdaa00f4383573f74c462a0bd88130796c",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/yUyXtQwz5twJN2P68bMDwg",
+      "polyAppUrl": "polyapp://file/id/yUyXtQwz5twJN2P68bMDwg",
+      "verifiedAt": "2026-09-04T04:35:08.045Z"
+    },
+    {
+      "source": "public/brand/journey-full/b15.webp",
+      "relativePath": "brand/journey-full/b15.webp",
+      "bytes": 235326,
+      "sha256": "f292d4a4eda090307c6b298696d37d9f30280fe0ed7072e0ccef5e280825ca8f",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/sAQZqHMewkH9kd1szw7Gvg",
+      "polyAppUrl": "polyapp://file/id/sAQZqHMewkH9kd1szw7Gvg",
+      "verifiedAt": "2026-09-04T04:35:08.224Z"
+    },
+    {
+      "source": "public/brand/journey-v3/behavior.jpg",
+      "relativePath": "brand/journey-v3/behavior.jpg",
+      "bytes": 599886,
+      "sha256": "a86aefd5a39f1252f06880858bba943fa543ad9b57ade2d79b4d0b28b7a92f15",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/-wlbrXFkKybd7bmJ1mlCGg",
+      "polyAppUrl": "polyapp://file/id/-wlbrXFkKybd7bmJ1mlCGg",
+      "verifiedAt": "2026-09-04T04:35:08.387Z"
+    },
+    {
+      "source": "public/brand/journey-v3/construction.jpg",
+      "relativePath": "brand/journey-v3/construction.jpg",
+      "bytes": 565163,
+      "sha256": "f34f01366a158961e0eaa14c203249b293dfac8c9472f72cf4dcaf1fdf8b85b9",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/cxUQQ-neq-OPZU0CXIRNbQ",
+      "polyAppUrl": "polyapp://file/id/cxUQQ-neq-OPZU0CXIRNbQ",
+      "verifiedAt": "2026-09-04T04:35:08.461Z"
+    },
+    {
+      "source": "public/brand/journey-v3/detail-system.jpg",
+      "relativePath": "brand/journey-v3/detail-system.jpg",
+      "bytes": 439762,
+      "sha256": "72bd56657bebb7390c46b72fc980b51440f19addf6c931968c419d03e0ff94b9",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/z0FqZ-8_sNud-XOA8VjgLg",
+      "polyAppUrl": "polyapp://file/id/z0FqZ-8_sNud-XOA8VjgLg",
+      "verifiedAt": "2026-09-04T04:35:08.544Z"
+    },
+    {
+      "source": "public/brand/journey-v3/expressions-materials.jpg",
+      "relativePath": "brand/journey-v3/expressions-materials.jpg",
+      "bytes": 600360,
+      "sha256": "e20886df5f1599f42b04ac5a2430eae84a0df8536f8236cf69175597ab6e5890",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/5Yb3nhCQ_n-G74LIXKfr2g",
+      "polyAppUrl": "polyapp://file/id/5Yb3nhCQ_n-G74LIXKfr2g",
+      "verifiedAt": "2026-09-04T04:35:08.646Z"
+    },
+    {
+      "source": "public/brand/journey-v3/final-materials.jpg",
+      "relativePath": "brand/journey-v3/final-materials.jpg",
+      "bytes": 546575,
+      "sha256": "7178c51b9f48a7814ba956bd765658269c17637ba8551aa176913f53d34de656",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/M2Z2ObDsymqFdmO88zCPYg",
+      "polyAppUrl": "polyapp://file/id/M2Z2ObDsymqFdmO88zCPYg",
+      "verifiedAt": "2026-09-04T04:35:08.798Z"
+    },
+    {
+      "source": "public/brand/journey-v3/gestures-hands.jpg",
+      "relativePath": "brand/journey-v3/gestures-hands.jpg",
+      "bytes": 630672,
+      "sha256": "e4faee784104fe892039c2c1a8649f330ce1f73588d3123f75dc1f8260c0a560",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/SgTyIJwEfaescDq2xwqQnw",
+      "polyAppUrl": "polyapp://file/id/SgTyIJwEfaescDq2xwqQnw",
+      "verifiedAt": "2026-09-04T04:35:08.986Z"
+    },
+    {
+      "source": "public/brand/journey-v3/hands-antennae.jpg",
+      "relativePath": "brand/journey-v3/hands-antennae.jpg",
+      "bytes": 536658,
+      "sha256": "cd3090694902b91704bb84e5fce7437ea6405bf0b442140df32f3582e541db1e",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/oeG2meg3tgXJujl_u3OHYQ",
+      "polyAppUrl": "polyapp://file/id/oeG2meg3tgXJujl_u3OHYQ",
+      "verifiedAt": "2026-09-04T04:35:09.278Z"
+    },
+    {
+      "source": "public/brand/journey-v3/movement.jpg",
+      "relativePath": "brand/journey-v3/movement.jpg",
+      "bytes": 665753,
+      "sha256": "86937deb8c5a98cd70ac96fcdc35e0b8fd32324e01e1ffecdfae3e7075799e9f",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/43u7dsJXFYR-JDtx2SjFww",
+      "polyAppUrl": "polyapp://file/id/43u7dsJXFYR-JDtx2SjFww",
+      "verifiedAt": "2026-09-04T04:35:09.389Z"
+    },
+    {
+      "source": "public/brand/journey/a01.webp",
+      "relativePath": "brand/journey/a01.webp",
+      "bytes": 178064,
+      "sha256": "9c5a0375a842df2d4f69b25d228f57805605c899c8c9fd4f6c9219a21c8b6b83",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/Jk_zJLdlKE7AWg7PXD_MZQ",
+      "polyAppUrl": "polyapp://file/id/Jk_zJLdlKE7AWg7PXD_MZQ",
+      "verifiedAt": "2026-09-04T04:35:09.571Z"
+    },
+    {
+      "source": "public/brand/journey/a06.webp",
+      "relativePath": "brand/journey/a06.webp",
+      "bytes": 220826,
+      "sha256": "7e852d9b06bfc8bae7c4761d4788881b708e51ebc3a590933754498fd68c7232",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/33CQHE--Qpap5bxFl0An3Q",
+      "polyAppUrl": "polyapp://file/id/33CQHE--Qpap5bxFl0An3Q",
+      "verifiedAt": "2026-09-04T04:35:09.700Z"
+    },
+    {
+      "source": "public/brand/journey/a09.webp",
+      "relativePath": "brand/journey/a09.webp",
+      "bytes": 239120,
+      "sha256": "c50182af8e896301fdff0e8649c058c3f03fa9cfd8b8765b2c8bad1167173862",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/qDk4-ZehCjYq4jVsPZMWsg",
+      "polyAppUrl": "polyapp://file/id/qDk4-ZehCjYq4jVsPZMWsg",
+      "verifiedAt": "2026-09-04T04:35:09.821Z"
+    },
+    {
+      "source": "public/brand/journey/b01.webp",
+      "relativePath": "brand/journey/b01.webp",
+      "bytes": 157432,
+      "sha256": "eac0c6c6de8fdf82d11a826b27e5b49ed0d4e1a2d25aae4101ce41ad25981675",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/VHUu0NFIYAzEo6PGbtjneA",
+      "polyAppUrl": "polyapp://file/id/VHUu0NFIYAzEo6PGbtjneA",
+      "verifiedAt": "2026-09-04T04:35:09.913Z"
+    },
+    {
+      "source": "public/brand/journey/b07.webp",
+      "relativePath": "brand/journey/b07.webp",
+      "bytes": 216578,
+      "sha256": "b5a1892ad5f13669848794e3b22bb745fcfd40c87cee0d56b86b1ed6e2f30968",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/_O_8TuZYT5qUbKZM_Ud_Iw",
+      "polyAppUrl": "polyapp://file/id/_O_8TuZYT5qUbKZM_Ud_Iw",
+      "verifiedAt": "2026-09-04T04:35:10.012Z"
+    },
+    {
+      "source": "public/brand/journey/b10.webp",
+      "relativePath": "brand/journey/b10.webp",
+      "bytes": 185282,
+      "sha256": "5aeaad5f4f53d9bd6ea5710afa4be8a5c355d0f48aedc27f5b844e62de26f432",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/x3oE_prqcgp5MjY94YMFRQ",
+      "polyAppUrl": "polyapp://file/id/x3oE_prqcgp5MjY94YMFRQ",
+      "verifiedAt": "2026-09-04T04:35:10.129Z"
+    },
+    {
+      "source": "public/brand/journey/b15.webp",
+      "relativePath": "brand/journey/b15.webp",
+      "bytes": 215506,
+      "sha256": "b4e694ea5406f292f0c5d1efab1bbe0220e0669ab40de3219f34913e3d92708b",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/PaCMBzpa3tbKMVVUSMK-2w",
+      "polyAppUrl": "polyapp://file/id/PaCMBzpa3tbKMVVUSMK-2w",
+      "verifiedAt": "2026-09-04T04:35:10.326Z"
+    },
+    {
+      "source": "public/brand/revision5/chosen-character-sheet-bqSZf3r.png",
+      "relativePath": "brand/revision5/chosen-character-sheet-bqSZf3r.png",
+      "bytes": 1594474,
+      "sha256": "137b3102255ecd3ab42fc923d9322874a1c5a6c219a4fd11ed74d0d1464d71b2",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/sLIWhyCqzPOByHOpnpY2oA",
+      "polyAppUrl": "polyapp://file/id/sLIWhyCqzPOByHOpnpY2oA",
+      "verifiedAt": "2026-09-04T04:35:10.543Z"
+    },
+    {
+      "source": "public/brand/revision5/core-colours-flat.svg",
+      "relativePath": "brand/revision5/core-colours-flat.svg",
+      "bytes": 1362,
+      "sha256": "cdb82a1a7a12f1cbffb65f8971c845fd2bc76b2921ff1be882d9243276a7ca26",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/WXV1j36vIAb0ptpQaI6IWA",
+      "polyAppUrl": "polyapp://file/id/WXV1j36vIAb0ptpQaI6IWA",
+      "verifiedAt": "2026-09-04T04:35:10.658Z"
+    },
+    {
+      "source": "public/brand/revision5/generated-details/antennae.webp",
+      "relativePath": "brand/revision5/generated-details/antennae.webp",
+      "bytes": 33094,
+      "sha256": "b1fbe9c7905f42b4fadcce9d5d286c8ecaf2e7b7a93cb34aca3e08f80ec03bdc",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/xaRb037BKEJxb8iYfsQQdA",
+      "polyAppUrl": "polyapp://file/id/xaRb037BKEJxb8iYfsQQdA",
+      "verifiedAt": "2026-09-04T04:35:10.809Z"
+    },
+    {
+      "source": "public/brand/revision5/generated-details/construction.webp",
+      "relativePath": "brand/revision5/generated-details/construction.webp",
+      "bytes": 33346,
+      "sha256": "27e9793c8a794dbfae260d6f6b967279046276a7cde042186b3e2d10aac52786",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/RuUJ4_-7JzQ9sxPfJO98Pg",
+      "polyAppUrl": "polyapp://file/id/RuUJ4_-7JzQ9sxPfJO98Pg",
+      "verifiedAt": "2026-09-04T04:35:10.890Z"
+    },
+    {
+      "source": "public/brand/revision5/generated-details/core-colours.webp",
+      "relativePath": "brand/revision5/generated-details/core-colours.webp",
+      "bytes": 78576,
+      "sha256": "bb55a9e9af40305d10cca555fa9983d13eed5689acd3a73435b541e7119b6703",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/Nuvr2FnXo15dmyHr0CYAOw",
+      "polyAppUrl": "polyapp://file/id/Nuvr2FnXo15dmyHr0CYAOw",
+      "verifiedAt": "2026-09-04T04:35:11.007Z"
+    },
+    {
+      "source": "public/brand/revision5/generated-details/expression.webp",
+      "relativePath": "brand/revision5/generated-details/expression.webp",
+      "bytes": 37102,
+      "sha256": "d2dfbd8b595c97ba4432ef7c60b0a42fd446022e7daa76f9d198cb7e4b182e71",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/9ifoONG_xdW7fRgTgT0kWg",
+      "polyAppUrl": "polyapp://file/id/9ifoONG_xdW7fRgTgT0kWg",
+      "verifiedAt": "2026-09-04T04:35:16.112Z"
+    },
+    {
+      "source": "public/brand/revision5/generated-details/feet.webp",
+      "relativePath": "brand/revision5/generated-details/feet.webp",
+      "bytes": 39668,
+      "sha256": "241d49169b85c1a8f01da096ea34a9efde3fb169f9b7526a26253d9bf141140c",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/EXsLYf9Exc1b59ehVRv5bw",
+      "polyAppUrl": "polyapp://file/id/EXsLYf9Exc1b59ehVRv5bw",
+      "verifiedAt": "2026-09-04T04:35:16.234Z"
+    },
+    {
+      "source": "public/brand/revision5/generated-details/gestures.webp",
+      "relativePath": "brand/revision5/generated-details/gestures.webp",
+      "bytes": 36560,
+      "sha256": "cd8289c7c377b72bb51d9d7a84fa9fefdefd39757d7e5160690e738378e386c0",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/bWdEPZvIOu_Ci4_1lCIZ5A",
+      "polyAppUrl": "polyapp://file/id/bWdEPZvIOu_Ci4_1lCIZ5A",
+      "verifiedAt": "2026-09-04T04:35:21.339Z"
+    },
+    {
+      "source": "public/brand/revision5/generated-details/hands.webp",
+      "relativePath": "brand/revision5/generated-details/hands.webp",
+      "bytes": 77760,
+      "sha256": "364b00f682bf4dca160167b0a1710cc21b71b64e01385cc4388aef3dc11135e1",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/q261Txl9YcTe3nib_NjnSQ",
+      "polyAppUrl": "polyapp://file/id/q261Txl9YcTe3nib_NjnSQ",
+      "verifiedAt": "2026-09-04T04:35:21.457Z"
+    },
+    {
+      "source": "public/brand/revision5/generated-details/materials-spheres.webp",
+      "relativePath": "brand/revision5/generated-details/materials-spheres.webp",
+      "bytes": 80988,
+      "sha256": "2bdf300c95aad59959b53a731420754bf25e02c5dcddd5ccf08302c8969b163d",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/IFXgaR_zre1LdWsF9metQw",
+      "polyAppUrl": "polyapp://file/id/IFXgaR_zre1LdWsF9metQw",
+      "verifiedAt": "2026-09-04T04:35:21.570Z"
+    },
+    {
+      "source": "public/brand/revision5/generated-details/materials.webp",
+      "relativePath": "brand/revision5/generated-details/materials.webp",
+      "bytes": 61406,
+      "sha256": "e91ef76207cf3b4c85ab223d5f59309f62d82d299a81a487361be5f1e5b408ca",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/iahRyZWzydMSoCzokr2GJg",
+      "polyAppUrl": "polyapp://file/id/iahRyZWzydMSoCzokr2GJg",
+      "verifiedAt": "2026-09-04T04:35:21.637Z"
+    },
+    {
+      "source": "public/brand/revision5/generated-details/movement.webp",
+      "relativePath": "brand/revision5/generated-details/movement.webp",
+      "bytes": 69900,
+      "sha256": "e2d271ae69a8080525da9e8d604b71aca7d03115012876130a86cb9b3398a6f2",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/5ZBLHidF-VcRZnXKKVhdwg",
+      "polyAppUrl": "polyapp://file/id/5ZBLHidF-VcRZnXKKVhdwg",
+      "verifiedAt": "2026-09-04T04:35:21.706Z"
+    },
+    {
+      "source": "public/brand/revision5/generated-details/wings.webp",
+      "relativePath": "brand/revision5/generated-details/wings.webp",
+      "bytes": 98408,
+      "sha256": "5a1b433fd9f5b44ad7c114f40c470eabe969f99dc0d85f43938a5b7d91f11dc7",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/NSHpJx1LRb4rRpV23EcDbg",
+      "polyAppUrl": "polyapp://file/id/NSHpJx1LRb4rRpV23EcDbg",
+      "verifiedAt": "2026-09-04T04:35:21.777Z"
+    },
+    {
+      "source": "public/brand/revision5/source-details/antennae.webp",
+      "relativePath": "brand/revision5/source-details/antennae.webp",
+      "bytes": 60970,
+      "sha256": "a8024b203766800dee88b1e4e04800c6e00bd659f35cc8a429d1c784b7c85c31",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/V0C_pKylN8pd8JOyKuACRQ",
+      "polyAppUrl": "polyapp://file/id/V0C_pKylN8pd8JOyKuACRQ",
+      "verifiedAt": "2026-09-04T04:35:21.891Z"
+    },
+    {
+      "source": "public/brand/revision5/source-details/construction.webp",
+      "relativePath": "brand/revision5/source-details/construction.webp",
+      "bytes": 103014,
+      "sha256": "1e2489d289693e743b089ce55e42d7e21f5a6228f415e9dc3555e7d1f09645ae",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/cHsvayMOmuEs_td7c5Bjjw",
+      "polyAppUrl": "polyapp://file/id/cHsvayMOmuEs_td7c5Bjjw",
+      "verifiedAt": "2026-09-04T04:35:21.965Z"
+    },
+    {
+      "source": "public/brand/revision5/source-details/core-colours.webp",
+      "relativePath": "brand/revision5/source-details/core-colours.webp",
+      "bytes": 41016,
+      "sha256": "3068d7cd3b1c09efa9e2310649df77c8b38ae2b51a5f010ac9408d8e1a4c1042",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/5Y7CFpbstHBtXxGcLbKcxw",
+      "polyAppUrl": "polyapp://file/id/5Y7CFpbstHBtXxGcLbKcxw",
+      "verifiedAt": "2026-09-04T04:35:22.056Z"
+    },
+    {
+      "source": "public/brand/revision5/source-details/feet.webp",
+      "relativePath": "brand/revision5/source-details/feet.webp",
+      "bytes": 33030,
+      "sha256": "85d2454a381799393aad52b60760cf8fb219c58210688855165dd3bf6ddadd34",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/d7KjzSMJuixRuZfWzdHWtQ",
+      "polyAppUrl": "polyapp://file/id/d7KjzSMJuixRuZfWzdHWtQ",
+      "verifiedAt": "2026-09-04T04:35:22.145Z"
+    },
+    {
+      "source": "public/brand/revision5/source-details/gestures.webp",
+      "relativePath": "brand/revision5/source-details/gestures.webp",
+      "bytes": 83950,
+      "sha256": "c2cf43d833228f22803e9e4b90a9171b25adc50b10a6d198521f068e0bbf6c84",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/ZrG6XBKzkkiW_acwaWxbtw",
+      "polyAppUrl": "polyapp://file/id/ZrG6XBKzkkiW_acwaWxbtw",
+      "verifiedAt": "2026-09-04T04:35:22.244Z"
+    },
+    {
+      "source": "public/brand/revision5/source-details/hands.webp",
+      "relativePath": "brand/revision5/source-details/hands.webp",
+      "bytes": 56114,
+      "sha256": "b539d9c29213b44b0ac57ee7f814669c4bacc9554284b53eebb535bd26897787",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/1js1N2p6DQ-dDmuqsHxYWw",
+      "polyAppUrl": "polyapp://file/id/1js1N2p6DQ-dDmuqsHxYWw",
+      "verifiedAt": "2026-09-04T04:35:22.376Z"
+    },
+    {
+      "source": "public/brand/revision5/source-details/materials.webp",
+      "relativePath": "brand/revision5/source-details/materials.webp",
+      "bytes": 35076,
+      "sha256": "1e30bca7bccbdf71f3c9e98fca284604ae70500814a2a537763efbc77982475e",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/EBMtriIpiRyhPBHt4iLCbA",
+      "polyAppUrl": "polyapp://file/id/EBMtriIpiRyhPBHt4iLCbA",
+      "verifiedAt": "2026-09-04T04:35:22.496Z"
+    },
+    {
+      "source": "public/brand/revision5/source-details/movement.webp",
+      "relativePath": "brand/revision5/source-details/movement.webp",
+      "bytes": 48352,
+      "sha256": "afcf729cea98684337b9871ba766a30f2f2fb89389ba940313407c20d8351558",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/OTN2CERvaTjWG-yURgfDtA",
+      "polyAppUrl": "polyapp://file/id/OTN2CERvaTjWG-yURgfDtA",
+      "verifiedAt": "2026-09-04T04:35:22.622Z"
+    },
+    {
+      "source": "public/brand/revision5/source-details/visor.webp",
+      "relativePath": "brand/revision5/source-details/visor.webp",
+      "bytes": 9960,
+      "sha256": "831b3ada99ab9f4b417d26a2fd2d7fa0bef21d5930645626b8d7505aef79330d",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/xAymOunhx-DfaopAjqIPbQ",
+      "polyAppUrl": "polyapp://file/id/xAymOunhx-DfaopAjqIPbQ",
+      "verifiedAt": "2026-09-04T04:35:22.758Z"
+    },
+    {
+      "source": "public/brand/revision5/source-details/wings.webp",
+      "relativePath": "brand/revision5/source-details/wings.webp",
+      "bytes": 89544,
+      "sha256": "c3e532e2d616dbc1a80617ee1251e1ca49169ed06e3f6e4165e14b9b6666a21a",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/s125ID-jjfjvr9bb2C5R2A",
+      "polyAppUrl": "polyapp://file/id/s125ID-jjfjvr9bb2C5R2A",
+      "verifiedAt": "2026-09-04T04:35:22.844Z"
+    },
+    {
+      "source": "public/brand/revision6/expressions/01-love.png",
+      "relativePath": "brand/revision6/expressions/01-love.png",
+      "bytes": 61912,
+      "sha256": "69e2e6e88bcce26e58705765307ccbbb8270b8c546868af2acf27f850507d42a",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/XNVaZ-0XHqhmJ2lFxWnbow",
+      "polyAppUrl": "polyapp://file/id/XNVaZ-0XHqhmJ2lFxWnbow",
+      "verifiedAt": "2026-09-04T04:35:29.679Z"
+    },
+    {
+      "source": "public/brand/revision6/expressions/02-joy.png",
+      "relativePath": "brand/revision6/expressions/02-joy.png",
+      "bytes": 66669,
+      "sha256": "0ae6f4c5a92f309bee9318543e14b0fe6bccfc329c432baa2ddc622fafd504e5",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/gmre7a8mPD3ysW3IICXJlw",
+      "polyAppUrl": "polyapp://file/id/gmre7a8mPD3ysW3IICXJlw",
+      "verifiedAt": "2026-09-04T04:35:29.832Z"
+    },
+    {
+      "source": "public/brand/revision6/expressions/03-crossed-eyes.png",
+      "relativePath": "brand/revision6/expressions/03-crossed-eyes.png",
+      "bytes": 60354,
+      "sha256": "95e248ef77448acf3c69f1e694c5fe8ab286a48583e71231f6fbeac59c652821",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/V-7nJQ6m3xNx8c7d9n9RiA",
+      "polyAppUrl": "polyapp://file/id/V-7nJQ6m3xNx8c7d9n9RiA",
+      "verifiedAt": "2026-09-04T04:35:29.962Z"
+    },
+    {
+      "source": "public/brand/revision6/expressions/04-surprised.png",
+      "relativePath": "brand/revision6/expressions/04-surprised.png",
+      "bytes": 68346,
+      "sha256": "91b92aa05911316a1dfd367599bb441168ae3ab6cce8359f04373748f3a41187",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/0e6xbjSFEDy36m0nG-UVkw",
+      "polyAppUrl": "polyapp://file/id/0e6xbjSFEDy36m0nG-UVkw",
+      "verifiedAt": "2026-09-04T04:35:30.066Z"
+    },
+    {
+      "source": "public/brand/revision6/expressions/05-tears.png",
+      "relativePath": "brand/revision6/expressions/05-tears.png",
+      "bytes": 65884,
+      "sha256": "3e9ecd0f3d1d0a2cc0d9f1e1726f583c649beda5ac0ab9476e852c856fd2e222",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/SIr538QrI_g5sLe0-Yhdtg",
+      "polyAppUrl": "polyapp://file/id/SIr538QrI_g5sLe0-Yhdtg",
+      "verifiedAt": "2026-09-04T04:35:30.173Z"
+    },
+    {
+      "source": "public/brand/revision6/expressions/06-playful.png",
+      "relativePath": "brand/revision6/expressions/06-playful.png",
+      "bytes": 60489,
+      "sha256": "dcb88b1d2d42b3b653ce4160cb27dc5fab36959af1c4a935d4a9cf4023447ba7",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/N23FGvz09XcNfqvQPVcppA",
+      "polyAppUrl": "polyapp://file/id/N23FGvz09XcNfqvQPVcppA",
+      "verifiedAt": "2026-09-04T04:35:30.286Z"
+    },
+    {
+      "source": "public/brand/revision6/expressions/07-fiery.png",
+      "relativePath": "brand/revision6/expressions/07-fiery.png",
+      "bytes": 63765,
+      "sha256": "468a8154122383f6925cfc07439bde77c8ecfdbab193ba1da809f71dfab2ffc3",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/P2Z9TBTmsetKKrsH4eaykg",
+      "polyAppUrl": "polyapp://file/id/P2Z9TBTmsetKKrsH4eaykg",
+      "verifiedAt": "2026-09-04T04:35:30.403Z"
+    },
+    {
+      "source": "public/brand/revision6/expressions/08-thinking.png",
+      "relativePath": "brand/revision6/expressions/08-thinking.png",
+      "bytes": 57909,
+      "sha256": "374ec30b8d2e3783f7c7fd017235201a26469c7bdbd1cb94efa69f60fc4e1d12",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/cKRiAYmlV4ki6X5ImQZc0w",
+      "polyAppUrl": "polyapp://file/id/cKRiAYmlV4ki6X5ImQZc0w",
+      "verifiedAt": "2026-09-04T04:35:30.505Z"
+    },
+    {
+      "source": "public/brand/revision6/expressions/09-affection.png",
+      "relativePath": "brand/revision6/expressions/09-affection.png",
+      "bytes": 60393,
+      "sha256": "1398b3a5ba42f307da448e76cd1787ffda610e95bef38eb4e8cd66ddebd6b710",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/9HfyB5Im7E12SpzAl_tITA",
+      "polyAppUrl": "polyapp://file/id/9HfyB5Im7E12SpzAl_tITA",
+      "verifiedAt": "2026-09-04T04:35:30.611Z"
+    },
+    {
+      "source": "public/brand/revision6/expressions/10-nervous.png",
+      "relativePath": "brand/revision6/expressions/10-nervous.png",
+      "bytes": 64737,
+      "sha256": "0d1a8b38a656ea909170afaf56d1314ae8c4c0018e053613e00aff145d926c77",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/TJuFDs9u6uUqdbbxzCQPuA",
+      "polyAppUrl": "polyapp://file/id/TJuFDs9u6uUqdbbxzCQPuA",
+      "verifiedAt": "2026-09-04T04:35:30.718Z"
+    },
+    {
+      "source": "public/brand/revision6/expressions/11-loading.png",
+      "relativePath": "brand/revision6/expressions/11-loading.png",
+      "bytes": 60981,
+      "sha256": "10b648924e0c5d470c85f9f8794cc6ae733b464fdd797fb21005e8f81e15b957",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/hY3vtsf-shcqEEt7xZCrJg",
+      "polyAppUrl": "polyapp://file/id/hY3vtsf-shcqEEt7xZCrJg",
+      "verifiedAt": "2026-09-04T04:35:35.825Z"
+    },
+    {
+      "source": "public/brand/revision6/expressions/12-content.png",
+      "relativePath": "brand/revision6/expressions/12-content.png",
+      "bytes": 63673,
+      "sha256": "9685cd311887051383c10124591212f3efb86eca115f0f15a27d3ec3beaaca24",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/wUPTfYEtGrX6wikKX24qkg",
+      "polyAppUrl": "polyapp://file/id/wUPTfYEtGrX6wikKX24qkg",
+      "verifiedAt": "2026-09-04T04:35:35.962Z"
+    },
+    {
+      "source": "public/brand/revision6/expressions/13-idea.png",
+      "relativePath": "brand/revision6/expressions/13-idea.png",
+      "bytes": 63607,
+      "sha256": "02de2db750e10251e659bcfcc8dcd1390cb1a4bb5d3aff008224a709a068a1b0",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/_UMinlhCWYpnjTVYUJDJ5A",
+      "polyAppUrl": "polyapp://file/id/_UMinlhCWYpnjTVYUJDJ5A",
+      "verifiedAt": "2026-09-04T04:35:36.084Z"
+    },
+    {
+      "source": "public/brand/revision6/expressions/14-astonished.png",
+      "relativePath": "brand/revision6/expressions/14-astonished.png",
+      "bytes": 61094,
+      "sha256": "9de9f270c23d7cc4e1ef813de16b93a1e531c3d2ad80738abd251dc8f6a63782",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/Wu8WI8R48mufUtHQJFTIvA",
+      "polyAppUrl": "polyapp://file/id/Wu8WI8R48mufUtHQJFTIvA",
+      "verifiedAt": "2026-09-04T04:35:36.201Z"
+    },
+    {
+      "source": "public/brand/revision6/expressions/15-neutral.png",
+      "relativePath": "brand/revision6/expressions/15-neutral.png",
+      "bytes": 59718,
+      "sha256": "8daf75feb05949b21bc79c682944f913f91c1bba7fb634ae1d3bd9f36a809cad",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/X7xqG7Hh0jzPq29SumV1xQ",
+      "polyAppUrl": "polyapp://file/id/X7xqG7Hh0jzPq29SumV1xQ",
+      "verifiedAt": "2026-09-04T04:35:36.304Z"
+    },
+    {
+      "source": "public/brand/revision6/expressions/16-smiling.png",
+      "relativePath": "brand/revision6/expressions/16-smiling.png",
+      "bytes": 60688,
+      "sha256": "c4389a59f4370ae8b83619c2084be66d4c226363e32f243a87a6a40928bb734e",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/igRCSx0VfkQ8GJ7e_cMBBA",
+      "polyAppUrl": "polyapp://file/id/igRCSx0VfkQ8GJ7e_cMBBA",
+      "verifiedAt": "2026-09-04T04:35:36.407Z"
+    },
+    {
+      "source": "public/brand/revision6/expressions/17-attentive.png",
+      "relativePath": "brand/revision6/expressions/17-attentive.png",
+      "bytes": 59180,
+      "sha256": "a7507f91e69debf21483818d1787971b3e3eaf040709d116267c2324c8e8f7df",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/IQoG9RuK7DCc5Q8ym9nfqg",
+      "polyAppUrl": "polyapp://file/id/IQoG9RuK7DCc5Q8ym9nfqg",
+      "verifiedAt": "2026-09-04T04:35:36.510Z"
+    },
+    {
+      "source": "public/brand/revision6/expressions/18-unimpressed.png",
+      "relativePath": "brand/revision6/expressions/18-unimpressed.png",
+      "bytes": 58849,
+      "sha256": "c97dc1afb1cf686817b4b7348aa40da5a60bb5eefa647fe3359eacf0db5ba6d6",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/FndRDsZwRs6uKvK63BYAXw",
+      "polyAppUrl": "polyapp://file/id/FndRDsZwRs6uKvK63BYAXw",
+      "verifiedAt": "2026-09-04T04:35:41.625Z"
+    },
+    {
+      "source": "public/brand/revision6/expressions/19-angry.png",
+      "relativePath": "brand/revision6/expressions/19-angry.png",
+      "bytes": 63368,
+      "sha256": "2de4165a0a185eeca6159be24b884e63d57e7cad17a241e0bed4fd4c4d24dcb6",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/PTNprMU7v3LsnQbot7scYQ",
+      "polyAppUrl": "polyapp://file/id/PTNprMU7v3LsnQbot7scYQ",
+      "verifiedAt": "2026-09-04T04:35:41.746Z"
+    },
+    {
+      "source": "public/brand/revision6/expressions/20-skeptical.png",
+      "relativePath": "brand/revision6/expressions/20-skeptical.png",
+      "bytes": 59651,
+      "sha256": "97b3f6187295629bcece5e1aba6b8c7784c5a55320b23e2762ff6eb0f9f3f95d",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/5RepCcsfIO1U-qinFWeyjg",
+      "polyAppUrl": "polyapp://file/id/5RepCcsfIO1U-qinFWeyjg",
+      "verifiedAt": "2026-09-04T04:35:41.870Z"
+    },
+    {
+      "source": "public/brand/revision6/expressions/21-dizzy.png",
+      "relativePath": "brand/revision6/expressions/21-dizzy.png",
+      "bytes": 64830,
+      "sha256": "9f8e35e81203a9352bfd80a13a4f5db316dcbb986f036e7f1a6ceecae97b868e",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/vg-MliC7hcBmxGWjpAHqIg",
+      "polyAppUrl": "polyapp://file/id/vg-MliC7hcBmxGWjpAHqIg",
+      "verifiedAt": "2026-09-04T04:35:41.985Z"
+    },
+    {
+      "source": "public/favicon.svg",
+      "relativePath": "favicon.svg",
+      "bytes": 266,
+      "sha256": "c4c8595dc96ecc1a0839d9468722c46c06e87fcdc7bb87e4213415940c9202b2",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/9sXFKFYcr55RZWk6StuW4w",
+      "polyAppUrl": "polyapp://file/id/9sXFKFYcr55RZWk6StuW4w",
+      "verifiedAt": "2026-09-04T04:35:42.134Z"
+    },
+    {
+      "source": "public/og.svg",
+      "relativePath": "og.svg",
+      "bytes": 1308,
+      "sha256": "378f5f938e6cbc26d5b73642087bf343e1896add988b92fa5504437ba9f08a0e",
+      "state": "verified",
+      "polyUrl": "https://poly.app/file/id/_mF32x-Lcxfke4tckuL9qQ",
+      "polyAppUrl": "polyapp://file/id/_mF32x-Lcxfke4tckuL9qQ",
+      "verifiedAt": "2026-09-04T04:35:42.215Z"
+    }
+  ],
+  "verified": 99,
+  "remaining": 0,
+  "updatedAt": "2026-09-04T04:35:42.414Z",
+  "remoteImageCount": 99,
+  "treeVerifiedAt": "2026-09-04T04:35:42.414Z"
+}

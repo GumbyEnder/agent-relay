@@ -1,9 +1,12 @@
 /**
  * BZ-F043 — read the operator's saved model controls for one turn.
  *
- * The controls live in `ar_operator_prefs.prefs` (the existing JSONB column), so
- * this adds no schema. Everything read here is ownership-scoped to the `userId`
- * the turn already resolved — a turn for one account cannot read another's.
+ * The controls live in the console's per-account preferences row. This module
+ * never names that table: it asks `@/lib/operator-prefs.server` for the object,
+ * so the consumer side stays free of `ar_*` schema knowledge (see the boundary
+ * check in scripts/check-buzzy-boundary.mjs). Everything read here is
+ * ownership-scoped to the `userId` the turn already resolved — a turn for one
+ * account cannot read another's.
  *
  * Validation is deliberate: a stored value that the running policy does not
  * recognise is NOT passed through. It degrades to `value` and reports why, so a
@@ -12,7 +15,9 @@
  */
 
 import type { Sql } from "@/lib/db";
+import { readOperatorPrefsRow, writeOperatorPrefsPatch } from "@/lib/operator-prefs.server";
 import type { ModelPreference } from "./modelPolicy";
+
 
 /** The preferences the running policy understands. Keep in step with modelPolicy. */
 export const KNOWN_PREFERENCES: readonly ModelPreference[] = [
@@ -33,6 +38,12 @@ export interface ModelPrefs {
   budgetCapCents?: number;
   /** Spend already recorded this calendar month, in cents. */
   spentCents: number;
+  /**
+   * Assistant turns and nested completions this month that carry no price (the
+   * gateway published none for that model). They are NOT free — `spentCents` simply cannot count them,
+   * and a screen that shows £0.00 without this number is making a false claim.
+   */
+  unpricedTurns: number;
 }
 
 function asString(v: unknown): string | undefined {
@@ -45,13 +56,7 @@ function asNumber(v: unknown): number | undefined {
 }
 
 export async function readModelPrefs(sql: Sql, userId: string): Promise<ModelPrefs> {
-  const rows = (await sql`
-    select prefs from ar_operator_prefs where user_id = ${userId} limit 1
-  `) as Array<{ prefs: unknown }>;
-
-  const raw = rows[0]?.prefs;
-  const prefs: Record<string, unknown> =
-    raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const prefs = await readOperatorPrefsRow(sql, userId);
 
   const stored = asString(prefs.modelPreference);
   let preference: ModelPreference = "value";
@@ -68,16 +73,29 @@ export async function readModelPrefs(sql: Sql, userId: string): Promise<ModelPre
     }
   }
 
-  // Spend: cost_usd is nullable until the catalog carries a price map, so an
-  // unpriced deployment sums to 0 and the cap simply has nothing to count yet.
+  // Final replies are priced in the transcript; bot-to-bot calls have their own
+  // capability-ledger rows, including when the parent turn never saved a reply.
+  // Only those nested rows belong here: other inference rows already represent
+  // the outer turn and counting them again would double charge it.
   const spendRows = (await sql`
-    select coalesce(sum(cost_usd), 0) as usd
-    from buzzy_chat_messages
-    where user_id = ${userId}
-      and cost_usd is not null
-      and created_at >= date_trunc('month', now())
-  `) as Array<{ usd: unknown }>;
+    select coalesce(sum(cost_usd), 0) as usd,
+           count(*) filter (where cost_usd is null and is_completion) as unpriced
+    from (
+      select cost_usd, role = 'assistant' as is_completion
+      from buzzy_chat_messages
+      where user_id = ${userId}
+        and created_at >= date_trunc('month', now())
+      union all
+      select cost_usd, true as is_completion
+      from bz_usage
+      where user_id = ${userId}
+        and scope = 'inference' and status = 'ok'
+        and code in ('ask_bzilla', 'ask_agent')
+        and created_at >= date_trunc('month', now())
+    ) completions
+  `) as Array<{ usd: unknown; unpriced: unknown }>;
   const usd = asNumber(spendRows[0]?.usd) ?? 0;
+  const unpricedTurns = Math.max(0, Math.trunc(asNumber(spendRows[0]?.unpriced) ?? 0));
 
   const cap = asNumber(prefs.budgetCapCents);
 
@@ -89,6 +107,7 @@ export async function readModelPrefs(sql: Sql, userId: string): Promise<ModelPre
     localOnly: prefs.localOnly === true,
     ...(cap !== undefined && cap > 0 ? { budgetCapCents: cap } : {}),
     spentCents: Math.max(0, Math.round(usd * 100)),
+    unpricedTurns,
   };
 }
 
@@ -140,4 +159,28 @@ export function validateModelPrefsPatch(
   }
 
   return { ok: true, clean };
+}
+
+/**
+ * Validate and persist a patch, then return what the account now reads back.
+ *
+ * The read-back is the answer, not the patch: the same function that decides a
+ * turn's model (`readModelPrefs`) is what the caller is handed, so the panel
+ * cannot show a preference the chat loop would ignore. Clearing a control writes
+ * `null`, which the prefs writer treats as "delete the key" — the control then
+ * reports itself as a default, which is what it actually is.
+ */
+export async function writeModelPrefs(
+  sql: Sql,
+  userId: string,
+  patch: Record<string, unknown>,
+): Promise<{ ok: true; prefs: ModelPrefs } | { ok: false; error: string }> {
+  const checked = validateModelPrefsPatch(patch);
+  if (!checked.ok) return checked;
+  if (Object.keys(checked.clean).length === 0) {
+    return { ok: false, error: "No known setting in the request" };
+  }
+
+  await writeOperatorPrefsPatch(sql, userId, checked.clean);
+  return { ok: true, prefs: await readModelPrefs(sql, userId) };
 }

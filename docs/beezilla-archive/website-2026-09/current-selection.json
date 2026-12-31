@@ -1,0 +1,66 @@
+{
+  "url": "/?websiteVersion=7&storyOption=welcome#part-two",
+  "websiteVersion": "7",
+  "sequences": [
+    {
+      "kind": "evolution",
+      "option": "cow",
+      "images": [
+        "/brand/marketing-revision-7/cow-reference.webp"
+      ]
+    },
+    {
+      "kind": "zoom",
+      "option": "island",
+      "images": [
+        "/brand/marketing-sequences/island-01.png",
+        "/brand/marketing-sequences/island-02.png",
+        "/brand/marketing-sequences/island-03.png"
+      ]
+    },
+    {
+      "kind": "science",
+      "option": "eclipse",
+      "images": [
+        "/brand/revision-8/science-01.webp",
+        "/brand/revision-8/science-02.webp",
+        "/brand/revision-8/science-03.webp"
+      ]
+    },
+    {
+      "kind": "story",
+      "option": "welcome",
+      "images": [
+        "/brand/revision-12/welcome-01.webp",
+        "/brand/revision-12/welcome-02.webp",
+        "/brand/revision-12/welcome-03.webp"
+      ]
+    }
+  ],
+  "images": [
+    {
+      "id": "r6-4.1d.2",
+      "src": "/brand/revision-6-feedback/4.1D.2.png"
+    },
+    {
+      "id": "r8-4.2",
+      "src": "/brand/revision-8/ai-recipe.png"
+    },
+    {
+      "id": "r4-5a",
+      "src": "/brand/hive-revision-4/5A.png"
+    },
+    {
+      "id": "r4-6a.2",
+      "src": "/brand/hive-revision-4-selection/6A.2.png"
+    },
+    {
+      "id": "r4-7a.4",
+      "src": "/brand/hive-revision-4-network/7A.4.png"
+    },
+    {
+      "id": "honey-current",
+      "src": "/brand/revision-10/paid-skills.webp"
+    }
+  ]
+}

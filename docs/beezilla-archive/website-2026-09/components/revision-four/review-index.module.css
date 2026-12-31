@@ -1,0 +1,144 @@
+.review {
+  min-height: 100svh;
+  padding: clamp(4rem, 8vw, 8rem) clamp(1rem, 5vw, 5rem);
+  background: #000;
+  color: #fff;
+  font-family: var(--font-geist-sans), sans-serif;
+}
+
+.review * { box-sizing: border-box; }
+
+.review header {
+  width: min(82rem, 100%);
+  margin: 0 auto clamp(5rem, 9vw, 9rem);
+}
+
+.review header p,
+.sectionTitle > span {
+  margin: 0 0 0.8rem;
+  color: #ffc400;
+  font: 800 0.68rem/1 var(--font-geist-mono), monospace;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.review header h1 {
+  max-width: 12ch;
+  margin: 0 0 1.5rem;
+  font-family: var(--font-oxanium), sans-serif;
+  font-size: clamp(3rem, 8vw, 8rem);
+  letter-spacing: -0.065em;
+  line-height: 0.9;
+}
+
+.review header > span {
+  color: #9fa5ad;
+  font-size: clamp(1rem, 1.8vw, 1.35rem);
+}
+
+.review section {
+  width: min(82rem, 100%);
+  margin: 0 auto clamp(6rem, 10vw, 10rem);
+}
+
+.sectionTitle {
+  display: grid;
+  margin-bottom: 2rem;
+  grid-template-columns: 10rem minmax(0, 1fr);
+  align-items: end;
+}
+
+.sectionTitle > span { margin: 0; }
+
+.sectionTitle h2 {
+  margin: 0;
+  font-family: var(--font-oxanium), sans-serif;
+  font-size: clamp(2rem, 4vw, 4.3rem);
+  letter-spacing: -0.04em;
+}
+
+.cardGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.cardGrid a {
+  display: grid;
+  min-height: 12rem;
+  grid-template-columns: 4rem minmax(0, 1fr) auto;
+  align-content: center;
+  align-items: center;
+  gap: 0.7rem 1.4rem;
+  padding: 1.5rem 2.3rem;
+  border: 1px solid #333941;
+  background: #0c0d0e;
+  clip-path: polygon(3.8% 0, 96.2% 0, 100% 50%, 96.2% 100%, 3.8% 100%, 0 50%);
+  color: inherit;
+  text-decoration: none;
+}
+
+.cardGrid a:hover,
+.cardGrid a:focus-visible {
+  border-color: #ffc400;
+  background: #17191c;
+  outline: 2px solid #ffc400;
+  outline-offset: 3px;
+}
+
+.cardGrid i {
+  display: grid;
+  width: 3.5rem;
+  aspect-ratio: 1;
+  grid-row: span 2;
+  place-items: center;
+  background: #ffc400;
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+  color: #000;
+  font: 900 0.72rem/1 var(--font-geist-mono), monospace;
+  font-style: normal;
+}
+
+.cardGrid strong {
+  font-family: var(--font-oxanium), sans-serif;
+  font-size: clamp(1.4rem, 2.5vw, 2.25rem);
+}
+
+.cardGrid span { color: #a6abb2; line-height: 1.45; }
+.cardGrid b { grid-row: span 2; color: #ffc400; font: 750 0.68rem/1 var(--font-geist-mono), monospace; text-transform: uppercase; }
+.newGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.newGrid a { min-height: 17rem; grid-template-columns: 4rem minmax(0, 1fr); }
+.newGrid b { grid-column: 2; grid-row: auto; }
+
+.siteReview nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.siteReview nav a {
+  display: grid;
+  width: clamp(4rem, 8vw, 7rem);
+  aspect-ratio: 1;
+  place-items: center;
+  border: 1px solid #343a41;
+  background: #0c0d0e;
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+  color: #fff;
+  font: 900 clamp(1rem, 2vw, 1.5rem)/1 var(--font-geist-mono), monospace;
+  text-decoration: none;
+}
+
+.siteReview nav a:hover,
+.siteReview nav a:focus-visible { background: #ffc400; color: #000; outline: none; }
+
+@media (max-width: 900px) {
+  .newGrid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 700px) {
+  .sectionTitle { grid-template-columns: 1fr; gap: 0.6rem; }
+  .cardGrid { grid-template-columns: 1fr; }
+  .cardGrid a { padding: 1.3rem 1.6rem; clip-path: polygon(6% 0, 94% 0, 100% 50%, 94% 100%, 6% 100%, 0 50%); }
+  .cardGrid b { display: none; }
+}

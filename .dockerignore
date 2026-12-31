@@ -15,3 +15,5 @@ test-results
 dist
 tmp
 .DS_Store
+# An archive of old BeeZilla pictures and pages (about 100 MB); the app never reads it.
+docs/beezilla-archive

@@ -7,6 +7,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  ExternalLink,
   KeyRound,
   Plus,
   X,
@@ -1185,7 +1186,7 @@ function CreateTab({
             <p className="mt-1 text-[10px] text-fg-muted">
               Tip ends in …{lastSecret.slice(-6)}
             </p>
-            <div className="mt-2 flex gap-2">
+            <div className="mt-2 flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
                 variant="secondary"
@@ -1200,6 +1201,15 @@ function CreateTab({
               <Button size="sm" variant="ghost" onClick={() => setLastSecret(null)}>
                 Dismiss
               </Button>
+              <a
+                href="/api/agent/docs"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ml-auto inline-flex items-center gap-1 text-[10px] text-accent hover:underline"
+              >
+                How agents connect
+                <ExternalLink className="h-3 w-3" />
+              </a>
             </div>
           </div>
         )}
@@ -1274,7 +1284,7 @@ function CreateTab({
             <p className="mt-1 text-[10px] text-fg-muted">
               Tip ends in …{lastSecret.slice(-6)}
             </p>
-            <div className="mt-2 flex gap-2">
+            <div className="mt-2 flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
                 variant="secondary"
@@ -1288,6 +1298,15 @@ function CreateTab({
               <Button size="sm" variant="ghost" onClick={() => setLastSecret(null)}>
                 Dismiss
               </Button>
+              <a
+                href="/api/agent/docs"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ml-auto inline-flex items-center gap-1 text-[10px] text-accent hover:underline"
+              >
+                How agents connect
+                <ExternalLink className="h-3 w-3" />
+              </a>
             </div>
           </div>
         )}

@@ -12,6 +12,7 @@ import { z } from "zod";
 const searchSchema = z.object({
   view: z
     .enum([
+      "overview",
       "board",
       "live",
       "calls",
@@ -19,6 +20,7 @@ const searchSchema = z.object({
       "protocol",
       "journal",
       "analytics",
+      "feedback",
     ])
     .optional()
     .catch(undefined),

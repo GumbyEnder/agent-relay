@@ -1,0 +1,2 @@
+import type { Edition } from './selection';
+export const MODE_COPY = Object.fromEntries(['A','B','C','D','E','F','G'].map(e=>[e,"Choose a mode. 01 Full lockdown. Everything stays local. Zero data retention compute. 02 Advocate mode. Local bee prices what you're good at. Finds opportunities to sell or trade your expertise/compute. 03 Open mode. Shares skills & compute freely with other BeeZillas. Receives free skills & compute from open BeeZillas."])) as Record<Edition,string>;

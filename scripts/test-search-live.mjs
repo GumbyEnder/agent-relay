@@ -83,6 +83,7 @@ async function boot(extraEnv) {
     try {
       const parsed = JSON.parse(readFileSync(join(dataDir, "runtime.json"), "utf8"));
       if (parsed?.port) rt = parsed;
+    // eslint-disable-next-line no-empty
     } catch {}
     if (!rt) await sleep(500);
   }

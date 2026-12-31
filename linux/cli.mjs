@@ -332,6 +332,7 @@ async function passwordLine(prompt) {
         else if (["return", "enter"].includes(key.name)) resolve(value.join(""));
         else if (key.name === "backspace") value.pop();
         else if (key.ctrl && key.name === "u") value = [];
+        // eslint-disable-next-line no-control-regex
         else if (text && !key.ctrl && !key.meta && !/[\x00-\x1f\x7f]/.test(text)) {
           value.push(...text);
           if (value.length > 256) reject(new Error("Use at most 256 characters for your password."));
@@ -512,7 +513,9 @@ async function backup(file, includeSecrets) {
       throw err;
     } finally {
       try { await control("start"); } catch (err) {
+        // eslint-disable-next-line no-unsafe-finally
         if (failure) throw new Error(failure.message + " " + err.message);
+        // eslint-disable-next-line no-unsafe-finally
         throw new Error(err.message + " The backup is at " + name + ".");
       }
     }
@@ -523,6 +526,7 @@ async function backup(file, includeSecrets) {
       try {
         const current = lstatSync(name);
         if (stat.dev === current.dev && stat.ino === current.ino) rmSync(name);
+      // eslint-disable-next-line no-unsafe-finally
       } catch (err) { if (err.code !== "ENOENT") throw err; }
     }
     // If stop itself fails, the archive is untouched and no start was issued.

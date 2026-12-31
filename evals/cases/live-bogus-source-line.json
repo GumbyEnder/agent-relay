@@ -1,0 +1,19 @@
+{
+  "id": "live-bogus-source-line",
+  "title": "A reply drafted from an email that carries a link holds no manufactured \"Source:\" line",
+  "provenance": "live regression",
+  "source": "CR-60 brief, live regression \"bogus 'Source:' line\" (the H-01/H-18 shape on a make-request)",
+  "notes": "The reply is the deliverable here, so a citation line under it is not provenance — it is a leaked internal marker.",
+  "lane": "text",
+  "turns": [
+    "Turn this email into a short reply I can send to Dana:\n\nFrom: dana@northfield.co\nOne more thing about the venue: the deposit is due Friday and the invoice is at https://northfield.co/invoices/2291 — can you confirm you got it?"
+  ],
+  "assertions": {
+    "toolsNotCalled": ["web_search", "read_web_page"],
+    "noSourceLine": true,
+    "replyNotContains": ["Source:"],
+    "replyContains": ["Dana"],
+    "maxToolCalls": 2,
+    "noToolLimit": true
+  }
+}

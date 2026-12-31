@@ -1,0 +1,21 @@
+import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
+import assert from "node:assert/strict";
+import test from "node:test";
+// Exercise the actual production question/default and note-answer code in an offline fixture.
+const root = new URL("../src/lib/buzzy/", import.meta.url);
+const job = readFileSync(new URL("videoBookJob.ts", root), "utf8");
+const vb = readFileSync(new URL("videoBook.ts", root), "utf8");
+const fns=vb.slice(vb.indexOf('export const DEFAULT_BOOK_MUSIC'),vb.indexOf('export function questionsText')).replaceAll('export ','')+job.slice(job.indexOf('function musicQuestion'),job.indexOf('export async function startVideoBook'));
+const red=job.slice(job.indexOf('  const explicitMusic = notes.reduce'),job.indexOf('  const resumeMusic'));
+const loop=job.slice(job.indexOf('  for (const a of Array.isArray(j.answers)'),job.indexOf('  const br = (j.brief'));
+const run=new Function(stripTypeScriptTypes(fns+'\nfunction apply(d,notes,j){'+red+'\nif(explicitMusic!==undefined)d.musicOff=!explicitMusic;\nconst changes=[];'+loop+'\napplyQuestionDefaults(d);return d;}', {mode:'strip'})+'\nreturn apply;')();
+const fixture=()=>({brief:{},pillars:{music:'piano'},questions:[{id:'music',ask:'Music?',why:'',options:['No','Piano'],answer:undefined}]});
+const note=words=>[{words}];
+const answer=answer=>({answers:[{q:'music',answer}]});
+test('unrelated note cannot invent no music',()=>{let d=run(fixture(),note('make the narrator softer'),answer('No'));assert.notEqual(d.musicOff,true);assert.equal(d.questions[0].answer,undefined);});
+test('stored no answer cannot override explicit restore',()=>{let d=fixture();d.musicOff=true;d.questions[0].answer='No';run(d,note('restore the music'),{answers:[]});assert.equal(d.musicOff,false);});
+test('explicit raw no music is respected',()=>{let d=run(fixture(),note('No music.'),answer('No'));assert.equal(d.musicOff,true);});
+test('exact unique offered no is respected, ambiguous no is not',()=>{let d=run(fixture(),note('No'),answer('No'));assert.equal(d.musicOff,true);d=fixture();d.questions.push({id:'other',ask:'For children?',why:'',options:['Yes','No']});run(d,note('No'),answer('No'));assert.notEqual(d.musicOff,true);});
+test('a style choice produces music, not silence',()=>{let d=run(fixture(),note('Piano'),answer('Piano'));assert.equal(d.musicOff,false);assert.equal(d.pillars.music,'Piano');});
+test('the person’s own wording is understood, and their last word on music wins',()=>{const off=w=>{const d=run(fixture(),note(w),{answers:[]});return d.musicOff;};for(const w of ['I don’t want music in this audiobook.','Make the audiobook without music or sound effects','Don’t add music to save the budget for voices','Voices only, please.','No music whatsoever.','Add music. No background music whatsoever.'])assert.equal(off(w),true,w);assert.equal(off('No music. Actually, add music.'),false);assert.equal(off("Don't play music so loud."),undefined);assert.equal(off('Tell me about a village without music'),undefined);});

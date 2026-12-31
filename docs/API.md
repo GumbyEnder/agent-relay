@@ -120,6 +120,38 @@ Creates a human call; column → `needs_human`.
 
 Column → `review`; agent freed.
 
+### `POST /missions/:id/lane`
+
+Mission-lane write (P3). The four lanes are `open | evidence | closed |
+blocked-evidence` (DB: `blocked_evidence`).
+
+```json
+{
+  "lane": "evidence",
+  "evidence_type": "file",
+  "evidence_ref": "file:src/auth/cookies.ts",
+  "check_result": "pass"
+}
+```
+
+* The actor kind is decided **server-side**: a signed-in operator session is
+  `human`, an agent/global key is `agent`. A body field can never claim to be a
+  human.
+* `enforce_active = ar_projects.lanes_enforce AND LANES_ENFORCE` (env). When it
+  is true the write is refused with HTTP 422 `{ code: "lane_violation",
+  violations: [{ rule_code, detail }] }` if the resulting row would breach one of
+  the eight rule codes (`lane_missing`, `lane_ambiguous`, `closed_no_authority`,
+  `closed_no_evidence`, `pass_no_ref`, `blocked_no_reason`,
+  `column_lane_mismatch`, `no_lane_history`).
+* Humans are exempt — their transitions are accepted and recorded in
+  `ar_mission_lane_history` (`actor_kind='human'`), except the two rules the
+  database cannot represent (`closed` needs `check_result=pass` + `evidence_ref`;
+  `blocked_evidence` needs `evidence_missing`).
+* `closed` is Shane-only: an agent gets `closed_no_authority`.
+* Every accepted write appends an `ar_mission_lane_history` row and an event.
+
+`GET /lane-gate?project_id=<id>` reports the same rule codes read-only.
+
 ### `POST /v1`
 
 Action bus matching `PROTOCOL.md`:
@@ -142,6 +174,58 @@ Action bus matching `PROTOCOL.md`:
 | POST | `/calls/:id/reply` | `{ reply }` |
 | GET | `/export` | — |
 | POST | `/reset` | — (restore seed demo) |
+
+## Quotas
+
+Two counters protect the deployment. Both are counted in the database, so the
+ceiling is the same on every instance and does not reset on a deploy.
+
+| Allowance | Default | Env var | Window |
+|---|---|---|---|
+| Ingest writes per API key | 500 | `AGENT_INGEST_PER_KEY_DAY` | UTC day, rolls at 00:00 |
+| All keyed requests, deployment-wide | 600 | `AGENT_REQUESTS_PER_MIN` | one minute |
+
+A *write* is any non-`GET`/`HEAD` call with a key (create, claim, heartbeat,
+escalate, deliver, move, `POST /v1`). Reads only count against the deployment
+window — a poller can keep polling after its write allowance is spent. A
+same-origin browser session is not counted at all: it is already gated by a
+human login.
+
+Set either var to `0` to disable that counter. A non-numeric value falls back to
+the default rather than to zero, so a typo cannot silently remove the ceiling.
+
+**Refusal** — HTTP `429`, with a `Retry-After` in seconds:
+
+```json
+{
+  "ok": false,
+  "error": "This API key has used its 500 writes for today (UTC). Reads still work; writes resume at 2026-12-02T00:00:00.000Z.",
+  "code": "quota_exceeded",
+  "scope": "key",
+  "limit": 500,
+  "used": 501,
+  "retryAfterSec": 40412
+}
+```
+
+`scope` is `key` (this key's daily ingest allowance) or `global` (the
+deployment's per-minute window) — a client should not retry a key refusal inside
+the same day. Refused requests are still counted, so a client that keeps hammering
+stays refused instead of oscillating around the limit. Headers:
+`retry-after`, `x-ratelimit-limit`, `x-ratelimit-remaining`.
+
+**Knowing your allowance before you hit it** — `GET /api/agent/me` returns the
+counters your key is spending, from the same rows the gate charges:
+
+```json
+{
+  "ok": true,
+  "quota": {
+    "perKey": { "used": 12, "limit": 500, "resetsInSec": 40412 },
+    "global": { "used": 31, "limit": 600, "resetsInSec": 42 }
+  }
+}
+```
 
 ## curl examples
 

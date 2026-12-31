@@ -2,7 +2,8 @@
  * Durable board store (Postgres via DATABASE_URL, else PGLite).
  * All agent API + UI paths share this single source of truth.
  */
-import { getSql, type Sql } from "./db";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { getSql as getBaseSql, type Sql } from "./db";
 import {
   DEFAULT_PROJECT_ID,
   SEED_AGENTS,
@@ -28,6 +29,7 @@ import type {
   Project,
 } from "./types";
 import { uid } from "./utils";
+import { countByColumn, laneCounts } from "./live-counts";
 import type { BoardData, EngineResult } from "./board-engine";
 import * as engine from "./board-engine";
 import {
@@ -45,11 +47,34 @@ import {
 import { historyToCsv, historyToJson } from "./audit-export";
 import { buildReplyWebhookPayload, dispatchReplyWebhook } from "./reply-webhook";
 import { resolveProjectRef } from "./project-ref";
+import {
+  applyLaneWrite,
+  describeViolations,
+  laneEnforceActive,
+  laneWriteViolations,
+  violationsForActor,
+  type LaneActorKind,
+} from "./lane-rules";
 
 const globalRef = globalThis as typeof globalThis & {
   __arBoardReady__?: Promise<void>;
-  __arBoardChain__?: Promise<unknown>;
+  /**
+   * #226: the process-wide write chain, keyed by the lock constant. It is a Map
+   * with one live key (`GLOBAL_LOCK`) only because a keyed per-board variant was
+   * built, measured and rejected: the lock is effectively global (see withLock).
+   * The win in this change is the write diff, not the lock.
+   */
+  __arBoardChains__?: Map<string, Promise<unknown>>;
 };
+
+// A compound board operation must use the caller's transaction for EVERY board
+// read/write, including helpers reached through the facade. Other requests keep
+// using the base connection and wait on the normal board lock.
+const boardTransaction = new AsyncLocalStorage<Sql>();
+function getSql(): Promise<Sql> {
+  const tx = boardTransaction.getStore();
+  return tx ? Promise.resolve(tx) : getBaseSql();
+}
 
 function ts(n: number | null | undefined): Date | null {
   if (n == null) return null;
@@ -120,8 +145,23 @@ function rowMissionUsage(raw: unknown): Mission["usage"] {
         : u.pricing_source != null
           ? String(u.pricing_source)
           : undefined,
-    raw: u,
+    // The stored blob is the agent's self-reported usage envelope. Individual
+    // missions carry up to ~90 KB of raw provider/tool chains, and the board
+    // snapshot returns every mission — 136 missions of raw was 11 MB of a
+    // 12.6 MB /api/agent/admin response. Keep the envelope only when it is
+    // small; the typed fields above are what every surface reads.
+    raw: rawUsageWithinBudget(u),
   };
+}
+
+/** Raw usage envelope, but only when it is small enough to ship per-mission. */
+const RAW_USAGE_BUDGET = 2048;
+function rawUsageWithinBudget(u: Record<string, unknown>): Record<string, unknown> | undefined {
+  try {
+    return JSON.stringify(u).length <= RAW_USAGE_BUDGET ? u : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function rowMission(r: Record<string, unknown>): Mission {
@@ -265,11 +305,6 @@ async function loadBoard(sql: Sql, projectId?: string | null): Promise<BoardData
             and (
               ba.agent_id is not null
               or k.agent_id is not null
-              -- Legacy real agents with no board membership yet still surface
-              -- until they are keyed/registered onto a board.
-              or not exists (
-                select 1 from ar_board_agents any_ba where any_ba.agent_id = a.id
-              )
             )
           order by a.name asc
         `
@@ -306,6 +341,85 @@ async function loadBoard(sql: Sql, projectId?: string | null): Promise<BoardData
     events: events.map((r) => rowEvent(r as Record<string, unknown>)),
     calls: calls.map((r) => rowCall(r as Record<string, unknown>)),
   };
+}
+
+/**
+ * Missions, events, calls and history for many boards in one round trip.
+ * `projectIds` is the caller's allow-list (already ids). Nothing outside that
+ * list is selected: a null project_id only comes back when its mission is on
+ * one of these boards.
+ */
+async function loadScopedBoards(sql: Sql, projectIds: string[]): Promise<{
+  missions: Mission[];
+  events: MissionEvent[];
+  calls: HumanCall[];
+  history: MissionHistoryEntry[];
+}> {
+  if (projectIds.length === 0) {
+    return { missions: [], events: [], calls: [], history: [] };
+  }
+  const [missionRows, eventRows, callRows, historyRows] = await Promise.all([
+    sql.query(
+      `select * from ar_missions
+        where project_id = any($1::text[])
+        order by updated_at desc`,
+      [projectIds],
+    ),
+    sql.query(
+      `select * from ar_events
+        where project_id = any($1::text[])
+           or mission_id in (
+             select id from ar_missions where project_id = any($1::text[])
+           )
+        order by at desc
+        limit 2000`,
+      [projectIds],
+    ),
+    sql.query(
+      `select * from ar_calls
+        where project_id = any($1::text[])
+           or mission_id in (
+             select id from ar_missions where project_id = any($1::text[])
+           )
+        order by created_at desc`,
+      [projectIds],
+    ),
+    sql.query(
+      `select * from ar_mission_history
+        where project_id = any($1::text[])
+           or mission_id in (
+             select id from ar_missions where project_id = any($1::text[])
+           )
+        order by at desc
+        limit 150`,
+      [projectIds],
+    ),
+  ]);
+  const allow = new Set(projectIds);
+  const missions = missionRows
+    .map((r) => rowMission(r))
+    .filter((m) => allow.has(m.projectId));
+  const mid = new Set(missions.map((m) => m.id));
+  const events = eventRows
+    .map((r) => rowEvent(r))
+    .filter(
+      (e) =>
+        (e.projectId != null && allow.has(e.projectId)) ||
+        (e.missionId != null && mid.has(e.missionId)),
+    );
+  const calls = callRows
+    .map((r) => rowCall(r))
+    .filter(
+      (c) =>
+        (c.projectId != null && allow.has(c.projectId)) || mid.has(c.missionId),
+    );
+  const history = historyRows
+    .map((r) => rowHistory(r))
+    .filter(
+      (h) =>
+        (h.projectId != null && allow.has(h.projectId)) || mid.has(h.missionId),
+    );
+  return { missions, events, calls, history };
 }
 
 async function insertAgent(sql: Sql, a: Agent) {
@@ -481,18 +595,70 @@ function historyEntry(opts: {
   };
 }
 
-/** Diff boards and write full snapshot + any new history rows. */
+/**
+ * Write only the rows the engine changed (#226).
+ *
+ * The engine works on a snapshot, so an untouched mission comes back
+ * byte-identical and re-upserting it is pure cost. This used to write **every**
+ * mission on every mutation: at 1.2k missions a single heartbeat re-upserted
+ * 1,212 rows (12 ms at 38 missions, 230 ms at 1,212 — measured, see
+ * scripts/bench-board-write-path.ts). Now the write is proportional to what the
+ * turn actually touched.
+ *
+ * Nothing is deleted here: the old behaviour did not delete either (a removed
+ * mission was left in place; demo reset truncates the tables outright), so the
+ * diff does not change deletion semantics — it only stops rewriting rows that
+ * are already correct.
+ */
+function sameRow(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  // Key order must not decide whether a row is rewritten: the loader builds rows
+  // from SQL columns and the engine builds them from its own objects, so two
+  // equal rows can stringify differently. `undefined` is normalised away for the
+  // same reason — it means "column absent", not "different value".
+  const canon = (v: unknown): string =>
+    JSON.stringify(v, (_k, val) => {
+      if (val && typeof val === "object" && !Array.isArray(val)) {
+        return Object.fromEntries(Object.entries(val as Record<string, unknown>)
+          .filter(([, x]) => x !== undefined)
+          .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)));
+      }
+      return val;
+    });
+  return canon(a) === canon(b);
+}
+
 async function persistBoard(
   sql: Sql,
+  before: BoardData,
   next: BoardData,
   history: MissionHistoryEntry[] = [],
 ) {
-  for (const a of next.agents) await insertAgent(sql, a);
-  for (const m of next.missions) await insertMission(sql, m);
-  // Soft-delete removed missions? For demo reset we truncate first.
-  for (const c of next.calls) await insertCall(sql, c);
-  // Only insert newest events (first 50) that might be new
-  for (const e of next.events.slice(0, 30)) await insertEvent(sql, e);
+  const beforeAgents = new Map(before.agents.map((a) => [a.id, a]));
+  for (const a of next.agents) {
+    const old = beforeAgents.get(a.id);
+    if (old && sameRow(old, a)) continue;
+    await insertAgent(sql, a);
+  }
+  const beforeMissions = new Map(before.missions.map((m) => [m.id, m]));
+  for (const m of next.missions) {
+    const old = beforeMissions.get(m.id);
+    if (old && sameRow(old, m)) continue;
+    await insertMission(sql, m);
+  }
+  const beforeCalls = new Map(before.calls.map((c) => [c.id, c]));
+  for (const c of next.calls) {
+    const old = beforeCalls.get(c.id);
+    if (old && sameRow(old, c)) continue;
+    await insertCall(sql, c);
+  }
+  // Events are append-only and keyed by id; only the new ones are inserted.
+  const beforeEvents = new Set(before.events.map((e) => e.id));
+  for (const e of next.events) {
+    if (beforeEvents.has(e.id)) continue;
+    await insertEvent(sql, e);
+  }
   for (const h of history) await insertHistory(sql, h);
 }
 
@@ -567,21 +733,49 @@ export async function ensureBoardReady(): Promise<void> {
   await globalRef.__arBoardReady__;
 }
 
+/**
+ * Serialize a write (#226).
+ *
+ * One chain for the whole process, as before. A keyed version (`board:<pid>`
+ * for comment/heartbeat/escalate) was built, measured and **rejected**: the
+ * verbs are not actually per-board. `heartbeatMission` writes the claiming
+ * agent's `lastHeartbeat`, `status` and `currentMissionId` — global rows — so
+ * two boards' heartbeats for the same agent must not run concurrently, and
+ * `escalateMission` also writes the global `calls` table. The key also had to
+ * be resolved by a lock-free SELECT, which can be stale if the mission moves
+ * board between the read and the load. Keying it bought nothing measurable
+ * (6.0 vs 5.9 ms; 6.3 vs 6.6 ms under a 6x30 storm) and would have traded a
+ * real lost-update bug for that nothing. The speed-up in this change is the
+ * write diff, not the lock.
+ *
+ * Keys are per process, like the chain they replaced: two instances still rely
+ * on the database for cross-instance serialisation, exactly as before.
+ */
+const GLOBAL_LOCK = "all";
+
 async function withLock<T>(fn: () => Promise<T>): Promise<T> {
-  // Serialize via a promise chain that always advances (even on throw).
-  const prev = globalRef.__arBoardChain__ ?? Promise.resolve();
+  // The transaction already owns the process lock; queuing a nested board call
+  // behind it would deadlock. Its SQL is scoped to that same transaction below.
+  if (boardTransaction.getStore()) return fn();
+  const chains = (globalRef.__arBoardChains__ ??= new Map());
+  const key = GLOBAL_LOCK;
+  const prev = chains.get(key) ?? Promise.resolve();
   let release!: () => void;
   const done = new Promise<void>((r) => {
     release = r;
   });
   // Next waiter waits on our "done", not a separate gate that can deadlock.
-  globalRef.__arBoardChain__ = prev.then(() => done);
+  const next = prev.then(() => done);
+  chains.set(key, next);
   await prev.catch(() => undefined);
   try {
     await ensureBoardReady();
     return await fn();
   } finally {
     release();
+    // If nothing queued behind us, drop the entry: otherwise the map holds a
+    // dead promise for the life of the process.
+    if (chains.get(key) === next) chains.delete(key);
   }
 }
 
@@ -672,16 +866,242 @@ async function applyEngine<T>(
       // keep
     }
     const hist = collectHistory(before, result.board, { ...actor, kind: actorKind }, note);
-    await persistBoard(sql, result.board, hist);
+    await persistBoard(sql, before, result.board, hist);
     return result;
   });
 }
 
+/**
+ * P3 lane write path — the only place a lane changes.
+ *
+ * Reads the mission plus its board's `lanes_enforce`, evaluates the resulting
+ * row against the eight rule codes (src/lib/lane-rules.ts), refuses with 422
+ * when enforcement is active for this board, and writes lane + history + event
+ * in one transaction either way (a recorded transition is never a lie).
+ */
+async function laneTargetRow(sql: Sql, missionId: string) {
+  const rows = await sql`
+    select m.id, m.project_id, m.column_id, m.lane, m.lane_authority,
+           m.evidence_type, m.evidence_ref, m.check_result, m.evidence_missing, m.title,
+           coalesce(p.lanes_enforce, false) as lanes_enforce
+      from ar_missions m
+      left join ar_projects p on p.id = m.project_id
+     where m.id = ${missionId}
+     limit 1
+  `;
+  return rows[0] as Record<string, unknown> | undefined;
+}
+
+function laneRowOf(row: Record<string, unknown>) {
+  return {
+    lane: (row.lane as string | null) ?? null,
+    column_id: String(row.column_id ?? ""),
+    lane_authority: (row.lane_authority as string | null) ?? null,
+    evidence_type: (row.evidence_type as string | null) ?? null,
+    evidence_ref: (row.evidence_ref as string | null) ?? null,
+    check_result: (row.check_result as string | null) ?? null,
+    evidence_missing: (row.evidence_missing as string | null) ?? null,
+  };
+}
+
+/** One lane write. Never touches column_id — columns stay the work axis. */
+async function writeLane(
+  sql: Sql,
+  row: Record<string, unknown>,
+  input: Parameters<typeof applyLaneWrite>[1],
+  actor: { id: string; kind: import("./lane-rules").LaneActorKind; name?: string },
+  opts?: { note?: string; event_kind?: string },
+) {
+  const missionId = String(row.id);
+  const current = laneRowOf(row);
+  const next = applyLaneWrite(current, input, actor);
+  const violations = laneWriteViolations({ current, next, actorKind: actor.kind });
+  // Humans are exempt from enforcement (recorded, not rejected): a human
+  // transition that would breach a rule is written and disclosed. Only the
+  // rules the database itself cannot represent still bind them, because those
+  // would be a 500 instead of a recorded transition.
+  const blocking = violationsForActor(violations, actor.kind);
+  const exempt = actor.kind === "human";
+  const enforceActive = laneEnforceActive(row.lanes_enforce as boolean, process.env);
+
+  if (blocking.length > 0 && enforceActive && !exempt) {
+    return {
+      ok: false as const,
+      status: 422,
+      error: `lane_violation: ${describeViolations(blocking)}`,
+      code: "lane_violation",
+      data: {
+        enforce_active: true,
+        lane: current.lane,
+        requested_lane: next.lane,
+        violations: blocking,
+      },
+    };
+  }
+  // A human write that the CHECK constraints cannot represent is refused with
+  // the same 422 shape rather than surfacing a Postgres error.
+  if (blocking.length > 0 && exempt) {
+    return {
+      ok: false as const,
+      status: 422,
+      error: `lane_violation: ${describeViolations(blocking)}`,
+      code: "lane_violation",
+      data: {
+        enforce_active: enforceActive,
+        lane: current.lane,
+        requested_lane: next.lane,
+        violations: blocking,
+        actor_kind: actor.kind,
+      },
+    };
+  }
+
+  const laneChanged = current.lane !== next.lane;
+  await sql`
+    update ar_missions set
+      lane = ${next.lane},
+      lane_authority = ${next.lane_authority},
+      lane_changed_at = now(),
+      lane_changed_by = ${`${actor.kind}:${actor.id}`},
+      evidence_type = ${next.evidence_type},
+      evidence_ref = ${next.evidence_ref},
+      check_result = ${next.check_result},
+      check_output = ${next.check_output ?? null},
+      evidence_missing = ${next.evidence_missing},
+      updated_at = ${ts(Date.now())}
+    where id = ${missionId}
+  `;
+
+  if (laneChanged) {
+    await sql`
+      insert into ar_mission_lane_history (
+        id, mission_id, project_id, from_lane, to_lane, authority,
+        evidence_type, evidence_ref, check_result, actor_id, actor_kind, note
+      ) values (
+        ${uid("lanehist")}, ${missionId}, ${(row.project_id as string | null) ?? null},
+        ${current.lane}, ${next.lane}, ${next.lane_authority},
+        ${next.evidence_type}, ${next.evidence_ref}, ${next.check_result},
+        ${actor.id}, ${actor.kind},
+        ${
+          opts?.note ??
+          (exempt && violations.length > 0
+            ? `exempt (human): ${violations.map((v) => v.rule_code).join(",")}`
+            : null)
+        }
+      )
+    `;
+  }
+
+  await insertEvent(sql, {
+    id: uid("ev"),
+    missionId,
+    agentId: null,
+    projectId: (row.project_id as string | null) ?? null,
+    kind: "note",
+    message: laneChanged
+      ? `Lane ${current.lane ?? "null"} → ${next.lane} (${actor.kind}:${actor.id})`
+      : `Lane write ${next.lane} (${actor.kind}:${actor.id})`,
+    at: Date.now(),
+    meta: {
+      lane_from: String(current.lane),
+      lane_to: String(next.lane),
+      actor_kind: actor.kind,
+      actor_id: actor.id,
+      enforce_active: String(enforceActive),
+      violations: String(violations.map((v) => v.rule_code).join(",")),
+    },
+  });
+
+  return {
+    ok: true as const,
+    data: {
+      mission_id: missionId,
+      lane: next.lane,
+      lane_authority: next.lane_authority,
+      evidence_type: next.evidence_type,
+      evidence_ref: next.evidence_ref,
+      check_result: next.check_result,
+      evidence_missing: next.evidence_missing,
+      lane_changed: laneChanged,
+      enforce_active: enforceActive,
+      recorded: laneChanged,
+      discarded_violations: enforceActive ? [] : violations,
+      exempt_violations: exempt && enforceActive ? violations : [],
+    },
+  };
+}
+
+/**
+ * `→ done` coercion (plan §5): a mission that lands in done without an
+ * evidence/closed lane would report `column_lane_mismatch`. Coerce it to
+ * evidence/unverified with a history row and an event — never to `closed`.
+ * Only runs when enforcement is active for that board; a no-op otherwise.
+ */
+async function coerceDoneLane(
+  missionId: string,
+  actor: { id: string; kind: import("./lane-rules").LaneActorKind; name?: string },
+) {
+  return withLock(async () => {
+    const sql = await getSql();
+    const row = await laneTargetRow(sql, missionId);
+    if (!row) return { ok: false as const, code: "mission_not_found" };
+    const current = laneRowOf(row);
+    if (current.column_id !== "done") return { ok: true as const, coerced: false };
+    if (current.lane === "evidence" || current.lane === "closed") {
+      return { ok: true as const, coerced: false };
+    }
+    if (!laneEnforceActive(row.lanes_enforce as boolean, process.env)) {
+      return { ok: true as const, coerced: false };
+    }
+    const result = await writeLane(
+      sql,
+      row,
+      { lane: "evidence", evidence_type: "none", check_result: "unverified" },
+      { id: actor.id, kind: "system", name: actor.name },
+      { note: `coerced →done from lane ${current.lane ?? "null"}` },
+    );
+    return { ok: true as const, coerced: result.ok };
+  });
+}
+
 export const durableBoard = {
+  /** Atomically persist board changes together with the caller's related rows. */
+  transaction: <T>(sql: Sql, fn: (tx: Sql) => Promise<T>): Promise<T> =>
+    withLock(async () => {
+      const current = boardTransaction.getStore();
+      if (current) return fn(current);
+      if (!sql.transaction) throw new Error("This SQL client does not support board transactions");
+      // Acquire the process lock BEFORE opening the transaction: PGlite queues
+      // outside queries until commit, so the opposite order can deadlock.
+      return sql.transaction((tx) => boardTransaction.run(tx, () => fn(tx)));
+    }),
+
+  /** Keep delivery/cost rows stable until the enclosing board transaction commits. */
+  lockMissions: async (missionIds: string[]): Promise<void> => {
+    const tx = boardTransaction.getStore();
+    if (!tx) throw new Error("Mission locks require a board transaction");
+    const ids = [...new Set(missionIds.filter(Boolean))];
+    if (!ids.length) return;
+    // The process queue cannot stop another server's delivery. Row locks also
+    // block its mission UPDATE, and a delivery that won the lock is visible to
+    // the caller's subsequent reads. Sort so overlapping sets lock consistently.
+    await tx.query(
+      "SELECT id FROM ar_missions WHERE id = ANY($1::text[]) ORDER BY id FOR UPDATE",
+      [ids],
+    );
+  },
+
   snapshot: (projectId?: string | null) =>
     withLock(async () => {
       const sql = await getSql();
       return loadBoard(sql, projectId);
+    }),
+
+  /** One locked read of every board in an allow-list. Ids only; caller resolved slugs. */
+  snapshotAllowed: (projectIds: string[]) =>
+    withLock(async () => {
+      const sql = await getSql();
+      return loadScopedBoards(sql, projectIds);
     }),
 
   /**
@@ -717,6 +1137,9 @@ export const durableBoard = {
         where agent_id is not null
       `) as Array<Record<string, unknown>>;
 
+      // Board ids only. ar_board_agents.project_id and ar_api_keys.project_id
+      // reference ar_projects.id, so a slug is resolved once on the request
+      // (lookupProjectId) rather than by reading every project on each poll.
       const byAgent = new Map<string, string[]>();
       for (const m of memberships) {
         const aid = String(m.agent_id);
@@ -979,6 +1402,27 @@ export const durableBoard = {
       };
     }),
 
+  /**
+   * First-run probe: does this user own any live board?
+   *
+   * One indexed row (`ar_projects_owner_idx`, migrations/0006). Deliberately not
+   * listProjects(): that path upserts every SEED_PROJECTS row under the store
+   * lock, which is a write on a page-load read, and it is unbounded.
+   */
+  userOwnsAnyBoard: (userId: string) =>
+    withLock(async () => {
+      const sql = await getSql();
+      const owner = userId.trim();
+      if (!owner) return false;
+      const rows = await sql`
+        select 1 from ar_projects
+        where owner_user_id = ${owner}
+          and archived_at is null
+        limit 1
+      `;
+      return rows.length > 0;
+    }),
+
   listProjects: (opts?: {
     ownerUserId?: string | null;
     includeShared?: boolean;
@@ -1198,8 +1642,8 @@ export const durableBoard = {
       );
       const missionCounts = (await sql`
         select project_id, count(*)::int as n,
-          count(*) filter (where column = 'running')::int as running,
-          count(*) filter (where column = 'ready')::int as ready
+          count(*) filter (where column_id = 'running')::int as running,
+          count(*) filter (where column_id = 'ready')::int as ready
         from ar_missions
         group by project_id
       `) as Array<Record<string, unknown>>;
@@ -1587,10 +2031,10 @@ export const durableBoard = {
           p.owner_user_id as owner_id,
           count(distinct p.id)::int as boards,
           count(m.id)::int as missions,
-          count(*) filter (where m.column = 'done')::int as done,
-          count(*) filter (where m.column = 'running')::int as running,
-          count(*) filter (where m.column = 'ready')::int as ready,
-          count(*) filter (where m.column = 'needs_human')::int as needs_human,
+          count(*) filter (where m.column_id = 'done')::int as done,
+          count(*) filter (where m.column_id = 'running')::int as running,
+          count(*) filter (where m.column_id = 'ready')::int as ready,
+          count(*) filter (where m.column_id = 'needs_human')::int as needs_human,
           max(m.updated_at) as last_mission_at
         from ar_projects p
         left join ar_missions m
@@ -1645,10 +2089,10 @@ export const durableBoard = {
       const totals = (await sql`
         select
           count(*)::int as missions,
-          count(*) filter (where column = 'done')::int as done,
-          count(*) filter (where column = 'running')::int as running,
-          count(*) filter (where column = 'ready')::int as ready,
-          count(*) filter (where column = 'needs_human')::int as needs_human
+          count(*) filter (where column_id = 'done')::int as done,
+          count(*) filter (where column_id = 'running')::int as running,
+          count(*) filter (where column_id = 'ready')::int as ready,
+          count(*) filter (where column_id = 'needs_human')::int as needs_human
         from ar_missions
         where updated_at >= ${sinceTs}
       `) as Array<Record<string, unknown>>;
@@ -1771,18 +2215,84 @@ export const durableBoard = {
         }
         projectId = resolved;
       }
-      // Lazy sweep: auto-release claims with no heartbeat for >6h on running
+      // Lazy sweep: demote claims with no heartbeat clock for >6h on running
       // missions (configurable via STALE_CLAIM_RELEASE_HOURS; 0 disables).
-      // Prevents the dead-key dead-end that stranded missions for 14 months.
+      //
+      // It DEMOTES to inbox — it must never "release in place". The old version
+      // only nulled claimed_by/claimed_at and left column_id='running' and
+      // last_heartbeat intact, which stranded 22 missions for 14 months: the
+      // classifier saw a stale heartbeat instead of an unowned card, and
+      // nothing ever moved the card where a human or agent would see it.
+      //
+      // The clock is greatest(lastHeartbeat, claimed_at, updated_at) — the same
+      // shape as effectiveHeartbeatAt(), plus updated_at. updated_at is NOT NULL
+      // and touchMission bumps it on *every* mutation (claim, heartbeat, move,
+      // comment, unclaim), so it is the one clock a human gesture also sets:
+      // an operator dragging an old card into Running, or replying to a call
+      // that returns one, keeps its 6h instead of being snapped back to Inbox on
+      // the next poll. `sustained` cards are exempt (see DEFAULT_STALE_POLICY).
+      //
+      // There is deliberately NO `claimed_by is not null` filter. Unclaim is a
+      // published verb (/api/agent/missions/{id}/unclaim) and it leaves the card
+      // on running with claimed_by null (board-engine.ts) — i.e. it manufactures
+      // exactly the orphan this sweep exists to clear. Filtering on the owner
+      // made that dead end reachable from a supported endpoint.
       const staleHours = Number(process.env.STALE_CLAIM_RELEASE_HOURS ?? "6");
       if (staleHours > 0) {
-        const cutoff = new Date(Date.now() - staleHours * 3600_000);
+        const now = Date.now();
+        const cutoff = new Date(now - staleHours * 3600_000);
         await sql`
-          update ar_missions
-          set claimed_by = null, claimed_at = null, updated_at = ${ts(Date.now())}
-          where column_id = 'running'
-            and claimed_by is not null
-            and (last_heartbeat is null or last_heartbeat < ${cutoff})
+          with stranded as (
+            select id, project_id, last_heartbeat, claimed_at, updated_at
+              from ar_missions
+             where column_id = 'running'
+               -- tags is NOT NULL DEFAULT '[]', but a malformed legacy value must
+               -- not 500 the poll: treat a non-array as "no tags" (i.e. sweepable)
+               and not exists (
+                     select 1 from jsonb_array_elements_text(
+                       case when jsonb_typeof(tags) = 'array' then tags else '[]'::jsonb end
+                     ) t
+                      where lower(t) = 'sustained'
+                   )
+               and greatest(last_heartbeat, claimed_at, updated_at) < ${cutoff}
+          ), moved as (
+            update ar_missions m
+               set column_id = 'inbox',
+                   claimed_by = null,
+                   claimed_at = null,
+                   last_heartbeat = null,
+                   updated_at = ${ts(now)}
+              from stranded s
+             where m.id = s.id
+               -- Re-check against the row actually being written. The CTE reads
+               -- the statement's snapshot, but a concurrent heartbeat/claim makes
+               -- the UPDATE re-read the row, and a join on id alone would demote
+               -- a card an agent woke up on in the same window.
+               and m.column_id = 'running'
+               and greatest(m.last_heartbeat, m.claimed_at, m.updated_at) < ${cutoff}
+            returning m.id, m.project_id, s.last_heartbeat, s.claimed_at, s.updated_at
+          ), hist as (
+            insert into ar_mission_history (
+              id, mission_id, project_id, actor_id, actor_name, actor_kind,
+              from_column, to_column, at, note, meta
+            )
+            select 'hist_sweep_' || md5(id || ':' || to_char(now(), 'YYYYMMDDHH24MISSUS')),
+                   id, project_id, null, 'stale-claim-sweep', 'system',
+                   'running', 'inbox', ${ts(now)},
+                   'released-by-stale-sweep',
+                   jsonb_build_object('lastHeartbeat', last_heartbeat, 'claimedAt', claimed_at, 'updatedAt', updated_at)
+              from moved
+            on conflict (id) do nothing
+            returning id
+          )
+          insert into ar_events (id, mission_id, agent_id, project_id, kind, message, at, meta)
+          select 'ev_sweep_' || md5(id || ':' || to_char(now(), 'YYYYMMDDHH24MISSUS')),
+                 id, null, project_id, 'mission_released',
+                 ${`Stale claim released — back to inbox after no heartbeat for ${staleHours}h`},
+                 ${ts(now)},
+                 jsonb_build_object('sweep', 'stale-claim')
+            from moved
+          on conflict (id) do nothing
         `;
       }
       const board = await loadBoard(sql, projectId ?? null);
@@ -1801,7 +2311,7 @@ export const durableBoard = {
         name: result.data.agent.name,
         kind: "agent",
       }, "claim");
-      await persistBoard(sql, result.board, hist);
+      await persistBoard(sql, before, result.board, hist);
       const m = result.board.missions.find((x) => x.id === missionId);
       if (m?.projectId) {
         await ensureBoardAgent(sql, m.projectId, result.data.agent.id);
@@ -1822,10 +2332,20 @@ export const durableBoard = {
     ),
 
   comment: (missionId: string, agent: string, note: string) =>
-    applyEngine((b) => engine.commentMission(b, missionId, agent, note), agent, "agent", note),
+    applyEngine(
+      (b) => engine.commentMission(b, missionId, agent, note),
+      agent,
+      "agent",
+      note,
+    ),
 
   heartbeat: (missionId: string, agent: string, note?: string) =>
-    applyEngine((b) => engine.heartbeatMission(b, missionId, agent, note), agent, "agent", note),
+    applyEngine(
+      (b) => engine.heartbeatMission(b, missionId, agent, note),
+      agent,
+      "agent",
+      note,
+    ),
 
   escalate: (missionId: string, agent: string, question: string) =>
     applyEngine(
@@ -1964,6 +2484,22 @@ export const durableBoard = {
   ) =>
     withLock(async () => {
       const sql = await getSql();
+      const rawProject = input.projectId?.trim();
+      let projectId: string | null = null;
+      if (rawProject) {
+        // Resolve before any write. An unknown id or slug used to skip
+        // membership and still return success, so the agent looked registered
+        // and then counted as zero on every board.
+        projectId = await lookupProjectId(sql, rawProject);
+        if (!projectId) {
+          return {
+            ok: false as const,
+            status: 404,
+            error: `Unknown board "${rawProject}"`,
+            code: "not_found",
+          };
+        }
+      }
       // Full agent list for uniqueness check
       const board = await loadBoard(sql, null);
       const result = engine.registerAgent(board, input);
@@ -1973,11 +2509,8 @@ export const durableBoard = {
         name: input.name,
         kind: "operator",
       }, "register agent");
-      await persistBoard(sql, result.board, hist);
-      const projectId = input.projectId?.trim();
-      if (projectId) {
-        await ensureBoardAgent(sql, projectId, result.data.agent.id);
-      }
+      await persistBoard(sql, board, result.board, hist);
+      if (projectId) await ensureBoardAgent(sql, projectId, result.data.agent.id);
       return result;
     }),
 
@@ -2001,12 +2534,122 @@ export const durableBoard = {
         name: "operator",
         kind: "operator",
       }, "update agent");
-      await persistBoard(sql, result.board, hist);
+      await persistBoard(sql, board, result.board, hist);
       return result;
     }),
 
-  moveMission: (missionId: string, column: MissionColumn, actor = "operator") =>
-    applyEngine(
+  /**
+   * POST /missions/:id/lane — the P3 write path.
+   * `actor` is resolved server-side (session → human, agent key → agent); it is
+   * never read from the request body.
+   */
+  setMissionLane: (
+    missionId: string,
+    input: {
+      lane: string;
+      lane_authority?: string | null;
+      evidence_type?: string | null;
+      evidence_ref?: string | null;
+      check_result?: string | null;
+      check_output?: string | null;
+      evidence_missing?: string | null;
+      note?: string;
+    },
+    actor: { id: string; kind: LaneActorKind; name?: string },
+  ) =>
+    withLock(async () => {
+      const sql = await getSql();
+      const row = await laneTargetRow(sql, missionId);
+      if (!row) {
+        return {
+          ok: false as const,
+          status: 404,
+          error: "mission not found",
+          code: "mission_not_found",
+        };
+      }
+      return writeLane(
+        sql,
+        row,
+        {
+          lane: input.lane,
+          lane_authority: input.lane_authority,
+          evidence_type: input.evidence_type,
+          evidence_ref: input.evidence_ref,
+          check_result: input.check_result,
+          check_output: input.check_output,
+          evidence_missing: input.evidence_missing,
+        },
+        actor,
+        { note: input.note },
+      );
+    }),
+
+  moveMission: async (
+    missionId: string,
+    column: MissionColumn,
+    actor = "operator",
+    actorKind: LaneActorKind = "human",
+  ) => {
+    // Running requires a claim: an unclaimed mission in Running breaks the
+    // claim/heartbeat model and hides work that no one owns.
+    if (column === "running") {
+      const sql = await getSql();
+      const rows = (await sql`select claimed_by from ar_missions where id = ${missionId} limit 1`) as Array<{ claimed_by: unknown }>;
+      const claimedBy = rows[0]?.claimed_by != null ? String(rows[0].claimed_by) : null;
+      if (!claimedBy) {
+        return {
+          ok: false as const,
+          status: 422,
+          error: "Cannot move to Running without a claim; claim the mission first",
+          code: "unclaimed_running",
+          data: { mission_id: missionId },
+        } as unknown as EngineResult<{ mission: ReturnType<typeof engine.missionSummary> }>;
+      }
+    }
+    // P3 pre-check — a move may not create a lane violation on an enforced
+    // board. Evaluated on the row this move would produce, before the engine
+    // runs, so a bad agent move is a 422 instead of a board that reads dirty
+    // afterwards. Humans are exempt (server-side principal) and instead get
+    // the transition recorded; `→ done` is coerced below, never closed.
+    if (actorKind !== "human" || column === "done") {
+      const verdict = await withLock(async () => {
+        const sql = await getSql();
+        const row = await laneTargetRow(sql, missionId);
+        if (!row) return { ok: true as const };
+        if (!laneEnforceActive(row.lanes_enforce as boolean, process.env)) {
+          return { ok: true as const };
+        }
+        const current = laneRowOf(row);
+        // `→ done` without an evidence/closed lane is the coercion case, not a
+        // rejection: coerceDoneLane stamps evidence/unverified after the move.
+        if (column === "done" && current.lane !== "evidence" && current.lane !== "closed") {
+          return { ok: true as const };
+        }
+        const violations = laneWriteViolations({
+          current,
+          next: { ...current, column_id: column },
+          actorKind,
+        });
+        if (violations.length === 0 || actorKind === "human") return { ok: true as const };
+        return {
+          ok: false as const,
+          status: 422,
+          error: `lane_violation: ${describeViolations(violations)}`,
+          code: "lane_violation",
+          data: {
+            enforce_active: true,
+            lane: current.lane,
+            requested_column: column,
+            violations,
+          },
+        };
+      });
+      if (!verdict.ok) {
+        return verdict as unknown as EngineResult<{ mission: ReturnType<typeof engine.missionSummary> }>;
+      }
+    }
+    const result = await applyEngine(
       (b) => {
         const mission = b.missions.find((m) => m.id === missionId);
         if (!mission) {
@@ -2042,9 +2685,20 @@ export const durableBoard = {
         return { ok: true, board, data: { mission: engine.missionSummary(updated) } };
       },
       actor,
-      "operator",
+      actorKind === "human" ? "operator" : "agent",
       `move → ${column}`,
-    ),
+    );
+    // P3: done requires an evidence/closed lane. Coerce (never close) when this
+    // board is enforced; a coercion failure must not undo the move.
+    if (result.ok && column === "done") {
+      try {
+        await coerceDoneLane(missionId, { id: actor, kind: actorKind, name: actor });
+      } catch (e) {
+        console.error("[lane] done-coercion failed", missionId, e);
+      }
+    }
+    return result;
+  },
 
   createMission: (input: {
     title: string;
@@ -2148,53 +2802,121 @@ export const durableBoard = {
     opts?: { allowedProjectIds?: string[] | null },
   ) => {
     const allBoards = !projectId || projectId === "all";
-    const board = await durableBoard.snapshot(allBoards ? null : projectId);
-    let history = await durableBoard.recentHistory(150, allBoards ? null : projectId);
-    let missions = board.missions;
-    let events = board.events;
-    let calls = board.calls;
     // Tenancy: null/undefined allowedProjectIds = unrestricted (open mode / admin-all).
     // [] = signed-in user with zero readable boards — MUST return empty, not all data.
-    // Non-empty = filter to those project ids only.
+    // Non-empty = those project ids only, for a single board and for all boards.
     // BUG (2026-08-05): `allowed && allowed.length > 0` failed open on [] and leaked
     // every private board to new operators (e.g. re-registered gumbyender@gmail.com).
+    // A later gap: the allow-list was applied only when scope was "all", so asking
+    // for one board outside the list still returned that board's missions, and the
+    // agent count was the caller's whole fleet rather than the selected board.
     const allowed = opts?.allowedProjectIds;
-    if (allBoards && allowed != null) {
-      if (allowed.length === 0) {
-        missions = [];
-        events = [];
-        calls = [];
-        history = [];
-      } else {
-        const allow = new Set(allowed);
-        missions = missions.filter((m) => allow.has(m.projectId));
-        const mid = new Set(missions.map((m) => m.id));
-        events = events.filter(
-          (e) =>
-            (e.projectId != null && allow.has(e.projectId)) ||
-            (e.missionId != null && mid.has(e.missionId)),
-        );
-        calls = calls.filter(
-          (c) =>
-            (c.projectId && allow.has(c.projectId)) || mid.has(c.missionId),
-        );
-        history = history.filter(
-          (h) =>
-            (h.projectId && allow.has(h.projectId)) ||
-            mid.has(h.missionId),
-        );
-      }
+    // A slug is resolved once, with `where id = $ref or slug = $ref`, before
+    // the allow-list (which stores ids) is consulted. An unknown ref is empty,
+    // not a scan of every board.
+    let resolvedId: string | null = null;
+    if (!allBoards && projectId) {
+      resolvedId = await durableBoard.resolveProjectId(projectId);
     }
-    let agents = board.agents;
+    const scope = allBoards ? ("all" as const) : ("board" as const);
+    const empty = () => {
+      const byColumn: Record<string, number> = {};
+      return {
+        serverTime: Date.now(),
+        agents: [] as Agent[],
+        missions: [] as Mission[],
+        events: [] as MissionEvent[],
+        calls: [] as HumanCall[],
+        history: [] as MissionHistoryEntry[],
+        stats: {
+          missions: 0,
+          agents: 0,
+          openCalls: 0,
+          events: 0,
+          history: 0,
+          byColumn,
+          lanes: laneCounts(byColumn),
+          scope,
+        },
+      };
+    };
+    if (allBoards && allowed != null && allowed.length === 0) return empty();
+    if (!allBoards && (!resolvedId || (allowed != null && !allowed.includes(resolvedId)))) {
+      return empty();
+    }
+
+    let missions: Mission[] = [];
+    let events: MissionEvent[] = [];
+    let calls: HumanCall[] = [];
+    let history: MissionHistoryEntry[] = [];
+    // Signed-in allow-list: one query per table, scoped to those ids.
+    // Open mode (allowed null) keeps the single unscoped snapshot.
     if (allowed != null) {
-      const fleet = await durableBoard.listFleetAgents(allowed);
-      const allow = new Set(allowed);
-      agents = fleet.filter((a) => (a.boardIds ?? []).some((id) => allow.has(id)));
+      const ids = allBoards ? allowed : [resolvedId!];
+      const packed = await durableBoard.snapshotAllowed(ids);
+      missions = packed.missions;
+      events = packed.events;
+      calls = packed.calls;
+      history = packed.history;
+    } else {
+      const board = await durableBoard.snapshot(allBoards ? null : resolvedId);
+      missions = board.missions;
+      events = board.events;
+      calls = board.calls;
+      history = await durableBoard.recentHistory(150, allBoards ? null : resolvedId);
     }
-    const byColumn: Record<string, number> = {};
-    for (const m of missions) {
-      byColumn[m.column] = (byColumn[m.column] ?? 0) + 1;
+
+    if (allowed != null) {
+      // One board stays that board. The allow-list only decides whether the
+      // caller may open it; it must not pull their other boards into the count.
+      const scopeIds = allBoards ? allowed : [resolvedId!];
+      const allow = new Set(scopeIds);
+      missions = missions.filter((m) => allow.has(m.projectId));
+      const mid = new Set(missions.map((m) => m.id));
+      events = events.filter(
+        (e) =>
+          (e.projectId != null && allow.has(e.projectId)) ||
+          (e.missionId != null && mid.has(e.missionId)),
+      );
+      calls = calls.filter(
+        (c) => (c.projectId && allow.has(c.projectId)) || mid.has(c.missionId),
+      );
+      history = history.filter(
+        (h) => (h.projectId && allow.has(h.projectId)) || mid.has(h.missionId),
+      );
     }
+    const seenEvents = new Set<string>();
+    events = events.filter((e) => {
+      if (seenEvents.has(e.id)) return false;
+      seenEvents.add(e.id);
+      return true;
+    });
+    const seenCalls = new Set<string>();
+    calls = calls.filter((c) => {
+      if (seenCalls.has(c.id)) return false;
+      seenCalls.add(c.id);
+      return true;
+    });
+
+    const missionIds = new Set(missions.map((m) => m.id));
+    // One board → agents on that board only. All boards → agents on the allow-list
+    // (or the whole fleet in open mode). Never another tenant, never the other board.
+    let agentBoardIds: string[] | null = null;
+    if (!allBoards && resolvedId) {
+      agentBoardIds = [resolvedId];
+    } else if (allowed != null) {
+      agentBoardIds = allowed;
+    }
+    const fleet = await durableBoard.listFleetAgents(allowed ?? null);
+    const idSet = agentBoardIds ? new Set(agentBoardIds) : null;
+    const agents = fleet.filter((a) => {
+      if (a.isDemo) return false;
+      if (!idSet) return true;
+      if ((a.boardIds ?? []).some((id) => idSet.has(id))) return true;
+      return Boolean(a.currentMissionId && missionIds.has(a.currentMissionId));
+    });
+
+    const byColumn = countByColumn(missions);
     return {
       serverTime: Date.now(),
       agents,
@@ -2209,7 +2931,8 @@ export const durableBoard = {
         events: events.length,
         history: history.length,
         byColumn,
-        scope: allBoards ? ("all" as const) : ("board" as const),
+        lanes: laneCounts(byColumn),
+        scope,
       },
     };
   },

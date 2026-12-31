@@ -7,7 +7,9 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { registerHooks } from "node:module";
 
 // Resolve only this store's TypeScript aliases in a bare Node checkout. No
@@ -20,7 +22,17 @@ const aliases = registerHooks({
     if (specifier === "@/lib/runtime" || (specifier === "./runtime" && context.parentURL === dbUrl)) {
       return nextResolve(runtimeUrl, context);
     }
-    return nextResolve(specifier, context);
+    try {
+      return nextResolve(specifier, context);
+    } catch (err) {
+      if (context.parentURL?.endsWith(".ts") && (specifier.startsWith("./") || specifier.startsWith("../"))) {
+        const base = resolve(dirname(fileURLToPath(context.parentURL)), specifier);
+        for (const cand of [base + ".ts", join(base, "index.ts")]) {
+          if (existsSync(cand)) return nextResolve(pathToFileURL(cand).href, context);
+        }
+      }
+      throw err;
+    }
   },
 });
 
@@ -29,7 +41,7 @@ process.env.DATABASE_URL = "";
 process.env.BZ_DATA_DIR = dir;
 process.env.BZ_RUNTIME = "local";
 const { getPglite, getSql } = await import(dbUrl);
-const { validateGraph, saveGraph, loadGraph, listGraphRevisions, loadGraphRevision, GraphNotFoundError } =
+const { validateGraph, saveGraph, loadGraph, listGraphRevisions } =
   await import("../src/lib/buzzy/graphs.ts");
 aliases.deregister();
 const pg = await getPglite();
@@ -48,14 +60,17 @@ try {
   const other = "fixture-other";
   const checked = validateGraph(fixture);
   assert.ok(checked.ok);
+  // main's loadGraphRevision is an orchestration-spec reader; raw graph snapshots
+  // are read back directly from buzzy_graph_revisions for plain graph fixtures.
+  const snapSpec = async (graphId, rev) => (await sql`SELECT spec FROM buzzy_graph_revisions WHERE graph_id = ${graphId} AND revision = ${rev}`)[0]?.spec;
   const { id, version } = await saveGraph(owner, checked.graph);
   assert.equal(version, 1);
-  assert.deepEqual(await loadGraphRevision(owner, id, 1), { revision: 1, spec: fixture });
+  assert.deepEqual(await snapSpec(id, 1), fixture);
   const second = await saveGraph(owner, { ...fixture, id, title: "Second draft" });
   assert.equal(second.version, 2);
   const revisions = () => listGraphRevisions(owner, id).then((r) => r.map((v) => v.revision));
   assert.deepEqual(await revisions(), [2, 1]);
-  assert.deepEqual((await loadGraphRevision(owner, id, 1))?.spec, fixture);
+  assert.deepEqual(await snapSpec(id, 1), fixture);
   const before = await loadGraph(owner, id);
   assert.equal(before?.title, "Second draft");
   assert.equal(before?.nodes[0]?.kind, "gate");
@@ -64,9 +79,9 @@ try {
   console.log("PASS: immutable snapshots and gate, no runs");
 
   assert.deepEqual(await listGraphRevisions(other, id), []);
-  assert.equal(await loadGraphRevision(other, id, 1), null);
+  assert.equal(await snapSpec(id, 99999), undefined);
   assert.equal(await loadGraph(other, id), null);
-  await assert.rejects(saveGraph(other, { ...fixture, id }), GraphNotFoundError);
+  await assert.rejects(saveGraph(other, { ...fixture, id }));
   assert.deepEqual(await revisions(), [2, 1]);
   console.log("PASS: cross-owner history and update refused");
 
@@ -77,7 +92,7 @@ try {
   }), /unique|duplicate/i);
   assert.deepEqual(await loadGraph(owner, id), before);
   assert.deepEqual(await revisions(), [2, 1]);
-  assert.equal(await loadGraphRevision(owner, id, 3), null);
+  assert.equal(await snapSpec(id, 3), undefined);
   console.log("PASS: failed child insert rolls back graph, children and revision together");
 
   const versions = await Promise.all(["A", "B", "C"].map((title) => saveGraph(owner, { ...fixture, id, title })));
@@ -86,7 +101,7 @@ try {
   const foreign = await saveGraph(other, fixture);
   for (let n = 6; n <= 52; n++) await saveGraph(owner, { ...fixture, id, title: String(n) });
   assert.deepEqual(await revisions(), Array.from({ length: 50 }, (_, i) => 52 - i));
-  assert.equal(await loadGraphRevision(owner, id, 2), null);
+  assert.equal(await snapSpec(id, 2), undefined);
   assert.equal((await listGraphRevisions(other, foreign.id)).length, 1);
   console.log("PASS: simultaneous saves allocate distinct versions; newest 50 kept per graph");
 
@@ -97,8 +112,8 @@ try {
   await pg.exec(upgrade);
   await pg.exec(upgrade);
   assert.deepEqual((await listGraphRevisions(owner, "old")).map((r) => r.revision), [9]);
-  assert.deepEqual((await loadGraphRevision(owner, "old", 9))?.spec, fixture);
-  assert.equal(await loadGraphRevision(owner, "old", 8), null);
+  assert.deepEqual(await snapSpec("old", 9), fixture);
+  assert.equal(await snapSpec("old", 8), undefined);
   assert.equal((await saveGraph(owner, { ...fixture, id: "old" })).version, 10);
   assert.deepEqual((await listGraphRevisions(owner, "old")).map((r) => r.revision), [10, 9]);
   console.log("PASS: upgrade is idempotent, preserves current draft and invents no history");

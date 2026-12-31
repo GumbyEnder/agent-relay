@@ -280,6 +280,7 @@ const entry = {
       try {
         const rt = JSON.parse(readFileSync(file, "utf8"));
         if (rt?.port) return rt as { port: number; host: string; token: string };
+      // eslint-disable-next-line no-empty
       } catch {}
       await new Promise((r) => setTimeout(r, 500));
     }

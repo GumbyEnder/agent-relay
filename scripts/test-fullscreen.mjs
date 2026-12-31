@@ -36,7 +36,7 @@ import vm from "node:vm";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MODULE = readFileSync(join(ROOT, "public", "buzzy", "fullscreen.js"), "utf8");
 const PAGES = {
-  // Sketch is the shipped canvas on the desktop line. Other pages below are virtual routes.
+  orchestrate: readFileSync(join(ROOT, "public", "buzzy", "orchestrate.html"), "utf8"),
   sketch: readFileSync(join(ROOT, "public", "buzzy", "sketch.html"), "utf8"),
 };
 const NAV_JS = readFileSync(join(ROOT, "public", "buzzy", "nav.js"), "utf8");
@@ -170,7 +170,7 @@ console.log("full screen logic — public/buzzy/fullscreen.js");
 
 // ── 2. Esc leaves CSS-only full screen ────────────────────────────────────
 {
-  const e = env({ path: "/buzzy/sketch", marked: "sketch", refuseNative: true });
+  const e = env({ path: "/buzzy/orchestrate", marked: "orchestrate", refuseNative: true });
   e.api.enter();
   check("a refused requestFullscreen still fills the window (class on)", e.classes.has("bz-focus"));
   check("a refused requestFullscreen says so honestly (data-bz-fs=css)", e.root.getAttribute("data-bz-fs") === "css", e.root.getAttribute("data-bz-fs"));
@@ -179,7 +179,7 @@ console.log("full screen logic — public/buzzy/fullscreen.js");
   e.doc.fire("keydown", { key: "Escape", preventDefault() {}, stopPropagation() { stopped = true; } });
   check("ESC: leaves", e.classes.has("bz-focus") === false);
   check("ESC: consumed, so the page's own Esc cannot fire underneath", stopped);
-  check("ESC: the choice is cleared", e.store.has(ESPref("sketch")) === false);
+  check("ESC: the choice is cleared", e.store.has(ESPref("orchestrate")) === false);
 }
 
 // ── 3. the browser's own Esc in native full screen ────────────────────────
@@ -201,7 +201,7 @@ console.log("full screen logic — public/buzzy/fullscreen.js");
 
 // ── 4. remembered before the first paint ─────────────────────────────────
 {
-  const e = env({ path: "/buzzy/sketch", marked: "sketch", stored: { [ESPref("sketch")]: "1" }, readyState: "loading" });
+  const e = env({ path: "/buzzy/orchestrate", marked: "orchestrate", stored: { [ESPref("orchestrate")]: "1" }, readyState: "loading" });
   check("RESTORE: the class is on before DOMContentLoaded (no chrome flash)", e.classes.has("bz-focus"));
   check("RESTORE: native full screen is not attempted without a gesture", e.calls.length === 0, String(e.calls));
   // The label can only be painted once the page's own toolbar exists.
@@ -236,6 +236,11 @@ console.log("full screen logic — public/buzzy/fullscreen.js");
   check("HOP: returning to the workspace brings full screen back", e.classes.has("bz-focus"));
 }
 
+// Desktop-line additions (kept from feat/local-runtime): Electron can send Esc
+// while the browser still reports a full-screen element, and the shell's loader
+// re-evaluates fullscreen.js after a direct page load. Both behaviors are tested
+// here against the shared module; the page-HTML wiring checks below stay on
+// main's pages (the merged sketch.html/nav.js are main's).
 // Electron can send Esc while the browser still reports a full-screen element.
 {
   const e = env({ path: "/buzzy/sketch?job=local", marked: "sketch" });
@@ -271,7 +276,7 @@ for (const [name, html] of Object.entries(PAGES)) {
 // The rules MUST live in the sheet nav.js injects: a page's linked stylesheet is
 // rewritten so it cannot reach #bzHead, which turns `html.bz-focus #bzHead` into a
 // selector that never matches (screenshot-proved on the first attempt at this card).
-for (const sel of ["header:has(#bzChrome)", "#bzChromeHead", "#bzHead", "#bzDock", "#bzFeedback", ".bz-totop", "#bzAgents", "#bzPage > footer"]) {
+for (const sel of ["#bzChromeHead", "#bzHead", "#bzDock", "#bzFeedback", ".bz-totop", "#bzAgents", "#bzPage > footer"]) {
   check("nav.js hides " + sel + " in focus mode", NAV_JS.includes("html.bz-focus " + sel));
 }
 check("nav.css does not carry a copy (it would be rewritten into a dead selector)", NAV_CSS.includes("bz-focus") === false);
@@ -293,9 +298,9 @@ check("nav.js locks the page to the window at desktop widths only", NAV_JS.inclu
 check("nav.js lets a phone page grow and scroll in focus mode", NAV_JS.includes("{html.bz-focus{overflow-x:hidden;overflow-x:clip}") && NAV_JS.includes("html.bz-focus body{height:auto;min-height:100svh;overflow:visible;overflow-x:hidden;overflow-x:clip}"));
 check("nav.js does not cap the phone page's height", NAV_JS.includes("html.bz-focus body > #bzPage{height:auto;min-height:100svh;max-height:none;overflow:visible;overflow-x:clip}"));
 check("nav.js clips a phone page sideways without making it a scroller", !/bz-focus body > #bzPage\{[^}]*overflow-x:hidden/.test(NAV_JS));
-check("Sketch: the board listens for the relayout event", PAGES.sketch.includes('window.addEventListener("resize", resize)'));
-check("Sketch: narrow focus mode reserves canvas height", NAV_JS.includes("html.bz-focus") && PAGES.sketch.includes("html.bz-focus #stage { min-height:46svh; }"));
-check("Sketch: the page keeps the Create action", PAGES.sketch.includes('id="create"'));
+// The strip is only a strip if the LIST is the row: #palette was already a flex row,
+// but its cards live in #palList, which stayed a block and stacked them vertically.
+check("orchestrate's phone palette list is a row, not a stack", PAGES.orchestrate.includes("#palList { display: flex"));
 check("nav.js keeps a footer that is a toolbar", NAV_JS.includes("footer:not(:has(button,input,select,textarea))"));
 check("nav.js loads fullscreen.js for a soft hop", /loadFullscreen\(\);\s*\n\s*companyControl/.test(NAV_JS));
 

@@ -38,7 +38,9 @@ import { ensureDbReady, getPglite } from "../db";
 import { emailAndPasswordEnabled } from "./email-password";
 import { GROK_PROVIDERS } from "./providers";
 import { pgliteDialect } from "./pglite-dialect";
-import { sendVerificationMail, sendMagicLinkMail } from "../mailer";
+import { isConsumerHost } from "../product-hosts";
+import { sendVerificationMail, sendMagicLinkMail, sendPasswordChangedMail } from "../mailer";
+import { emailFirst } from "./email-first";
 import {
   GROK_ISSUER_DEFAULT,
   PREVIEW_ALLOWED_HOSTS,
@@ -90,7 +92,19 @@ export const authConfigured =
 // it derives the origin per-request from the (proxied) host, validated against the
 // preview allowlist, which makes the OAuth `redirect_uri` the concrete preview URL
 // the broker's preview client accepts.
-const explicitBaseURL = env("BETTER_AUTH_URL");
+// Hosts allowed to act as the auth origin (dynamic baseURL mode).
+// A single fixed BETTER_AUTH_URL cannot serve two product domains: the OAuth
+// `redirect_uri` and every magic link would point at that one host, so a
+// sign-in started on the other domain returns the browser to the wrong site
+// and its session cookie never lands where the user is. Setting
+// `BETTER_AUTH_ALLOWED_HOSTS=beezilla.net,www.beezilla.net,app.devboards.ai`
+// switches Better Auth to its dynamic baseURL mode — the origin is derived per
+// request from the (proxied) Host header and validated against this list.
+const allowedHostsEnv = (env("BETTER_AUTH_ALLOWED_HOSTS") ?? "")
+  .split(",")
+  .map((h) => h.trim().toLowerCase())
+  .filter(Boolean);
+const explicitBaseURL = allowedHostsEnv.length ? undefined : env("BETTER_AUTH_URL");
 // Explicit `string[]` (not a readonly tuple) — Better Auth's DynamicBaseURLConfig
 // requires a mutable `allowedHosts: string[]`.
 const previewAllowedHosts: string[] = [...PREVIEW_ALLOWED_HOSTS];
@@ -107,11 +121,15 @@ const LOCAL_DEV_ORIGINS: string[] = [
 ];
 const baseURL = explicitBaseURL ?? {
   // Include loopback hosts so dynamic baseURL resolves for local email/password
-  // (not only the preview wildcard).
-  allowedHosts: [...previewAllowedHosts, "localhost", "127.0.0.1", "[::1]"],
+  // (not only the preview wildcard), plus every configured product domain.
+  allowedHosts: [...allowedHostsEnv, ...previewAllowedHosts, "localhost", "127.0.0.1", "[::1]"],
   // `auto` → trust both http:// and https:// expansions of allowedHosts
   // (preview is https; local dev is http).
-  protocol: "auto" as const,
+  // With an explicit product-host list we force https: the request reaches the
+  // container over plain HTTP behind Railway's proxy, and `auto` derives
+  // `http://` from that — which produced `http://app.devboards.ai/...` as the
+  // OAuth redirect_uri and broke sign-in. Local dev never sets the list.
+  protocol: (allowedHostsEnv.length ? "https" : "auto") as "https" | "auto",
   fallback: "http://localhost:8090",
 };
 
@@ -135,6 +153,9 @@ const extraTrusted = (env("BETTER_AUTH_TRUSTED_ORIGINS") ?? "")
   .filter(Boolean);
 const trustedOrigins: string[] = [
   ...(explicitBaseURL ? [explicitBaseURL] : []),
+  // Every configured product domain is a first-class origin, so a credentialed
+  // POST from beezilla.net is not rejected as "Invalid origin".
+  ...allowedHostsEnv.flatMap((host) => [`https://${host}`, `http://${host}`]),
   ...railwayOrigins,
   ...extraTrusted,
   ...LOCAL_DEV_ORIGINS,
@@ -245,11 +266,20 @@ export const auth = betterAuth({
     },
   },
 
-  // Cache the session in the short-lived signed `session_data` cookie so reads
-  // (incl. the client's `/get-session`) skip the DB — this shrinks the "loading"
-  // window and reduces auth flicker. See the `auth` skill for the full
-  // flicker-prevention guidance (gate on `isPending`; SSR the session).
-  session: { cookieCache: { enabled: true, maxAge: 300 } },
+  // Check the DB on every session read, including the client's `/get-session`.
+  // A signed session_data cache outlives a revoked DB session, letting another
+  // device keep access after a password change. Disabled cache also clears old
+  // cache cookies on their next request. See the BZ027 session decision.
+  //
+  // Stay signed in for good: every visit (at most once a day) pushes the
+  // session and its cookie another 400 days out — the longest a browser keeps
+  // a cookie. Only signing out, or a password reset on another device, ends it.
+  // Shared engine: this applies to Dev Boards sign-ins too.
+  session: {
+    expiresIn: 60 * 60 * 24 * 400,
+    updateAge: 60 * 60 * 24,
+    cookieCache: { enabled: false },
+  },
 
   // Traditional human auth: register → verify email → sign in.
   ...(emailAndPasswordEnabled
@@ -265,21 +295,44 @@ export const auth = betterAuth({
           // Traditional: verify first, then explicit sign-in on /login.
           autoSignInAfterVerification: false,
           expiresIn: 60 * 60,
-          sendVerificationEmail: async ({ user, url }) => {
-            // Always land on /login after verify (never raw JSON from /api/auth/verify-email).
+          sendVerificationEmail: async ({ user, url }, request) => {
+            // Never land on raw JSON from /api/auth/verify-email. The landing
+            // page follows the host: beezilla.net is the BeeZilla product and
+            // has its own sign-in page, everything else is the Dev Boards app.
             let finalUrl = url;
+            let mailHost = "";
             try {
               const u = new URL(url);
-              u.searchParams.set("callbackURL", "/login?verified=1");
+              // Prefer the proxy's own host header: `new URL(request.url)` behind
+              // Railway carries the internal host, and the brand of the email is
+              // decided by the host the browser actually used.
+              mailHost = requestedHost(request ? request.headers : null) || new URL(request?.url ?? url).hostname;
+              u.searchParams.set(
+                "callbackURL",
+                isConsumerHost(mailHost) ? "/buzzy/login?verified=1" : "/login?verified=1",
+              );
               finalUrl = u.toString();
             } catch {
               /* keep original url */
             }
-            await sendVerificationMail({
-              to: user.email,
-              name: user.name,
-              url: finalUrl,
-            });
+            // The account exists before this mail is attempted. A mail provider
+            // that is slow or down must not turn a successful sign-up into a
+            // hung request (the UI's "Creating…" for a minute) — and it must not
+            // fail the sign-up either, because the user would then retry and be
+            // told the address is taken. Log and continue; the resend route and
+            // the sign-in page can recover.
+            try {
+              await sendVerificationMail({
+                to: user.email,
+                name: user.name,
+                url: finalUrl,
+                host: mailHost,
+              });
+            } catch (err) {
+              console.error(
+                `[auth] verification mail failed for ${user.email}: ${(err as Error)?.message ?? err}`,
+              );
+            }
           },
         },
       }
@@ -309,9 +362,22 @@ export const auth = betterAuth({
     // email/password enabled. 15-minute single-use tokens.
     magicLink({
       expiresIn: 60 * 15,
-      sendMagicLink: async ({ email, url }) => {
-        await sendMagicLinkMail({ to: email, url });
+      // Brand the link by the host the browser used (BeeZilla vs Dev Boards):
+      // on the email-first page this mail is also the sign-up email.
+      sendMagicLink: async ({ email, url }, ctx) => {
+        await sendMagicLinkMail({
+          to: email,
+          url,
+          host: requestedHost(ctx?.request?.headers ?? ctx?.headers ?? null),
+        });
       },
+    }),
+
+    // Email-first "Sign in / Register" page: email lookup, set a password after
+    // a link sign-in, and forgot-password (link → new password). See ./email-first.
+    emailFirst({
+      onPasswordReplaced: (user, headers) =>
+        sendPasswordChangedMail({ to: user.email, name: user.name, host: requestedHost(headers) }),
     }),
 
     // One genericOAuth provider per upstream (when auth is on), all federating
@@ -338,6 +404,40 @@ export function readSessionToken(): string | null {
 
 const VERIFY_EMAIL_OK = "/login?verified=1";
 const VERIFY_EMAIL_FAIL = "/login?verified=0";
+const VERIFY_EMAIL_OK_BZ = "/buzzy/login?verified=1";
+const VERIFY_EMAIL_FAIL_BZ = "/buzzy/login?verified=0";
+
+/** Host the browser used, honouring Railway's proxy headers. */
+function requestedHost(headers: Headers | null | undefined): string {
+  if (!headers) return "";
+  const raw = headers.get("x-forwarded-host") ?? headers.get("host") ?? "";
+  return String(raw).split(",")[0].trim().toLowerCase().replace(/:\d+$/, "");
+}
+
+/**
+ * Public origin for a redirect. `new URL(req.url).origin` behind Railway is
+ * `http://…` because TLS terminates at the proxy, so every redirect used to be
+ * an http URL that cost a browser an extra upgrade round-trip (measured: the
+ * verify link took >20s to land on a phone). Build it from the forwarded
+ * protocol + host instead.
+ */
+function requestOrigin(req: Request): string {
+  const headers = req.headers;
+  const proto =
+    (headers.get("x-forwarded-proto") ?? "").split(",")[0].trim() ||
+    new URL(req.url).protocol.replace(":", "") ||
+    "https";
+  const host = requestedHost(headers);
+  if (host) return `${proto}://${host}`;
+  return new URL(req.url).origin;
+}
+
+/** A callbackURL we are willing to follow: same-origin, absolute path only. */
+function safeCallback(raw: string | null): string | null {
+  if (!raw) return null;
+  if (raw.charAt(0) !== "/" || raw.charAt(1) === "/") return null;
+  return raw;
+}
 
 function isVerifyEmailRequest(req: Request): boolean {
   try {
@@ -357,7 +457,10 @@ export async function handleAuthRequest(req: Request): Promise<Response> {
   if (req.method === "GET" && isVerifyEmailRequest(req)) {
     const url = new URL(req.url);
     if (!url.searchParams.get("callbackURL")) {
-      url.searchParams.set("callbackURL", VERIFY_EMAIL_OK);
+      url.searchParams.set(
+        "callbackURL",
+        isConsumerHost(requestedHost(req.headers)) ? VERIFY_EMAIL_OK_BZ : VERIFY_EMAIL_OK,
+      );
       request = new Request(url.toString(), req);
     }
   }
@@ -365,15 +468,31 @@ export async function handleAuthRequest(req: Request): Promise<Response> {
   const res = await auth.handler(request);
   if (!(req.method === "GET" && isVerifyEmailRequest(req))) return res;
 
-  const origin = new URL(req.url).origin;
-  const ok = `${origin}${VERIFY_EMAIL_OK}`;
-  const fail = `${origin}${VERIFY_EMAIL_FAIL}`;
+  const origin = requestOrigin(req);
+  const consumer = isConsumerHost(requestedHost(req.headers));
+  // Follow the callback the email carried (it knows whether this is BeeZilla or
+  // Dev Boards). Ignoring it sent every BeeZilla verification to `/login`, which
+  // the consumer host then bounced to `/buzzy/talk` — the user never saw the
+  // "Email verified" state the link promised.
+  const asked = safeCallback(new URL(req.url).searchParams.get("callbackURL"));
+  const okPath = asked ?? (consumer ? VERIFY_EMAIL_OK_BZ : VERIFY_EMAIL_OK);
+  const failPath = asked
+    ? asked.replace("verified=1", "verified=0")
+    : consumer
+      ? VERIFY_EMAIL_FAIL_BZ
+      : VERIFY_EMAIL_FAIL;
+  const ok = `${origin}${okPath}`;
+  const fail = `${origin}${failPath}`;
   if (res.status >= 300 && res.status < 400) {
     const loc = res.headers.get("location") ?? "";
     if (/[?&]error=/.test(loc)) {
       return copyCookies(res, Response.redirect(fail, 302));
     }
-    return res;
+    // Better Auth may redirect to an intermediate page instead of the
+    // callbackURL. Always go straight to the success/fail path so the
+    // `?verified=1` (or `?verified=0`) query string lands on the login
+    // page where the component reads it and shows the banner.
+    return copyCookies(res, Response.redirect(ok, 302));
   }
   const ct = res.headers.get("content-type") ?? "";
   if (ct.includes("application/json")) {

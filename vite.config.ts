@@ -387,6 +387,19 @@ export default defineConfig(({ command }) => ({
   define: {
     "import.meta.env.VITE_BZ_BRAND": JSON.stringify(process.env.BZ_BRAND ?? ""),
   },
+  build: {
+    // unzipper 0.12.5 (pinned by the override for the Zip Slip alert #206)
+    // lazily requires @aws-sdk/client-s3 in its S3 source branch
+    // (node_modules/unzipper/lib/Open/index.js). exceljs — the only consumer
+    // here — parses in memory (workbook.xlsx.load(buffer), tableRead.ts), so
+    // the branch never runs; but rolldown resolves the require at build time
+    // and fails the whole build when the module is absent (it is a devDep of
+    // unzipper, not of this app). External, like the DB drivers: left as a
+    // runtime require that is never called, never bundled.
+    rolldownOptions: {
+      external: ["@aws-sdk/client-s3"],
+    },
+  },
   plugins: [
     pgliteBootstrapPlugin(),
     // Before tanstackStart so /auth and /api/* never fall through to the SPA.
@@ -412,6 +425,14 @@ export default defineConfig(({ command }) => ({
             // Agent REST + Better Auth on the production Node server
             handlers: [
               {
+                // Host split first: beezilla.net is the consumer product,
+                // app.devboards.ai is the console. Everything below assumes the
+                // request has already been classified.
+                route: "/**",
+                middleware: true,
+                handler: "./src/lib/host-router.nitro.ts",
+              },
+              {
                 route: "/api/agent",
                 handler: "./src/lib/agent-api.nitro.ts",
               },
@@ -428,22 +449,56 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/auth-api.nitro.ts",
               },
               {
-                // What this build can actually do, answered from the same registry
-                // the chat loop uses — ported from web so the desktop can answer
-                // "why can't you …" with a fact instead of a guess.
-                route: "/api/buzzy/capabilities",
-                handler: "./src/lib/buzzy/capabilities.nitro.ts",
+                // Code Monkey's workshop: coding projects, their slices and proof
+                // (src/lib/buzzy/codeMonkey.server.ts).
+                route: "/api/buzzy/code",
+                handler: "./src/lib/buzzy/codeMonkey.nitro.ts",
               },
               {
-                // The canvas's server half: save the board, render an image.
-                route: "/api/buzzy/art",
-                handler: "./src/lib/buzzy/art.nitro.ts",
+                route: "/api/buzzy/code/**",
+                handler: "./src/lib/buzzy/codeMonkey.nitro.ts",
+              },
+              {
+                // What this deployment can actually do, answered from the same
+                // registry the chat loop uses.
+                route: "/api/buzzy/capabilities",
+                handler: "./src/lib/buzzy/capabilities.nitro.ts",
               },
               {
                 // Our inference: the signed-in owner mints a short-lived token
                 // (no shared provider key ever reaches the desktop app).
                 route: "/api/inference-token",
                 handler: "./src/lib/inference-token.nitro.ts",
+              },
+              {
+                route: "/api/device/**",
+                handler: "./src/lib/device-grants.nitro.ts",
+              },
+              {
+                route: "/api/music-token",
+                handler: "./src/lib/music-token.nitro.ts",
+              },
+              {
+                // The inference gateway itself: holds the provider key and spends it
+                // on a token's behalf. Minting without a place to spend the token is
+                // how a desktop "connected" and then 401'd on its first message.
+                route: "/api/inference",
+                handler: "./src/lib/inference-gateway.nitro.ts",
+              },
+              {
+                // OpenAI-shaped clients ALWAYS append `/chat/completions` to the base
+                // URL the mint hands them (buzzy/llm.ts, voice.ts, asr.ts all do
+                // `BASE_URL + "/chat/completions"`). With only the exact route above,
+                // the minted baseUrl produced a 404 on the first message — connect
+                // succeeded, chat died. Same handler, both shapes.
+                route: "/api/inference/**",
+                handler: "./src/lib/inference-gateway.nitro.ts",
+              },
+              {
+                // Our music quota, without our key: a music-scoped token is spent
+                // here so a client never holds BZ_ELEVEN_KEY.
+                route: "/api/inference/music",
+                handler: "./src/lib/music-gateway.nitro.ts",
               },
               {
                 // Our search quota: a short-lived, search-scoped token pointed at our
@@ -459,11 +514,11 @@ export default defineConfig(({ command }) => ({
               },
               {
                 route: "/api/recipes",
-                handler: "./src/lib/recipe-seal/recipes.nitro.ts",
+                handler: "./src/lib/private/recipes.nitro.ts",
               },
               {
                 route: "/api/recipes/**",
-                handler: "./src/lib/recipe-seal/recipes.nitro.ts",
+                handler: "./src/lib/private/recipes.nitro.ts",
               },
               {
                 route: "/api/wallet",
@@ -482,11 +537,103 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/buzzy/chat.nitro.ts",
               },
               {
-                // The music studio: plan, renders and the edit log. Listed before
-                // the catch-all so /api/buzzy/studio reaches studio.nitro.ts, not
-                // chat.nitro.ts.
+                // The music studio: plan, renders and the edit log.
                 route: "/api/buzzy/studio",
                 handler: "./src/lib/buzzy/studio.nitro.ts",
+              },
+              {
+                // Explicit, not only regex-matched inside chat.nitro: the parity
+                // gate reads this table, and a route it cannot see reads as missing.
+                route: "/api/buzzy/projects",
+                handler: "./src/lib/buzzy/chat.nitro.ts",
+              },
+              {
+                // The Idea Board's "More" nodes: trying an API, and the server browser a
+                // person records a job in. Streams, so it has its own handler.
+                route: "/api/buzzy/nodes",
+                handler: "./src/lib/buzzy/boardNodes.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/nodes/**",
+                handler: "./src/lib/buzzy/boardNodes.nitro.ts",
+              },
+              {
+                // The BeeZilla folder on this computer and Show in folder (localFolder.ts, owner
+                // 2026-12-08). Only the app on a computer has one. Before the wildcard.
+                route: "/api/buzzy/folder",
+                handler: "./src/lib/buzzy/localFolder.nitro.ts",
+              },
+              {
+                // Before the wildcard: the canvas needs its own handler.
+                route: "/api/buzzy/art",
+                handler: "./src/lib/buzzy/art.nitro.ts",
+              },
+              {
+                // The Orchestration Store's listing side (#604 / CR-50): open-source
+                // orchestration listings, signed in only, no public door. Before the
+                // wildcards below, like page shares.
+                route: "/api/buzzy/store-listings",
+                handler: "./src/lib/buzzy/storeListings.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/store-listings/**",
+                handler: "./src/lib/buzzy/storeListings.nitro.ts",
+              },
+              {
+                // Sharing a page, only after the person says yes: their own side (preview,
+                // share, turn off) and the one public address, /buzzy/p/<token>. Before
+                // the wildcards below, so the page handler never serves it.
+                route: "/api/buzzy/page-shares",
+                handler: "./src/lib/buzzy/pageShare.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/page-shares/**",
+                handler: "./src/lib/buzzy/pageShare.nitro.ts",
+              },
+              {
+                route: "/buzzy/p/**",
+                handler: "./src/lib/buzzy/pageShare.nitro.ts",
+              },
+              {
+                // Open shares boards with everyone signed in; Advocate looks through them
+                // for the person (openBoards.ts, owner 2026-11-28). Before the wildcard.
+                route: "/api/buzzy/open-boards",
+                handler: "./src/lib/buzzy/openBoards.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/open-boards/**",
+                handler: "./src/lib/buzzy/openBoards.nitro.ts",
+              },
+              {
+                // The cloud comes down to a linked computer by itself; what is made on the
+                // computer goes up only when the person pushes it (cloudSync.ts, owner
+                // 2026-11-30). Before the wildcard.
+                route: "/api/buzzy/sync",
+                handler: "./src/lib/buzzy/cloudSync.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/sync/**",
+                handler: "./src/lib/buzzy/cloudSync.nitro.ts",
+              },
+              {
+                // CR-67 (#745): the person's own usage history and its CSV export. Before
+                // the /api/buzzy/** wildcard, so chat.nitro never sees it.
+                route: "/api/buzzy/usage",
+                handler: "./src/lib/buzzy/usage.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/usage/**",
+                handler: "./src/lib/buzzy/usage.nitro.ts",
+              },
+              {
+                // Video books (videoBookJob.ts): status the board polls, the timeline the player
+                // plays, captions, stop / keep going / add to the budget. Before the wildcard.
+                route: "/api/buzzy/video-books",
+                handler: "./src/lib/buzzy/videoBook.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/video-books/**",
+                handler: "./src/lib/buzzy/videoBook.nitro.ts",
               },
               {
                 route: "/api/buzzy/**",

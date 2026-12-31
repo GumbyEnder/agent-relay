@@ -18,8 +18,8 @@ function bridge(window, log) {
   // Keep the real formatting and truncation through appendFileSync. Substitute
   // only the destination and Electron transport, never the renderer log text.
   const format = logger.match(/export (function logLine\([\s\S]*?\n})/)[1];
-  const wrap = main.match(/const wrap = \(fn\) => async [\s\S]*?\n    };/)[0];
-  const handler = main.match(/ipcMain\.handle\("beezilla:app:log",[\s\S]*?\n    }\)\);/)[0];
+  const wrap = main.match(/const wrap = \(fn\) => async [\s\S]*?\n {4}};/)[0];
+  const handler = main.match(/ipcMain\.handle\("beezilla:app:log",[\s\S]*?\n {4}}\)\);/)[0];
   runInNewContext([format, wrap, handler].join("\n"), {
     ipcMain: { handle: (id, fn) => handlers.set(id, fn) },
     file: "memory:main.log", appendFileSync: (file, line) => log.push(line),

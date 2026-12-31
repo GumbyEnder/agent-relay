@@ -37,6 +37,35 @@ Hostname `admin.*` also forces admin surface if env is missing (dev convenience)
 
 Email/password (and future OAuth) use Better Auth on each host. Prefer signing in on the admin host for admin work. Seed admin: `devboards@devboards.ai` (role admin).
 
+Sessions are **host-scoped** (the cookie carries no `Domain` attribute), so signing in on
+`admin.devboards.ai` does not sign you in on `app.devboards.ai`, and vice versa. That is
+intended; the admin header says "(separate sign-in)" so it does not read as a bug.
+
+### `BETTER_AUTH_URL` must be a complete URL
+
+Better Auth builds every magic-link/OAuth redirect from `BETTER_AUTH_URL`. If the variable is
+empty, or is not a parseable URL, Better Auth falls back to the request host, and links sent by
+email land on `<service>.up.railway.app` instead of the brand host — the operator clicks the
+link, ends up signed in on the Railway domain, and the custom domain then looks "signed in but
+empty". On 2026-11-30 both services carried the literal string `https:...s.ai` (a redacted
+snippet pasted into the variable) and produced exactly that.
+
+Check after any env change, on **both** services:
+
+```bash
+curl -sS -o /dev/null -w '%{redirect_url}\n' \
+  "https://admin.devboards.ai/api/auth/magic-link/verify?token=bogus&callbackURL=%2F"
+# want: https://admin.devboards.ai/?error=INVALID_TOKEN
+# bad:  https://agent-relay-admin-production.up.railway.app/?error=INVALID_TOKEN
+```
+
+## Ship gate
+
+`main` requires the `verify` check (typecheck + build + engine tests + UI probes) and resolved
+conversations, with **0 required approvals** — the repo is worked by one owner, so an approval
+rule only pushed merges through `--admin`, which bypasses CI entirely. CI green is the gate.
+
+
 ## APIs (admin role / `manage_roles`)
 
 - `GET /api/agent/admin/users`
