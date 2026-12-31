@@ -2823,9 +2823,94 @@ const PRESCRIPTIVE_BENCHMARK =
 const GROUP_STATISTIC =
   /\b(?:(?:about|around|roughly|nearly|almost|over|more than)\s+)?\d+(?:\.\d+)?\s*(?:%|per\s?cent)\s+of\s+(?:[a-z][a-z-]*\s+){0,4}(?:businesses|bakeries|shops|restaurants|startups|companies)\b/gi;
 /** The "N% of" head of a group-statistic match — the part a rewrite replaces. */
-const STAT_HEAD = /^(?:(?:about|around|roughly|nearly|almost|over|more than)\s+)?\d+(?:\.\d+)?\s*(?:%|per\s?cent)\s+of\b/;
+const STAT_HEAD = /^(?:(?:about|around|roughly|nearly|almost|over|more than)\s+)?\d+(?:\.\d+)?\s*(?:%|per\s?cent)\s+of\b/i;
 /** The threshold tail of a prescriptive match — removed, " in check" takes its place. */
 const THRESHOLD_TAIL = /\s+(?:below|under|above|over|less than|no more than)\s+\d+(?:\.\d+)?\s*(?:%|per\s?cent)(?![\w])$/i;
+
+/**
+ * Metric-tracking verbs that do NOT collocate with "in check". When a prescriptive
+ * subject crosses a clause boundary into one of these (e.g. "Stay responsive and
+ * track labor below 25%" → "track labor in check"), the rewrite is unnatural and
+ * the candidate is skipped (#20878 item 3, case 3).
+ */
+const TRACKING_VERBS = new Set([
+  "track", "monitor", "measure", "watch", "observe", "record", "log", "review",
+  "assess", "evaluate", "check", "verify", "confirm", "validate", "test",
+  "compare", "analyze", "analyse", "study", "examine", "inspect", "audit",
+]);
+
+/** Conjunctions that can introduce a new clause within a subject capture. */
+const CLAUSE_CONJUNCTIONS = new Set(["and", "or", "but", "nor", "yet"]);
+
+/**
+ * Returns true when the prescriptive subject (verb + captured words) contains a
+ * coordinating conjunction followed by a metric-tracking verb, indicating the
+ * subject crossed a clause boundary into a non-prescriptive instruction.
+ */
+function hasTrackingClause(subjectPart: string): boolean {
+  const words = subjectPart.toLowerCase().split(/\s+/);
+  for (let i = 0; i < words.length - 1; i++) {
+    if (CLAUSE_CONJUNCTIONS.has(words[i]!) && TRACKING_VERBS.has(words[i + 1]!)) return true;
+  }
+  return false;
+}
+
+/**
+ * Prepositions that can dangle at the end of a subject capture before a
+ * threshold ("Keep waste TO under 5%" → "Keep waste in check"). "for" is
+ * deliberately absent: it is the tail of the prescriptive verb "aim for", so
+ * stripping it would turn "Aim for margins above 15%" into "Aim in check".
+ */
+const TRAILING_PREP = /\s+(?:to|of|at|in|on|with|by|from)$/i;
+
+/** Matches a trailing " of <object>" (1-6 words, digits allowed) after a percentage. */
+const OF_TAIL_RE = /^\s+of\s+((?:[a-z0-9][\w-]*)(?:\s+[a-z0-9][\w-]*){0,5})/i;
+
+/** Words that stop the "of" tail extension — conjunctions and relative pronouns. */
+const OF_TAIL_STOP = new Set([
+  "and", "or", "but", "nor", "yet", "so", "that", "which", "who", "whom",
+  "whose", "because", "since", "while", "when", "where",
+]);
+
+/** The result of analyzing the text after a prescriptive percentage for an "of" tail. */
+interface OfTailResult {
+  /** The span end: extended past a clean " of <object>" tail, or unchanged. */
+  end: number;
+  /** True when an " of …" tail exists but runs into a new clause. Rewriting
+   *  would leave "in check of …" dangling, so the candidate must be skipped
+   *  rather than rewritten into broken grammar (#20878 item 3, case 1). */
+  skip: boolean;
+}
+
+/**
+ * Analyzes the text directly after a prescriptive percentage for a trailing
+ * " of <object>" complement ("under 20% of monthly sales"). A clean tail is
+ * consumed by the rewrite span so the result is "Keep your inventory in
+ * check." and never "…in check of monthly sales." A tail that contains a
+ * conjunction or relative pronoun runs into another clause; a tail the word
+ * pattern cannot capture at all ("of $500", "of —the stores") or one that
+ * runs past the capture window leaves a fragment either way. In all three
+ * cases the caller must skip the candidate rather than rewrite into broken
+ * grammar — the guard's rule is that it never emits "in check of …"
+ * (#20878 item 3, case 1).
+ */
+function analyzeOfTail(sentence: string, end: number): OfTailResult {
+  const afterMatch = sentence.slice(end);
+  const m = afterMatch.match(OF_TAIL_RE);
+  if (!m) {
+    // No capturable tail. But an uncapturable " of …" (digits/punctuation-led
+    // object) would still dangle after "in check", so skip those too.
+    return { end, skip: /^\s+of\b/i.test(afterMatch) };
+  }
+  const words = m[1]!.toLowerCase().split(/\s+/);
+  if (words.some((w: string) => OF_TAIL_STOP.has(w))) return { end, skip: true };
+  // The capture window is bounded; if another word (or a cut percentage sign)
+  // follows it, the tail is longer than the span and consuming it would leave
+  // a fragment behind.
+  const remainder = afterMatch.slice(m[0].length);
+  if (/^\s*[a-z0-9%]/i.test(remainder)) return { end, skip: true };
+  return { end: end + m[0].length, skip: false };
+}
 
 /**
  * One percentage candidate: the exact span a rewrite replaces, the natural
@@ -2854,7 +2939,24 @@ function collectPercentCandidates(sentence: string): PercentCandidate[] {
     // under 20%", "keep costs under 20% off") marks the figure as an offer,
     // never a benchmark (review #20846 defect 2).
     if (DISCOUNT_WORD.test(m[0]) || DISCOUNT_WORD.test(sentence.slice(end, end + 12))) continue;
-    out.push({ start: m.index!, end, replacement: `${m[0].replace(THRESHOLD_TAIL, "")} in check`, phrase: m[0] });
+    // #20878 item 3, case 3: when the prescriptive subject crosses a clause
+    // boundary into a metric-tracking verb ("Stay responsive and track labor
+    // below 25%"), the rewrite would produce unnatural wording ("track labor
+    // in check" — you keep things in check, you don't track things in check).
+    // Skip the candidate; the original sentence is natural English.
+    if (hasTrackingClause(m[0])) continue;
+    // #20878 item 3, case 1: extend the span to consume a trailing
+    // " of <object>" ("Keep your inventory under 20% of monthly sales." →
+    // "Keep your inventory in check.") so the rewrite never leaves
+    // "in check of ..." dangling. A tail that runs into another clause is
+    // skipped rather than half-consumed.
+    const tail = analyzeOfTail(sentence, end);
+    if (tail.skip) continue;
+    // #20878 item 3, case 2: strip a trailing preposition from the subject
+    // ("Keep waste to under 5%" → "Keep waste in check", never
+    // "Keep waste to in check").
+    const base = m[0].replace(THRESHOLD_TAIL, "").replace(TRAILING_PREP, "");
+    out.push({ start: m.index!, end: tail.end, replacement: `${base} in check`, phrase: m[0] });
   }
   for (const m of sentence.matchAll(GROUP_STATISTIC)) {
     const head = STAT_HEAD.exec(m[0]);

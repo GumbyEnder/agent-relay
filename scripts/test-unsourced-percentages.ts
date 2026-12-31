@@ -208,4 +208,88 @@ const BAKERY_ASK = "Find the three most common reasons small bakeries fail and g
   check(once === "  - Keep prime cost in check.   A share of small bakeries fail.", `stat + indent rewrite (got ${JSON.stringify(once)})`);
 }
 
+// 11. Review #20878 item 3: GROUP_STATISTIC is case-insensitive, so the
+//     statistic head must be too — capitalized approximations ("About 60% of
+//     …") were skipped while lower-case ones rewrote. The capitalized forms
+//     now produce exactly the previous head's output, remainder verbatim.
+{
+  const about = settleUnsourcedPercentages("About 60% of small bakeries close within five years.", { ownerText: BAKERY_ASK });
+  check(about === "A share of small bakeries close within five years.", `capitalized About stat (got ${JSON.stringify(about)})`);
+  const around = settleUnsourcedPercentages("Around 60% of restaurants fail.", { ownerText: "restaurant tips" });
+  check(around === "A share of restaurants fail.", `capitalized Around stat (got ${JSON.stringify(around)})`);
+  const nearly = settleUnsourcedPercentages("Nearly 40% of businesses close.", { ownerText: "tips" });
+  check(nearly === "A share of businesses close.", `capitalized Nearly stat (got ${JSON.stringify(nearly)})`);
+  // The lower-case control behaves identically — same replacement, same shape.
+  const lower = settleUnsourcedPercentages("about 60% of small bakeries close within five years.", { ownerText: BAKERY_ASK });
+  check(lower === "A share of small bakeries close within five years.", `lower-case control stat (got ${JSON.stringify(lower)})`);
+  // Mid-sentence lower-case keeps the lower-case replacement (casing logic intact).
+  const mid = settleUnsourcedPercentages("The report says about 60% of shops fail within a year.", { ownerText: "tips" });
+  check(mid === "The report says a share of shops fail within a year.", `mid-sentence lower-case stat (got ${JSON.stringify(mid)})`);
+  // A grounded capitalized stat is preserved byte-for-byte.
+  const grounded = settleUnsourcedPercentages("About 60% of small bakeries close within five years.", {
+    evidenceText: "Industry report: about 60% of small bakeries close within five years.",
+  });
+  check(grounded === "About 60% of small bakeries close within five years.", `grounded capitalized stat kept (got ${JSON.stringify(grounded)})`);
+  check(settleUnsourcedPercentages(about, { ownerText: BAKERY_ASK }) === about, "capitalized stat idempotent");
+}
+
+// 12. Review #20878 item 3: three broken rewrites in the prescriptive path.
+//     (1) a trailing " of <object>" is consumed by the span, so the result is
+//     never "in check of …"; (2) a stranded preposition before the threshold
+//     ("waste TO under 5%") is stripped, so never "to in check"; (3) a subject
+//     that crosses a clause boundary into a metric-tracking verb ("and TRACK
+//     labor below 25%") is not rewritten at all — "track labor in check" is
+//     not English, and the untouched sentence is.
+{
+  const inv = settleUnsourcedPercentages("Keep your inventory under 20% of monthly sales.", { ownerText: "tips" });
+  check(inv === "Keep your inventory in check.", `of-object consumed (got ${JSON.stringify(inv)})`);
+  check(!inv.includes("in check of"), `never emits "in check of" (got ${JSON.stringify(inv)})`);
+
+  const waste = settleUnsourcedPercentages("Keep waste to under 5%.", { ownerText: "tips" });
+  check(waste === "Keep waste in check.", `stranded preposition stripped (got ${JSON.stringify(waste)})`);
+  check(!waste.includes("to in check"), `never emits "to in check" (got ${JSON.stringify(waste)})`);
+
+  const labor = settleUnsourcedPercentages("Stay responsive and track labor below 25%.", { ownerText: "tips" });
+  check(labor === "Stay responsive and track labor below 25%.", `tracking clause left untouched (got ${JSON.stringify(labor)})`);
+  check(!labor.includes("labor in check"), `never emits "track labor in check" (got ${JSON.stringify(labor)})`);
+
+  // A four-word of-object is still consumed cleanly.
+  const budget = settleUnsourcedPercentages("Keep your inventory under 20% of the monthly sales budget.", { ownerText: "tips" });
+  check(budget === "Keep your inventory in check.", `four-word of-object consumed (got ${JSON.stringify(budget)})`);
+
+  // An of-tail that runs into a new clause is skipped, not half-consumed: the
+  // unsourced figure stays rather than leaving "in check of sales" behind.
+  const clause = settleUnsourcedPercentages("Keep costs under 20% of sales and keep rent under 10%.", { ownerText: "tips" });
+  check(clause === "Keep costs under 20% of sales and keep rent in check.", `clause-boundary of-tail skipped (got ${JSON.stringify(clause)})`);
+
+  check(
+    settleUnsourcedPercentages(inv, { ownerText: "tips" }) === inv &&
+      settleUnsourcedPercentages(waste, { ownerText: "tips" }) === waste &&
+      settleUnsourcedPercentages(labor, { ownerText: "tips" }) === labor,
+    "item-3 rewrites idempotent",
+  );
+}
+
+// 13. #20858 (sibling sub-agent cases): a discount in the same sentence stays
+//     verbatim while the unsourced threshold rewrites; and whitespace OUTSIDE
+//     the rewritten span (interior gaps, trailing spaces) is byte-identical.
+{
+  const offer = settleUnsourcedPercentages("Offer 20% off and keep prime cost below 60%.", { ownerText: "tips" });
+  check(offer === "Offer 20% off and keep prime cost in check.", `#20858 discount verbatim (got ${JSON.stringify(offer)})`);
+  check(offer.includes("20% off"), `#20858 "20% off" preserved (got ${JSON.stringify(offer)})`);
+
+  const body = settleUnsourcedPercentages("Body:   keep prime cost below 60%   trailing.  ", { ownerText: "tips" });
+  check(body === "Body:   keep prime cost in check   trailing.  ", `#20858 whitespace byte-identical (got ${JSON.stringify(body)})`);
+  check(
+    body.startsWith("Body:   ") && body.endsWith("trailing.  ") && body.includes("check   trailing."),
+    `#20858 surrounding bytes untouched (got ${JSON.stringify(body)})`,
+  );
+
+  check(
+    settleUnsourcedPercentages(offer, { ownerText: "tips" }) === offer &&
+      settleUnsourcedPercentages(body, { ownerText: "tips" }) === body,
+    "#20858 cases idempotent",
+  );
+}
+
 console.log(`test-unsourced-percentages: ${checks} checks passed`);
