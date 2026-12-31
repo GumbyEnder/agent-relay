@@ -49,7 +49,7 @@ import { OVERDUE_REMINDER_DISCOVERY, overdueReminderChecks } from "./overdueRemi
 import { customerProposalChecks, reconcileProposalDraft } from "./customerProposal";
 import { teamHandoverChecks, reconcileHandoverDraft } from "./teamHandover";
 import { quoteComparisonChecks, reconcileQuoteDraft } from "./quoteComparison";
-import { asksForComplaintDeliverable, complaintChecks, stripInventedCurrentDate } from "./complaintResolution";
+import { asksForComplaintDeliverable, complaintChecks, stripInventedCurrentDate, COMPLAINT_INTERVIEW_COMPLETE_LINE, complaintExtractMayOverwrite, stripAnsweredComplaintDiscoveryQuestions } from "./complaintResolution";
 import { getRecipe } from "./recipes";
 import { enrichLater, rememberPrompt, searchTagged } from "./tags";
 import { buildJobEstimate } from "./digest";
@@ -170,7 +170,7 @@ import { runToolRound, closeOutMessages } from "./toolLoop";
 import { startCodeProject } from "./codeMonkey.server";
 import { inboundCheck, inboundWriteCards, inboundTapLine, newestPaperId, asksForPaperCards } from "./inboundCheck";
 import { reconcileMeetingDraft, meetingSourceText, meetingPaperState, meetingPromptBlock, meetingEvidenceText, isCommandAnswer } from "./meetingCapture";
-import { captureInterviewAnswer, applyExtractedDiscoveryValue, withoutRevokedDiscoveryFormTags } from "./interviewCapture";
+import { captureInterviewAnswer, applyExtractedDiscoveryValue, withoutRevokedDiscoveryFormTags, pickAskedDiscoveryId } from "./interviewCapture";
 import { readPaperChanges } from "./paperChanges";
 import { readTimeCheck } from "./timeCheck";
 import { readPaperParties } from "./paperParties";
@@ -1811,10 +1811,20 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     `A quick model call reads your last ${ownerTurns ? ownerTurns.split("\n").length : 1} message(s) and fills in the facts of the work as JSON` +
       (surface === "voice" ? " (runs alongside the spoken answer)" : ""),
   );
+  // #20753 (complaint only): the extractor's already-captured guard used to
+  // see just the four universal slots, so its `extra` block asked for
+  // complaint_text while nothing told the model that slot was ALREADY on
+  // file — the QA run "extracted" the owner's next sentence over the saved
+  // form answer. Feed the complaint journey's filled discovery answers in as
+  // existing so the guard lists them; every other journey passes slotValues
+  // byte-identical to before.
+  const extractExisting = complaintJob && journeyDiscovery.length
+    ? { ...slotValues, ...preTurnDiscovery }
+    : slotValues;
   const extractPromise = extractDecisions(
     message,
     resolvedModel,
-    slotValues,
+    extractExisting,
     ownerTurns,
     journeyDiscovery.length && !commandTurn ? journeyDiscovery : undefined,
     noteSideLedger,
@@ -1854,7 +1864,19 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
           // token the stored value already held, so a token-less paraphrase
           // cannot quietly drop a form answer's date.
           discoveryTokensOwned(val, ownerWords) &&
-          (!discoveryValues[slotId] || replacementKeepsStoredFacts(val, discoveryValues[slotId]))
+          (!discoveryValues[slotId] || replacementKeepsStoredFacts(val, discoveryValues[slotId])) &&
+          // #20753 (complaint only): a `jobDiscoveryForm`-tagged slot may be
+          // replaced by the extractor ONLY when this turn's message is a
+          // correction aimed at THAT slot ("Actually, …"). A plain answer
+          // turn that fills the empty slot must never overwrite the saved
+          // form answer or revoke its tag. Non-complaint journeys are not
+          // gated here — their merge semantics stay byte-identical.
+          (!complaintJob ||
+            complaintExtractMayOverwrite({
+              slotId,
+              message,
+              formTagged: jobDiscoveryForm.has(slotId),
+            }))
         ) {
           // #20641: a form tag marks the original form-entered value, not this
           // model-written replacement. Drop the tag (live + persisted) so the
@@ -2613,11 +2635,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // the go note is left out entirely. A DELIBERATE go (how "skipped", "budget"
   // or "ticket" — the person chose to skip the questions) keeps its note:
   // that choice is theirs, and the interview blocks already stand down for an
-  // explicit skip. The five discovery journeys share this shape; meeting
-  // capture is excluded — its block is one ask for the notes, not a
-  // discovery list.
+  // explicit skip. The six discovery journeys (complaint joined in #20753) share
+  // this shape; meeting capture is excluded — its block is one ask for the notes,
+  // not a discovery list.
   const interviewPending =
-    (reminderJob || proposalJob || handoverJob || quoteJob || researchJob) &&
+    (reminderJob || proposalJob || handoverJob || quoteJob || researchJob || complaintJob) &&
     !hasExistingDraft &&
     goHow === "fresh" &&
     journeyDiscovery.some((q) => !(q.id in jobDiscovery));
@@ -2629,6 +2651,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // The predicate is interviewPending narrowed to this one journey, so the
   // deliberate skip (how "skipped"/"ticket"/"budget" — the person chose to stop
   // answering) keeps its own door, exactly as it does for the prompt gate.
+  // #20753: complaint joins the list — its fresh-go note used to contradict the
+  // interview block in the same prompt and pulled the model into re-asking.
   const researchOpenerAsk = interviewPending && researchJob;
   // The ask is product copy, not model copy: the discovery questions in the
   // order the recipe declares them, two at a time (the interview block's own
@@ -2659,9 +2683,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // this turn's extractor merge — over the merged state "first empty" names the
   // NEXT slot: 17066 item 1 repro stored a what_happened answer in parties),
   // and non-answers — questions back, skips, corrections, small talk — are
-  // never stored word for word (isNonAnswer, 17066 item 2). NOTE:
-  // interviewPending above deliberately omits complaintJob — flagging, not
-  // fixing, per the 17049 scope call (adjacent to #764).
+  // never stored word for word (isNonAnswer, 17066 item 2). #20753:
+  // interviewPending above now includes complaintJob, so a complaint turn
+  // with open discovery slots gets the interview block and NOT the fresh-go
+  // "no questions" note that used to pull the model into re-asking.
   const journeyInterviewOn =
     (reminderJob || proposalJob || handoverJob || quoteJob || researchJob || complaintJob) &&
     !hasExistingDraft &&
@@ -2837,14 +2862,48 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // executable (complaintResolution.ts); this block is the interview that fills
   // them. The remedy question never becomes a permission: an offer stays a
   // labelled option until the owner approves it.
+  // #20753: the block also names the NEXT question only — the first slot with
+  // no value and not skipped (pickAskedDiscoveryId, the same picker the
+  // capture uses) — and when all five are closed it tells the model to ask
+  // NOTHING. The live QA run re-asked an already-answered field because the
+  // block only listed the questions in order; a list plus an "answered"
+  // footnote was not enough for the model.
+  const complaintAnsweredState = { ...jobDiscovery, ...discoveryValues };
+  const complaintNextQuestionId = complaintJob && journeyDiscovery.length
+    ? pickAskedDiscoveryId(journeyDiscovery, complaintAnsweredState, jobDiscoverySkipped)
+    : null;
+  const complaintNextQuestion = complaintNextQuestionId
+    ? journeyDiscovery.find((q) => q.id === complaintNextQuestionId) ?? null
+    : null;
   const complaintInterview = complaintJob && !hasExistingDraft
     ? `\n\nThis work item is a customer complaint reply. Ask its five discovery questions in order, one at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
+      (complaintNextQuestion
+        ? ` #20753: the ONLY question to ask on this turn is the next unanswered one: ${complaintNextQuestion.prompt}. Never ask about a field already answered above.`
+        : ` #20753: every discovery answer is on file — ask NO discovery question at all this turn; work with the answers above.`) +
       ` Do not invent what the customer said, what happened, a date, an amount, a policy, a refund, a credit or a compensation, and do not turn the owner's willingness into a decision: every remedy you propose is labelled as a suggestion, with what it needs from them. Never say the reply was sent and never admit liability on their behalf — sending it, and granting anything, are separate decisions the owner makes. When you write the reply itself, the timeline lists ONLY the dates the owner gave you in their answers: never add a 'current date' entry, a 'draft prepared' note, a status line, or any other dated line the owner did not state — today's date is not part of their complaint history, and the dates-traced check flags every date the history does not support. Anything the owner has not supplied is an open question, not a guess.`
     : "";
   const guidanceWithReminder = guidance + reminderInterview + proposalInterview + handoverInterview + quoteInterview + meetingInterview + researchInterview + complaintInterview;
+  // #20753: the complaint reply settle. A complaint reply NEVER ships a
+  // sentence re-asking a discovery question whose slot is already answered or
+  // skipped (the live QA shape: "What did the customer actually say or write?"
+  // after complaint_text was saved). When the strip empties the reply, the
+  // deterministic follow-up names ONLY the first unanswered slot — or the
+  // interview-complete line when all five are closed, so no discovery question
+  // is asked at all. Non-complaint journeys return the text untouched.
+  const settleComplaintReply = (text: string): string => {
+    if (!complaintJob || !journeyDiscovery.length) return text;
+    const settled = stripAnsweredComplaintDiscoveryQuestions(
+      text, journeyDiscovery, complaintAnsweredState, jobDiscoverySkipped,
+    );
+    if (!settled.stripped.length) return text;
+    console.warn("[buzzy/complaint] the reply re-asked an answered discovery question — stripped:", settled.stripped.join(" | "));
+    noteGuard(trace, "complaint_answered_question_stripped");
+    if (settled.text.trim()) return settled.text;
+    return complaintNextQuestion ? complaintNextQuestion.prompt : COMPLAINT_INTERVIEW_COMPLETE_LINE;
+  };
 
   // ── Job context from the Jobs-card "Chat" button ────────────────────
   // A starter journey carries its own rules (starters.ts). They were display
@@ -6706,6 +6765,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     noteGuard(trace, "research_opener_ask");
   }
   cleanReply = researchOpenerSettled(cleanReply, researchOpenerAsk, researchOpenerLine);
+  // #20753: complaint replies never re-ask an answered discovery question.
+  cleanReply = settleComplaintReply(cleanReply);
   // Two guarantees about what the bubble can contain, applied to the settled text:
   //  1. no internal marker ("CITE:") the model copied out of its instructions;
   //  2. no assumptions list on a turn that decided nothing for them.
@@ -7209,6 +7270,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       console.warn("[buzzy/research-brief] late retry wrote instead of asking — the reply is the discovery ask");
       noteGuard(trace, "research_opener_ask");
     }
+    // #20753: the same complaint settle runs on the late body — a retry may
+    // not smuggle a re-asked discovery question past the initial guard.
+    cleanReply = settleComplaintReply(cleanReply);
     const beforeCitations = cleanReply;
     cleanReply = stripCitationMarkers(cleanReply);
     noteGuardIfChanged(trace, "citation_markers", beforeCitations, cleanReply);

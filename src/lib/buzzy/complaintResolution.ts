@@ -24,10 +24,208 @@
  */
 
 import { moneyValues } from "./overdueReminder";
+import { CORRECTION_OPENER_RE } from "./interviewCapture";
 
 export interface ComplaintQuestion {
   id: string;
   prompt: string;
+}
+
+// ── #20753: correction targeting + saved-answer protection ─────────────
+// The live QA failure: a complaint started with four form answers, the owner
+// then sent "The blender arrived with a cracked jug." (filling the ONE empty
+// slot), and the model extractor overwrote the saved `complaint_text` with
+// that sentence AND asked its question again. Two deterministic guards, both
+// pure so they are unit-testable:
+//
+//  1. complaintCorrectionTarget — maps an owner correction ("Actually, …")
+//     to the ONE COMPLAINT_DISCOVERY field it names. A correction unlocks
+//     ONLY that field; when the target cannot be identified with confidence
+//     the result is null and every saved form answer stays protected.
+//  2. complaintExtractMayOverwrite — the mergeExtracted backstop: a
+//     `jobDiscoveryForm`-tagged slot may only be replaced by the extractor
+//     when the turn is a correction aimed at THAT slot.
+//
+// Both are complaint-scoped by contract: server.ts calls them only on a
+// complaintJob turn, and no other journey's discovery prompts or form-tag
+// semantics change.
+
+/**
+ * A two-tier signal table. `named` phrases name or quote the field itself
+ * ("the customer wrote", "policy authority", "what happened"); `content`
+ * phrases are the field's subject matter. A tier-1 hit on exactly one slot
+ * wins outright — the owner quoting the field beats subject-matter words
+ * buried in the correction ("the customer wrote that the jug was CRACKED"
+ * is about complaint_text, not what_happened, even though "cracked" names
+ * what_happened's subject).
+ */
+const COMPLAINT_FIELD_SIGNALS: Array<{ id: string; named: RegExp[]; content: RegExp[] }> = [
+  {
+    id: "complaint_text",
+    named: [
+      /\bcomplaint text\b/i,
+      /\bcustomer (said|wrote|worded|stated)\b/i,
+      /\bwhat the customer (said|wrote)\b/i,
+      /\btheir (own )?words\b/i,
+      /\bcomplaint (itself|should (say|read))\b/i,
+    ],
+    content: [/\bcustomer\b/i, /\bwords?\b/i, /\bsaid\b/i, /\bwrote\b/i, /\bcomplaint\b/i],
+  },
+  {
+    id: "what_happened",
+    named: [/\bwhat happened\b/i, /\bthe timeline\b/i, /\bsequence of events\b/i],
+    content: [/\bhappened\b/i, /\bbroke\b/i, /\bbroken\b/i, /\bcrack(?:ed)?\b/i, /\barriv(?:ed|al)\b/i, /\bdamag(?:ed|e)\b/i, /\bleak(?:ed|s)?\b/i, /\bdates?\b/i],
+  },
+  {
+    id: "parties",
+    named: [
+      /\bwho (is|was|were) involved\b/i,
+      /\bthe parties\b/i,
+      /\bparty names\b/i,
+      /\bwho (replied|is on your side)\b/i,
+    ],
+    content: [/\bpart(?:y|ies)\b/i, /\bcompany\b/i, /\btenant\b/i, /\bsupplier\b/i, /\bbuilder\b/i, /\bplumber\b/i, /\bcontractor\b/i],
+  },
+  {
+    id: "policy_authority",
+    named: [
+      /\bpolic(?:y|ies) authorit/i,
+      /\brefund authorit/i,
+      /\bour polic(?:y|ies)\b/i,
+      /\bpolic(?:y|ies) (allows|permits|does not allow|doesnt allow)\b/i,
+      /\brefund (rules|policy)\b/i,
+      /\bauthorit(?:y|ies) (is|are|allows|permit)\b/i,
+    ],
+    content: [/\bpolic(?:y|ies)\b/i, /\bauthorit(?:y|ies)\b/i, /\brefund\b/i, /\ballowed to offer\b/i, /\bcan offer\b/i],
+  },
+  {
+    id: "desired_outcome",
+    named: [
+      /\bdesired outcome\b/i,
+      /\boutcome (is|should)\b/i,
+      /\bwant out of this\b/i,
+      /\bkeep the customer\b/i,
+      /\bthe goal is\b/i,
+      /\bgoal is\b/i,
+    ],
+    content: [/\boutcome\b/i, /\bgoal\b/i, /\bcompensation\b/i, /\bapolog(?:y|ies|ise|ize)\b/i, /\bresolution\b/i, /\bkeep\b/i],
+  },
+];
+
+/**
+ * The single COMPLAINT_DISCOVERY field a correction message is aimed at — or
+ * null when there is no correction, no field can be named with confidence,
+ * or two fields are named at once (ambiguous: prefer NOT unlocking, so every
+ * saved form answer stays protected; the owner can correct one field per
+ * turn). Only messages opening with a correction marker (the SAME shape
+ * isNonAnswer treats as a correction) are considered at all — a plain answer
+ * turn like "The blender arrived with a cracked jug." never unlocks a slot.
+ */
+export function complaintCorrectionTarget(message: string): string | null {
+  const t = String(message ?? "").trim();
+  if (!t || !CORRECTION_OPENER_RE.test(t)) return null;
+  const named: string[] = [];
+  for (const slot of COMPLAINT_FIELD_SIGNALS) {
+    if (slot.named.some((re) => re.test(t))) named.push(slot.id);
+  }
+  if (named.length === 1) return named[0]!;
+  if (named.length > 1) return null; // two fields named at once: ambiguous
+  // No slot named outright: fall back to subject-matter hits. A unique
+  // strongest slot wins; a tie protects everything.
+  let best: string | null = null;
+  let bestScore = 0;
+  let tied = false;
+  for (const slot of COMPLAINT_FIELD_SIGNALS) {
+    const score = slot.content.filter((re) => re.test(t)).length;
+    if (score === 0) continue;
+    if (score > bestScore) { best = slot.id; bestScore = score; tied = false; }
+    else if (score === bestScore) tied = true;
+  }
+  return tied ? null : best;
+}
+
+/**
+ * The mergeExtracted backstop, as a pure rule: an extractor value may land
+ * on a `jobDiscoveryForm`-tagged slot ONLY when this turn's message is a
+ * correction aimed at THAT slot. Untagged slots keep their existing guards
+ * (token ownership, replacement facts) untouched; non-complaint journeys
+ * never call this.
+ */
+export function complaintExtractMayOverwrite(opts: {
+  slotId: string;
+  message: string;
+  formTagged: boolean;
+}): boolean {
+  if (!opts.formTagged) return true;
+  return complaintCorrectionTarget(opts.message) === opts.slotId;
+}
+
+/**
+ * The line a complaint turn falls back to when the model's ENTIRE reply was
+ * a discovery question whose answer is already saved: acknowledge and stop
+ * asking. Product copy, complaint-scoped, deterministic.
+ */
+export const COMPLAINT_INTERVIEW_COMPLETE_LINE =
+  "Noted — I have every discovery answer for this complaint. Say the word and I'll draft the reply.";
+
+/** Lowercase alnum-only form used for question matching. */
+function normalizeForMatch(s: string): string {
+  return String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+}
+
+/**
+ * Does `rawSentence` re-ask `normPrompt`? Full containment always matches;
+ * otherwise the prompt's first six words match when the sentence is a
+ * question (ends in "?") — a verbatim echo is caught exactly, a lightly
+ * reworded one only in question shape, so prose that merely mentions the
+ * topic is never stripped.
+ */
+function reasksQuestion(normSentence: string, rawSentence: string, normPrompt: string): boolean {
+  if (!normSentence || !normPrompt) return false;
+  if (normSentence.includes(normPrompt)) return true;
+  const prefix = normPrompt.split(" ").slice(0, 6).join(" ");
+  return prefix.length > 0 && normSentence.includes(prefix) && /\?\s*$/.test(rawSentence.trim());
+}
+
+/**
+ * Strip from a complaint reply every sentence that re-asks a discovery
+ * question whose slot is already ANSWERED or SKIPPED — the live QA shape
+ * ("What did the customer actually say or write?" after the owner saved
+ * complaint_text). With all five slots closed, NO discovery question may
+ * ship; the caller swaps in COMPLAINT_INTERVIEW_COMPLETE_LINE when the strip
+ * empties the reply. Sentences about still-open slots are kept: the
+ * interview must still ask them.
+ */
+export function stripAnsweredComplaintDiscoveryQuestions(
+  reply: string,
+  questions: ReadonlyArray<{ id: string; prompt: string }>,
+  answered: Readonly<Record<string, string>>,
+  skipped?: ReadonlySet<string>,
+): { text: string; stripped: string[] } {
+  const src = String(reply ?? "");
+  const closed: string[] = [];
+  for (const q of questions) {
+    const v = answered[q.id];
+    const hasValue = typeof v === "string" && !!v.trim();
+    if (hasValue || skipped?.has(q.id)) closed.push(normalizeForMatch(q.prompt));
+  }
+  if (!closed.length) return { text: src, stripped: [] };
+  const stripped: string[] = [];
+  const outLines: string[] = [];
+  for (const line of src.split("\n")) {
+    const kept: string[] = [];
+    for (const seg of line.split(/(?<=[.?!])\s+/)) {
+      const norm = normalizeForMatch(seg);
+      if (seg.trim() && closed.some((np) => reasksQuestion(norm, seg, np))) {
+        stripped.push(seg.trim());
+        continue;
+      }
+      kept.push(seg);
+    }
+    const joined = kept.join(" ").replace(/\s{2,}/g, " ").trim();
+    if (joined) outLines.push(joined);
+  }
+  return { text: outLines.join("\n"), stripped };
 }
 
 /**
