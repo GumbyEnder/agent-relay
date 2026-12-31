@@ -101,7 +101,7 @@ import { generateMusic, makeSong, musicConfigured, storeSong } from "./music";
 import { MADE_NAME } from "./fileNames";
 import { generateImage, storeImage, artConfigured, imageModel } from "./art";
 import { recordProjectImage } from "./projectImages";
-import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, guardImageDelivery } from "./artReply";
+import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, guardImageDelivery, HONEST_NO_IMAGE_SENTENCE } from "./artReply";
 import { registerChatTrack, musicContextForAgent } from "./studio";
 import { checkQuota, getEntitlement, recordUsage } from "./entitlements";
 import { followUpTools, keepSheetTools, echoRetryMessages, artifactClaimRetryMessages, searchWorkNameRetryMessages, pendingToolError, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
@@ -110,7 +110,7 @@ import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./del
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, blankInventedDates, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, flagUnresolvedCounts, type SearchWorkFoundHit } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, blankInventedDates, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, flagUnresolvedCounts, isCitationOnlyOrEmptyReply, askedOnlyForLinksOrSources, hasArtifactThisTurn, degenerateReplyFailureMessage, researchOpenerSettled, applyReplyDateGuards, type SearchWorkFoundHit } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { settleExpenseDedupReply } from "./expenseDedup";
 import { markJobStarted } from "./jobLifecycle";
@@ -396,6 +396,69 @@ function stripSlotMarkers(text: string): string {
     .replace(/[ \t]+/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+/** The shared first pass on model-authored reply text before any reply guard
+ *  runs: embed tags + internal ids + raw payloads out (CR-64), sanitizer pass,
+ *  decision slot markers removed. The first answer and a late regenerated
+ *  answer both enter the reply guards through this one function. */
+function cleanModelReplySurface(raw: string): string {
+  return stripSlotMarkers(scrubInternalIds(stripEmbedTags(sanitizeReplyText(raw))));
+}
+
+/** Shared H-23/#990 invoice settle pass (evidence assembly + settleInvoiceDraft).
+ *  Sender evidence is ONLY the owner's own words, form-tagged form answers and
+ *  confirmed owner-set profile/company facts — never search_my_work titles or
+ *  inferred discovery values. Callers gate on looksLikeInvoice(invoiceSurface)
+ *  and apply `settled` (an under-specified result carries its `.ask`). */
+async function settleInvoiceForSurface(
+  invoiceSurface: string,
+  deps: {
+    sql: Parameters<typeof getProfile>[0];
+    userId: string;
+    ownerWordsForRepair: string;
+    jobDiscovery: Record<string, string>;
+    discoveryValues: Record<string, string>;
+    jobDiscoveryForm: Set<string>;
+    companyName?: string | null;
+    companyFacts?: ConfirmedCompanyFact[];
+    searchWorkTitlesThisTurn: string[];
+    trace: TurnTrace;
+  },
+): Promise<Awaited<ReturnType<typeof settleInvoiceDraft>>> {
+  const { sql, userId, ownerWordsForRepair, jobDiscovery, discoveryValues, jobDiscoveryForm, companyName, companyFacts, searchWorkTitlesThisTurn, trace } = deps;
+      let profileText = "";
+      try {
+        const profile = await getProfile(sql, userId);
+        // Confirmed profile facts only: every stored profile field carries the
+        // owner-set origin ("you set this"); filter explicitly so nothing else
+        // could ever become sender evidence.
+        profileText = Object.values(profile.fields)
+          .filter((f) => f.origin === "you set this")
+          .map((f) => f.value)
+          .join("\n");
+      } catch { /* a profile that cannot be read is not sender evidence */ }
+      const companyText = [companyName ?? "", ...(companyFacts ?? []).map((f) => `${f.label} ${f.value}`)].join("\n");
+      // Sender evidence is ONLY owner words, form-entered owner answers
+      // (tagged in jobDiscoveryForm — token-overlap-filtered inferred values
+      // never count), and confirmed profile/company facts. #20623 item 2.
+      const invoiceFormAnswers = Object.entries({ ...jobDiscovery, ...discoveryValues })
+        .filter(([id]) => jobDiscoveryForm.has(id))
+        .map(([, v]) => v);
+      const invoiceOwnerText = [ownerWordsForRepair, ...invoiceFormAnswers, profileText, companyText].join("\n");
+      const settled = settleInvoiceDraft(invoiceSurface, {
+        ownerWords: invoiceOwnerText,
+        searchTitles: searchWorkTitlesThisTurn,
+      });
+      if (settled.strippedSenders.length) {
+        console.warn(
+          "[buzzy/invoice] removed sender line(s) the owner never stated:",
+          settled.strippedSenders.join(" | "),
+          settled.searchTitleSenders.length ? `(recalled search title: ${settled.searchTitleSenders.join(" | ")})` : "",
+        );
+        noteGuard(trace, "invoice_sender_provenance");
+      }
+      return settled;
 }
 
 // ── Discovery extraction (structural, model-independent) ────────────────
@@ -4286,6 +4349,17 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // the loop's block. Titles only: an invoice's From line may never carry a
   // recalled document title, so the guard needs to know what was recalled.
   const searchWorkTitlesThisTurn: string[] = [];
+  // h01b: the citation-only/empty final-reply guard's shared state. ONE budget
+  // across BOTH checkpoints — the early one beside the tool-echo guard and the
+  // late backstop before delivery — so a turn never buys a second degenerate
+  // retry. The turn facts the late backstop needs are mirrored here because it
+  // runs AFTER the tool try/catch, where routedModel / sideEffectRan /
+  // lastFollowUpMessages are out of scope.
+  let degenerateExtraGenerationUsed = false;
+  let turnRoutedModel: string | undefined;
+  let turnSideEffectRan = false;
+  let turnFollowUpMessages: ChatTurnMessage[] = [];
+
   try {
     // BZ-F012 / BZ-F041 / BZ-F043: versioned, reasoned model-selection policy.
     // The operator's saved controls are read here (ownership-scoped to this
@@ -4337,6 +4411,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       };
     }
     const routedModel = decision.model || undefined;
+    turnRoutedModel = routedModel;
     turnModel = routedModel || "";
     replySpan.done(`${routedModel || "the default model"}${decision.label ? ` (“${decision.label}”)` : ""} · ${String(decision.reason ?? "").slice(0, 160)}`);
     // The voice lane speaks: text AND audio stream from one call, so the
@@ -5915,6 +5990,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       // lands on the turn as it happens.
       noteMainCall(reply);
     }
+    // h01b: mirror the loop's turn facts for the late backstop (checkpoint b),
+    // which runs AFTER this try/catch where those bindings are out of scope.
+    turnSideEffectRan = sideEffectRan;
+    turnFollowUpMessages = lastFollowUpMessages;
     // ── Guard: a tool name is not an answer ────────────────────────────
     // Observed live: after a search the model returned
     // "read_web_page: https://…" as its whole reply. That is a tool artifact,
@@ -5945,6 +6024,47 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
           context: ctx,
         };
       }
+    }
+    // ── Guard: h01b — a citation-only or empty reply after a lookup is not an answer ──
+    // Live QA: after a successful web lookup the model returned only
+    // "Source: https://vibe.us/blog/meeting-action-items-tracker/" — or nothing
+    // at all. TOOL_ECHO/URL_ONLY above catch a tool artifact and a bare URL; a
+    // LABELED citation slips past both into stripUnreadCitations, which never
+    // empties a reply and leaves the body for a guard to catch. Checkpoint (a)
+    // of 2: ask once for the prose, no tools, spending the ONE budget shared
+    // with the late backstop before delivery — a turn never buys a second
+    // extra generation in total. Never fires when the person asked only for
+    // links/sources, when an artifact was produced this turn, or while tool
+    // calls are still pending (the close-out below handles those).
+    if (
+      reply.toolCalls.length === 0 &&
+      !degenerateExtraGenerationUsed &&
+      webToolsRanThisTurn({ webCitation, readPages, searchedWithSources }) &&
+      !askedOnlyForLinksOrSources(message) &&
+      !hasArtifactThisTurn({
+        renderedDocument,
+        renderedInfographic,
+        renderedAudio,
+        renderedImage,
+        renderedDocText,
+        renderedSheetTotal,
+        videoJob,
+        bookResult,
+        animationRun,
+      }) &&
+      isCitationOnlyOrEmptyReply(reply.content)
+    ) {
+      console.warn("[buzzy/chat] citation-only or empty reply after a lookup — asking for prose once");
+      noteGuard(trace, "citation_only_retry");
+      degenerateExtraGenerationUsed = true;
+      reply = await chatCompletionFull(
+        echoRetryMessages(lastFollowUpMessages, reply.content),
+        { model: routedModel, maxTokens: 1200, signal, retry: !sideEffectRan },
+      );
+      // T-16: the degenerate reply's call was real spend; the pre-retry call was
+      // already noted (4448 main lane / 5875 tool round), and this retry's
+      // ledger lands on the turn as it replaces the reply (15665 §2).
+      noteMainCall(reply);
     }
     // ── Guard: #851 — a file promise with no render behind it gets one corrective round ──
     // The strip guard below (#847) removes the promise after the fact; this gives the
@@ -6293,7 +6413,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // reply that is a tool artifact, which scrubbing cannot make into prose.
   // CR-64 sits outside #788's stripEmbedTags so both repairs run: raw embed tags
   // out first, then the id scrub on what is left.
-  const sanitizedReply = scrubInternalIds(stripEmbedTags(sanitizeReplyText(reply.content)));
+  const sanitizedReply = cleanModelReplySurface(reply.content);
   // User-visible reply has decision markers removed; slots parse the raw
   // sanitized text (markers are how the model reports decisions) — dogfood B1.
   // BZ-F042: a model must never tell the owner the product cannot save files —
@@ -6301,7 +6421,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // false sentence instead of shipping it, and mark the turn for review.
   const CAPABILITY_LIE =
     /\b(i can'?t (save|write|store|create) files?|no file[- ]?storage tool|cannot save (files|documents)|i don'?t have (access to )?(a )?file(system)?|no way to save)\b/i;
-  let guardedReply = stripSlotMarkers(sanitizedReply);
+  let guardedReply = sanitizedReply;
   // CR-64 (#742): when content this turn read (a page, search results, a file, a pasted
   // email, another agent) carried instructions aimed at the model, the person is told —
   // in the same words every time (untrusted.ts). Said first, so nothing later in the
@@ -6585,8 +6705,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   if (researchOpenerAsk && researchOpenerLine && cleanReply.trim() !== researchOpenerLine) {
     console.warn("[buzzy/research-brief] the opener wrote instead of asking — the reply is the discovery ask");
     noteGuard(trace, "research_opener_ask");
-    cleanReply = researchOpenerLine;
   }
+  cleanReply = researchOpenerSettled(cleanReply, researchOpenerAsk, researchOpenerLine);
   // Two guarantees about what the bubble can contain, applied to the settled text:
   //  1. no internal marker ("CITE:") the model copied out of its instructions;
   //  2. no assumptions list on a turn that decided nothing for them.
@@ -6786,41 +6906,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   {
     const invoiceSurface = renderedDocText ?? cleanReply;
     if (looksLikeInvoice(invoiceSurface)) {
-      // Sender evidence is ONLY the owner's own words plus confirmed
-      // profile/company facts — tool results (search_my_work titles
-      // included) are never evidence; they ride along as searchTitles so
-      // a recalled title on the From line is reported, not trusted.
-      let profileText = "";
-      try {
-        const profile = await getProfile(sql, userId);
-        // Confirmed profile facts only: every stored profile field carries the
-        // owner-set origin ("you set this"); filter explicitly so nothing else
-        // could ever become sender evidence.
-        profileText = Object.values(profile.fields)
-          .filter((f) => f.origin === "you set this")
-          .map((f) => f.value)
-          .join("\n");
-      } catch { /* a profile that cannot be read is not sender evidence */ }
-      const companyText = [companyName ?? "", ...(companyFacts ?? []).map((f) => `${f.label} ${f.value}`)].join("\n");
-      // Sender evidence is ONLY owner words, form-entered owner answers
-      // (tagged in jobDiscoveryForm — token-overlap-filtered inferred values
-      // never count), and confirmed profile/company facts. #20623 item 2.
-      const invoiceFormAnswers = Object.entries({ ...jobDiscovery, ...discoveryValues })
-        .filter(([id]) => jobDiscoveryForm.has(id))
-        .map(([, v]) => v);
-      const invoiceOwnerText = [ownerWordsForRepair, ...invoiceFormAnswers, profileText, companyText].join("\n");
-      const settled = settleInvoiceDraft(invoiceSurface, {
-        ownerWords: invoiceOwnerText,
-        searchTitles: searchWorkTitlesThisTurn,
+      const settled = await settleInvoiceForSurface(invoiceSurface, {
+        sql, userId, ownerWordsForRepair, jobDiscovery, discoveryValues, jobDiscoveryForm,
+        companyName, companyFacts, searchWorkTitlesThisTurn, trace,
       });
-      if (settled.strippedSenders.length) {
-        console.warn(
-          "[buzzy/invoice] removed sender line(s) the owner never stated:",
-          settled.strippedSenders.join(" | "),
-          settled.searchTitleSenders.length ? `(recalled search title: ${settled.searchTitleSenders.join(" | ")})` : "",
-        );
-        noteGuard(trace, "invoice_sender_provenance");
-      }
       if (settled.underSpecified && settled.ask) {
         console.warn(
           "[buzzy/invoice] under-specified invoice — the reply is the ask for the missing facts:",
@@ -6900,67 +6989,22 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     noteGuardIfChanged(trace, "calculator_figures", cleanReply, pinned);
     if (pinned !== cleanReply) cleanReply = pinned;
   }
-  // H-06 (room 15720, flaky 4 of 5): "make it friendlier and mention tuesday"
-  // invented "Tuesday, December 24th" — a Thursday in 2026. The guard below
-  // drops ONLY a weekday that does not match the calendar date it stands
-  // beside; it never computes or substitutes a date. Deterministic, every
-  // reply and every rendered document, both surfaces.
   {
-    const fixed = fixWeekdayDateMismatches(cleanReply, new Date().getFullYear());
-    noteGuardIfChanged(trace, "weekday_dates", cleanReply, fixed);
-    if (fixed !== cleanReply) cleanReply = fixed;
-    if (renderedDocText) {
-      const fixedDoc = fixWeekdayDateMismatches(renderedDocText, new Date().getFullYear());
-      if (fixedDoc !== renderedDocText) {
-        console.warn("[buzzy/dates] repaired the rendered document's weekday/date mismatches");
-        renderedDocText = fixedDoc;
-      }
-    }
-  }
-  // CR-60 h06 (#911, the other half of H-06): the baseline run of
-  // 2026-12-24T23-54Z turned "make it friendlier and mention tuesday" into
-  // "…reopen on January 6…" — the weekday the person asked for, gone in the
-  // polish. This guard restores a requested weekday ONLY beside a date whose
-  // real weekday is it (upcoming-occurrence reading); it never invents a date,
-  // and the baseline-fail shape (a Wednesday date asked for as Tuesday) stays
-  // bare on purpose. Strict where the drop guard above is lenient — see the
-  // function comment for why the two directions get opposite burdens.
-  {
-    const restored = restoreRequestedWeekday(cleanReply, message, new Date());
-    noteGuardIfChanged(trace, "requested_weekday", cleanReply, restored);
-    if (restored !== cleanReply) cleanReply = restored;
-    if (renderedDocText) {
-      const restoredDoc = restoreRequestedWeekday(renderedDocText, message, new Date());
-      if (restoredDoc !== renderedDocText) {
-        console.warn("[buzzy/dates] restored a requested weekday in the rendered document");
-        renderedDocText = restoredDoc;
-      }
-    }
-  }
-
-  // H-06 (2026-12-26 daily, 2/2): the closure note invented "December 28th
-  // through January 3rd" and "Monday, January 4th" for a "holiday week" — and
-  // January 4th 2027 IS a Monday, so the guards above cannot see a date that
-  // is internally consistent. When the person's own words carry no date token
-  // at all, every full date the reply writes is invented and becomes the
-  // marked blank the persona leaves. Tool-grounded turns (calendar, web,
-  // calculator evidence this turn) are kept away from it: there a date can
-  // come from the evidence rather than from thin air. A printable turn keeps
-  // the blank — stripBracketBlanks ran above, and an honest blank beats an
-  // invented date on paper.
-  if (!turnEvidenceText.length && !calcResults.length) {
     const userWords = [
       ...history.filter((h) => h.role === "user" && typeof h.content === "string").map((h) => String(h.content)),
       message,
     ].join("\n");
-    const blanked = blankInventedDates(cleanReply, userWords);
-    noteGuardIfChanged(trace, "unstated_dates", cleanReply, blanked);
-    if (blanked !== cleanReply) cleanReply = blanked;
+    const hasEvidence = turnEvidenceText.length > 0 || calcResults.length > 0;
+    const dated = applyReplyDateGuards(cleanReply, { message, ownerWords: userWords, hasEvidence });
+    for (const g of dated.fired) noteGuard(trace, g);
+    if (dated.text !== cleanReply) cleanReply = dated.text;
     if (renderedDocText) {
-      const blankedDoc = blankInventedDates(renderedDocText, userWords);
-      if (blankedDoc !== renderedDocText) {
-        console.warn("[buzzy/dates] blanked invented dates in the rendered document");
-        renderedDocText = blankedDoc;
+      const datedDoc = applyReplyDateGuards(renderedDocText, { message, ownerWords: userWords, hasEvidence });
+      if (datedDoc.text !== renderedDocText) {
+        if (datedDoc.fired.includes("weekday_dates")) console.warn("[buzzy/dates] repaired the rendered document's weekday/date mismatches");
+        if (datedDoc.fired.includes("requested_weekday")) console.warn("[buzzy/dates] restored a requested weekday in the rendered document");
+        if (datedDoc.fired.includes("unstated_dates")) console.warn("[buzzy/dates] blanked invented dates in the rendered document");
+        renderedDocText = datedDoc.text;
       }
     }
   }
@@ -7169,6 +7213,208 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     // off a refused save_request either way (16146).
     refusedSaveRequest = rememberAttempt.kind === "save_request";
     cleanReply = settled;
+  }
+  /** #20726 item 3: ONE guard pass for a late regenerated body, built from the
+   *  SAME shared helpers the initial cleanReply pass calls — never a partial
+   *  hand-copy and never a second retry. Runs on a local string and returns a
+   *  result object; the caller only commits it to cleanReply if the WHOLE pass
+   *  finishes. Anything that throws propagates to the caller's guard catch. */
+  const guardLateRetryReply = async (
+    rawText: string,
+  ): Promise<{ text: string; invoiceAsk: boolean; fallbackOnly: boolean }> => {
+    let cleanReply = cleanModelReplySurface(rawText);
+    let invoiceAsk = false;
+    let fallbackOnly = false;
+    const openerBefore = cleanReply;
+    cleanReply = researchOpenerSettled(cleanReply, researchOpenerAsk, researchOpenerLine);
+    if (cleanReply !== openerBefore) {
+      console.warn("[buzzy/research-brief] late retry wrote instead of asking — the reply is the discovery ask");
+      noteGuard(trace, "research_opener_ask");
+    }
+    const beforeCitations = cleanReply;
+    cleanReply = stripCitationMarkers(cleanReply);
+    noteGuardIfChanged(trace, "citation_markers", beforeCitations, cleanReply);
+    cleanReply = withoutPlaceholderExamples(cleanReply);
+    if (countAnswerValue !== null) cleanReply = wholeCountAnswer(cleanReply, countAnswerValue);
+    // #990 / H-23 invoice guard — identical shared settleInvoiceForSurface pass.
+    // An under-specified invoice becomes its honest question, never a draft:
+    // invoiceAsk flags refusedSaveRequest below so nothing is persisted as a job.
+    const invoiceSurface = renderedDocText ?? cleanReply;
+    if (looksLikeInvoice(invoiceSurface)) {
+      const settled = await settleInvoiceForSurface(invoiceSurface, {
+        sql, userId, ownerWordsForRepair, jobDiscovery, discoveryValues, jobDiscoveryForm,
+        companyName, companyFacts, searchWorkTitlesThisTurn, trace,
+      });
+      if (settled.underSpecified && settled.ask) {
+        console.warn(
+          "[buzzy/invoice] late retry produced an under-specified invoice — the reply is the ask for the missing facts:",
+          (settled.missing.length ? settled.missing : settled.strippedSenders).join(", "),
+        );
+        noteGuard(trace, "invoice_under_specified");
+        invoiceAsk = true;
+        cleanReply = settled.ask;
+      } else if (settled.text !== invoiceSurface) {
+        cleanReply = settled.text;
+      }
+    }
+    if (verifyReplyMode() === "enforce") {
+      cleanReply = verifyReply(cleanReply, {
+        ownerText: [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""))],
+        toolResults: [...turnEvidenceText, ...calcResultTexts],
+        readPages,
+        calculator: calcResults,
+        today: new Date(),
+      }, "enforce").text;
+    }
+    // H-06 / CR-60 h06 date guards via the same shared helper as the first pass.
+    {
+      const userWords = [
+        ...history.filter((h) => h.role === "user" && typeof h.content === "string").map((h) => String(h.content)),
+        message,
+      ].join("\n");
+      const hasEvidence = turnEvidenceText.length > 0 || calcResults.length > 0;
+      const dated = applyReplyDateGuards(cleanReply, { message, ownerWords: userWords, hasEvidence });
+      for (const g of dated.fired) noteGuard(trace, g);
+      cleanReply = dated.text;
+    }
+    if (surface === "text") {
+      const webRanOnRetry = webToolsRanThisTurn({ webCitation, readPages, searchedWithSources });
+      cleanReply = stripUnreadCitations(cleanReply, webRanOnRetry ? [
+        webCitation,
+        message,
+        ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")),
+        ...turnEvidenceText,
+      ] : []);
+      cleanReply = rewriteUnverifiedLiveFigures(cleanReply, {
+        searchedThisTurn: searchedWithSources,
+        readPages,
+        ownerUrls: [...(webCitation ? [webCitation] : []), ...urlsIn(message)],
+      });
+      if (!isCitationOnlyOrEmptyReply(cleanReply)) cleanReply = nameTheSource(cleanReply, webCitation);
+    }
+    if (calcResults.length) cleanReply = pinCalculatorFigures(cleanReply, calcResults);
+    if (pastedTables.length || (dataSheetJob && tablePayloads.length)) {
+      const historyUserMessages = history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""));
+      cleanReply = stripUnverifiedTableFigures(cleanReply, {
+        tables: tablePayloads,
+        pastedTables,
+        historyTables: historyUserMessages.flatMap((t) => parsePastedTables(t)),
+        calcTexts: calcResultTexts,
+        ownerText: message,
+        historyOwnerText: historyUserMessages.join("\n"),
+        inJourney: dataSheetJob,
+      }).text;
+    }
+    const beforeImageGuard = cleanReply;
+    cleanReply = guardImageDelivery(cleanReply, {
+      renderedImage: Boolean(renderedImage), renderedDocText: Boolean(renderedDocText), artRefusal, bookPictures,
+    });
+    if (beforeImageGuard !== cleanReply && cleanReply === HONEST_NO_IMAGE_SENTENCE) fallbackOnly = true;
+    const retryArtifactProduced = !!(renderedDocument || renderedInfographic || renderedAudio || renderedImage);
+    const retryArtifactSettled = settleFabricatedArtifactClaims(cleanReply, { artifactProduced: retryArtifactProduced });
+    cleanReply = retryArtifactSettled.text;
+    if (retryArtifactSettled.fallbackUsed) fallbackOnly = true;
+    if (
+      claimsDelivery(cleanReply) &&
+      deliveryClaimIsFalse({ document: deliversThisTurn, audio: Boolean(renderedAudio), image: Boolean(renderedImage) }) &&
+      recalledLibraryDocs.length === 0
+    ) {
+      cleanReply = withoutDeliveryClaims(cleanReply);
+    }
+    cleanReply = flagUnresolvedCounts(cleanReply, message);
+    if (rememberAttempt && !rememberedThisTurn && rememberRefusal) {
+      cleanReply = refusalReply(rememberAttempt.kind, cleanReply, rememberRefusal);
+    }
+    return { text: cleanReply, invoiceAsk, fallbackOnly };
+  };
+  // ── Guard: h01b — the final backstop: a citation-only or empty answer never ships ──
+  // Checkpoint (b) of 2, sharing ONE budget with the early checkpoint above
+  // (degenerateExtraGenerationUsed): at most ONE extra generation per turn, in
+  // total. Placed after the citation rewrite chain and every cleanReply guard,
+  // BEFORE the ticket/carry suffix lines — a degenerate body must not ride in
+  // behind a suffix — and before the voice read-aloud, the response object, the
+  // chat-row persistence, the job save and materializeDraft: nothing below this
+  // line may deliver or store what it catches. reply.toolCalls is empty here by
+  // construction (the close-out fails the turn when a closing still carries
+  // tool calls). If the budget is already spent and the answer is STILL
+  // degenerate there is no second generation: the turn fails honestly and no
+  // draft, document version, banner or chat row ever holds the body.
+  if (
+    reply.toolCalls.length === 0 &&
+    webToolsRanThisTurn({ webCitation, readPages, searchedWithSources }) &&
+    !askedOnlyForLinksOrSources(message) &&
+    !hasArtifactThisTurn({
+      renderedDocument,
+      renderedInfographic,
+      renderedAudio,
+      renderedImage,
+      renderedDocText,
+      renderedSheetTotal,
+      videoJob,
+      bookResult,
+      animationRun,
+    }) &&
+    isCitationOnlyOrEmptyReply(cleanReply)
+  ) {
+    // True only when the regenerated body itself collapsed to a guard's canned
+    // fallback with none of its own answer left (never set on the non-retry path).
+    let retryGuardFallbackOnly = false;
+    if (!degenerateExtraGenerationUsed) {
+      degenerateExtraGenerationUsed = true;
+      noteGuard(trace, "citation_only_backstop_retry");
+      console.warn("[buzzy/chat] settled reply is citation-only or empty — one bounded prose regeneration");
+      // Generation and guarding are SEPARATE steps (room #20726 item 3):
+      // regenerated text stays in a local variable and is never assigned to
+      // cleanReply raw. cleanReply is only replaced after the FULL shared guard
+      // pass returns cleanly — if generation OR any guard throws, cleanReply
+      // stays degenerate (or is cleared) so the single honest-fail path below
+      // ends the turn with nothing stored and NO second retry.
+      let regeneratedText: string | null = null;
+      try {
+        const regenerated = await chatCompletionFull(
+          echoRetryMessages(turnFollowUpMessages, cleanReply),
+          { model: turnRoutedModel, maxTokens: 1200, signal, retry: !turnSideEffectRan },
+        );
+        // T-16: the regeneration is real spend — its ledger lands on the turn.
+        noteMainCall(regenerated);
+        regeneratedText = regenerated.content;
+      } catch (err) {
+        // The regeneration itself died (provider down, empty completion): the
+        // turn still fails honestly below — a degenerate body is never shipped
+        // just because the fix-up call failed.
+        console.warn("[buzzy/chat] the citation-only backstop's regeneration failed:", err instanceof Error ? err.message : err);
+      }
+      if (regeneratedText !== null) {
+        try {
+          const guarded = await guardLateRetryReply(regeneratedText);
+          cleanReply = guarded.text;
+          retryGuardFallbackOnly = guarded.fallbackOnly;
+          if (guarded.invoiceAsk) invoiceUnderSpecifiedAsk = true;
+        } catch (err) {
+          // Never ship a partially guarded body: fail honestly, nothing stored.
+          console.warn("[buzzy/chat] guarding the regenerated reply failed — failing honestly:", err instanceof Error ? err.message : err);
+          cleanReply = "";
+          retryGuardFallbackOnly = true;
+        }
+      }
+    }
+    if (isCitationOnlyOrEmptyReply(cleanReply) || retryGuardFallbackOnly) {
+      // "— nothing was saved" is only true when the turn saved nothing: an
+      // earlier side effect (tool effects, a remembered fact, a scheduled job)
+      // already happened this turn.
+      const sideEffectsHappened = turnSideEffectRan || Boolean(rememberedThisTurn) || scheduledJobCreated.length > 0;
+      console.error("[buzzy/chat] reply stayed citation-only or empty — failing the turn honestly, nothing stored");
+      noteGuard(trace, "citation_only_honest_fail");
+      replySpan.fail("It gathered sources but the answer was only a citation, so there is none");
+      return {
+        ok: false,
+        reply: "",
+        sessionId: mintedSessionId ?? undefined,
+        error: degenerateReplyFailureMessage(sideEffectsHappened),
+        code: "empty_reply",
+        context: ctx,
+      };
+    }
   }
   // One mode: the ticket points back to their words as typed; and a question that was
   // waiting when they asked for something else is still open, said once under this
