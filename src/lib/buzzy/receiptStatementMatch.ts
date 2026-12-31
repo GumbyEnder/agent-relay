@@ -26,6 +26,20 @@
 //  Amount groups present on only one side fall through to the matching
 //  unmatched list. There is no fuzzy matching: $19.99 never matches $20.00.
 //
+// Source refs are UNIQUE per side (#20965 item 7): `ref` must be non-empty
+// and unique among the receipts AND unique among the statement lines. Two
+// different items may never share one ref — if they did, confirming one of
+// them by ref would silently drop the other (the buzzygrok r1 Coffee/Parking
+// case). A duplicated ref on either side is a hard rejection: matchReceiptsToStatement
+// throws an Error naming every duplicated ref, so NO partial result is ever
+// produced. confirmCandidatePair independently refuses ambiguous refs, so even
+// a hand-built MatchResult carrying duplicate refs cannot be confirmed.
+//
+// Amounts must resolve to SAFE INTEGER CENTS: both numeric `amountCents` and
+// string `amount` are rejected unless `Number.isSafeInteger(cents)`. Overflow
+// strings like "$99999999999999999.99" parse (the shared regex allows
+// unbounded digits) but exceed 2^53−1 cents — rejected, never guessed.
+//
 // Negative amounts (refunds/credits) are handled explicitly: a negative
 // cent value is a first-class amount that only ever pairs with an exactly
 // equal negative amount — a −$12.50 refund receipt matches a −$12.50
@@ -127,13 +141,16 @@ function normalise(item: MatchItemInput, side: "receipt" | "statement line"): Ma
   let cents: number;
   if (item.amountCents !== undefined) {
     if (!Number.isSafeInteger(item.amountCents)) {
-      throw new Error(`receipt-statement match: ${side} ${item.ref} amountCents must be an integer (got ${item.amountCents})`);
+      throw new Error(`receipt-statement match: ${side} ${item.ref} amountCents must be a safe integer number of cents (got ${item.amountCents})`);
     }
     cents = item.amountCents;
   } else if (typeof item.amount === "string") {
     const parsed = parseSignedAmount(item.amount);
     if (parsed === null) {
       throw new Error(`receipt-statement match: ${side} ${item.ref} amount "${item.amount}" is not parseable to integer cents`);
+    }
+    if (!Number.isSafeInteger(parsed)) {
+      throw new Error(`receipt-statement match: ${side} ${item.ref} amount "${item.amount}" does not resolve to a safe integer number of cents (got ${parsed})`);
     }
     cents = parsed;
   } else {
@@ -211,11 +228,27 @@ function resolve(receipts: MatchedItem[], statements: MatchedItem[]): Omit<Match
   };
 }
 
+function assertUniqueRefs(items: MatchedItem[], side: "receipts" | "statement lines"): void {
+  const seen = new Set<string>();
+  const dupes = new Set<string>();
+  for (const it of items) {
+    if (seen.has(it.ref)) dupes.add(it.ref);
+    else seen.add(it.ref);
+  }
+  if (dupes.size > 0) {
+    const list = [...dupes].map((r) => JSON.stringify(r)).join(", ");
+    throw new Error(
+      `receipt-statement match: duplicate source ref(s) on the ${side} side (${list}) — every item needs a unique non-empty ref; refusing to reconcile so no item can be silently dropped`,
+    );
+  }
+}
+
 /**
  * Reconcile receipts against statement lines 1:1 in exact integer cents.
  * See the module header for the ambiguity rule. Throws on items without a
- * source ref or with an amount that cannot be read as integer cents —
- * fail loudly rather than silently drop or guess.
+ * source ref, on duplicated refs on the same side, or with an amount that
+ * cannot be read as a safe integer number of cents — fail loudly rather than
+ * silently drop or guess.
  */
 export function matchReceiptsToStatement(
   receipts: MatchItemInput[],
@@ -223,6 +256,8 @@ export function matchReceiptsToStatement(
 ): MatchResult {
   const rs = receipts.map((r) => normalise(r, "receipt"));
   const ss = statementLines.map((s) => normalise(s, "statement line"));
+  assertUniqueRefs(rs, "receipts");
+  assertUniqueRefs(ss, "statement lines");
   return resolve(rs, ss);
 }
 
@@ -239,8 +274,10 @@ export function formatMatchTotal(cents: number): string {
  * a unique 1×1 amount. Other candidates stay candidates. Deterministic and
  * pure: returns a NEW MatchResult, never mutates the input.
  *
- * Throws when the index/ref do not name an item inside that candidate —
- * an unconfirmed guess is never accepted.
+ * Throws when the index/ref do not name an item inside that candidate, or
+ * when a ref names MORE THAN ONE item inside it (ambiguous/duplicate ref) —
+ * an unconfirmed guess is never accepted, and confirming a duplicated ref can
+ * never silently drop the item it aliased (#20965 item 7).
  */
 export function confirmCandidatePair(
   result: MatchResult,
@@ -252,8 +289,19 @@ export function confirmCandidatePair(
   if (!candidate) {
     throw new Error(`confirmCandidatePair: no duplicate candidate at index ${candidateIndex}`);
   }
-  const receipt = candidate.receipts.find((r) => r.ref === receiptRef);
-  const statement = candidate.statementLines.find((s) => s.ref === statementRef);
+  const receiptMatches = candidate.receipts.filter((r) => r.ref === receiptRef);
+  const statementMatches = candidate.statementLines.filter((s) => s.ref === statementRef);
+  const ambiguous = [
+    ...(receiptMatches.length > 1 ? [JSON.stringify(receiptRef)] : []),
+    ...(statementMatches.length > 1 ? [JSON.stringify(statementRef)] : []),
+  ];
+  if (ambiguous.length > 0) {
+    throw new Error(
+      `confirmCandidatePair: ref(s) ${ambiguous.join(", ")} are not unique inside candidate ${candidateIndex} (amount ${formatCents(candidate.amountCents)}) — ambiguous refs are refused so confirming can never silently drop an item`,
+    );
+  }
+  const receipt = receiptMatches[0];
+  const statement = statementMatches[0];
   if (!receipt || !statement) {
     throw new Error(
       `confirmCandidatePair: refs ${receiptRef}/${statementRef} are not both inside candidate ${candidateIndex} (amount ${formatCents(candidate.amountCents)})`,

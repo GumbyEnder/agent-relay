@@ -25,6 +25,11 @@
  *  7. CONFIRMATION     — confirmCandidatePair moves ONE owner-confirmed pair
  *                        out of a candidate group, re-resolves the rest, and
  *                        refuses refs that are not inside the candidate.
+ *  7b. UNIQUE REFS      — duplicated refs on one side (the buzzygrok #20965
+ *                        r1 Coffee/Parking case) are rejected upfront and
+ *                        ambiguous confirmation refs are refused, so no item
+ *                        can ever be silently dropped; amounts must resolve to
+ *                        SAFE INTEGER cents (string and numeric paths).
  *  8. RECIPE CONTRACT  — bookkeeping-prep keeps playbook "invoice" and its
  *                        existing tools, its outputContract gained the four
  *                        reconciliation items (old items kept), its
@@ -303,6 +308,136 @@ check("confirmCandidatePair refuses refs that are not inside the candidate", () 
   );
   assert.throws(() => confirmCandidatePair(r, 0, "R-NOPE", "ST-1"), /not both inside candidate/);
   assert.throws(() => confirmCandidatePair(r, 9, "R-1", "ST-1"), /no duplicate candidate/);
+});
+
+// ── 7b. duplicate refs and unsafe-integer amounts: hard rejection (#20965 item 7) ──
+check("duplicate receipt refs are rejected upfront with the refs named — no partial result, no silent drop", () => {
+  // The exact buzzygrok #20965 case: two $10 receipts BOTH carrying ref "r1"
+  // (Coffee and Parking) against two $10 statement lines. Under the old
+  // behaviour, confirming r1/s1 dropped the Parking receipt from every list
+  // and total. Now the match refuses before any pairing can happen.
+  const receipts = [
+    { ref: "r1", label: "Coffee", amountCents: 1000 },
+    { ref: "r1", label: "Parking", amountCents: 1000 },
+  ];
+  const statement = [
+    { ref: "s1", label: "COFFEE SHOP", amountCents: 1000 },
+    { ref: "s2", label: "CITY PARKING", amountCents: 1000 },
+  ];
+  let threw: Error | null = null;
+  try {
+    matchReceiptsToStatement(receipts, statement);
+  } catch (e) {
+    threw = e as Error;
+  }
+  assert.ok(threw instanceof Error, "duplicate refs must throw, never return a partial result");
+  const msg = (threw as Error).message;
+  assert.match(msg, /duplicate source ref/);
+  assert.match(msg, /"r1"/, "the error names the duplicated ref");
+  assert.match(msg, /receipts side/, "the error names the side");
+  // No candidate/pair/unmatched list can exist to lose data from — the throw
+  // IS the contract: every input item is either reconciled or rejected loudly.
+});
+
+check("duplicate statement-side refs are rejected too, and unique refs preserve every item", () => {
+  assert.throws(
+    () => matchReceiptsToStatement(
+      [{ ref: "R1", amountCents: 1000 }, { ref: "R2", amountCents: 1000 }],
+      [{ ref: "s1", amountCents: 1000 }, { ref: "s1", amountCents: 1000 }],
+    ),
+    /duplicate source ref.*statement lines.*"s1"/s,
+  );
+  // With unique refs the same 2-vs-2 group is preserved exactly: all 4 items
+  // surface in ONE candidate, nothing dropped, totals untouched.
+  const r = matchReceiptsToStatement(
+    [{ ref: "R1", label: "Coffee", amountCents: 1000 }, { ref: "R2", label: "Parking", amountCents: 1000 }],
+    [{ ref: "s1", label: "COFFEE SHOP", amountCents: 1000 }, { ref: "s2", label: "CITY PARKING", amountCents: 1000 }],
+  );
+  assert.equal(r.pairs.length, 0);
+  assert.equal(r.duplicateCandidates.length, 1);
+  assert.deepEqual(r.duplicateCandidates[0].receipts.map((x) => x.ref), ["R1", "R2"]);
+  assert.deepEqual(r.duplicateCandidates[0].statementLines.map((x) => x.ref), ["s1", "s2"]);
+  assert.deepEqual(r.unmatchedReceipts, []);
+  assert.deepEqual(r.unmatchedStatementLines, []);
+});
+
+check("empty/blank refs can never alias items — each is rejected as missing", () => {
+  assert.throws(() => matchReceiptsToStatement([{ ref: "", amountCents: 100 }], []), /missing a source ref/);
+  assert.throws(() => matchReceiptsToStatement([{ ref: "   ", amountCents: 100 }], []), /missing a source ref/);
+  assert.throws(() => matchReceiptsToStatement([], [{ ref: "", amountCents: 100 }]), /missing a source ref/);
+});
+
+check("confirmCandidatePair refuses ambiguous duplicate refs — confirming r1/s1 cannot drop Coffee or Parking", () => {
+  // Defence in depth: even a hand-built MatchResult carrying duplicate refs
+  // inside a candidate cannot be confirmed by the ambiguous ref.
+  const crafted: MatchResult = {
+    pairs: [],
+    unmatchedReceipts: [],
+    unmatchedStatementLines: [],
+    duplicateCandidates: [{
+      amountCents: 1000,
+      reason: "ambiguous-exact-amount",
+      receipts: [
+        { ref: "r1", label: "Coffee", amountCents: 1000 },
+        { ref: "r1", label: "Parking", amountCents: 1000 },
+      ],
+      statementLines: [
+        { ref: "s1", amountCents: 1000 },
+        { ref: "s2", amountCents: 1000 },
+      ],
+    }],
+    matchedTotalCents: 0,
+    unmatchedReceiptTotalCents: 0,
+    unmatchedStatementTotalCents: 0,
+  };
+  assert.throws(() => confirmCandidatePair(crafted, 0, "r1", "s1"), /"r1" are not unique inside candidate/s);
+  // And on a legitimately produced result, confirmation preserves every item.
+  let r = matchReceiptsToStatement(
+    [{ ref: "R1", label: "Coffee", amountCents: 1000 }, { ref: "R2", label: "Parking", amountCents: 1000 }],
+    [{ ref: "s1", amountCents: 1000 }, { ref: "s2", amountCents: 1000 }],
+  );
+  r = confirmCandidatePair(r, 0, "R1", "s1");
+  assert.equal(r.pairs.length, 2, "confirmed pair plus the unlocked R2↔s2 — all 4 items accounted for");
+  assert.equal(r.matchedTotalCents, 2000);
+  assert.deepEqual(r.unmatchedReceipts, []);
+  assert.deepEqual(r.unmatchedStatementLines, []);
+  assert.deepEqual(r.duplicateCandidates, []);
+});
+
+check("unsafe-integer amount strings and non-safe-integer amountCents are rejected", () => {
+  // parseAmountToCents parses unbounded digit runs, so an overflowing string
+  // yields a non-safe-integer float — the matcher must refuse it, like it
+  // already refuses non-integer numeric amountCents.
+  const huge = "$99999999999999999.99";
+  const parsed = parseAmountToCents(huge);
+  assert.notEqual(parsed, null, "precondition: the shared parser accepts the digits");
+  assert.equal(Number.isSafeInteger(parsed as number), false, "precondition: …but the cents are not safe");
+  assert.throws(
+    () => matchReceiptsToStatement([{ ref: "R1", amount: huge }], []),
+    /does not resolve to a safe integer number of cents/,
+  );
+  assert.throws(
+    () => matchReceiptsToStatement([], [{ ref: "S1", amount: huge }]),
+    /does not resolve to a safe integer number of cents/,
+  );
+  // Sub-cent precision never parses at all (shared regex allows ≤2 decimals).
+  assert.equal(parseAmountToCents("$10.005"), null);
+  assert.throws(
+    () => matchReceiptsToStatement([{ ref: "R1", amount: "$10.005" }], []),
+    /not parseable/,
+  );
+  // Numeric path: past 2^53−1 and fractional cents are both refused.
+  assert.throws(
+    () => matchReceiptsToStatement([{ ref: "R1", amountCents: Number.MAX_SAFE_INTEGER + 2 }], []),
+    /safe integer number of cents/,
+  );
+  assert.throws(
+    () => matchReceiptsToStatement([{ ref: "R1", amountCents: 10.5 }], []),
+    /safe integer number of cents/,
+  );
+  // Non-finite values cannot sneak through either.
+  assert.throws(() => matchReceiptsToStatement([{ ref: "R1", amountCents: NaN }], []), /safe integer number of cents/);
+  assert.throws(() => matchReceiptsToStatement([{ ref: "R1", amountCents: Infinity }], []), /safe integer number of cents/);
 });
 
 // ── 8. recipe contract assertions ───────────────────────────────────────────
