@@ -65,10 +65,21 @@ export function isOutboundDraftAsk(message: string): boolean {
   if (!m.trim()) return false;
   // A translation/explanation ask is never an outbound draft unless it ALSO says write/draft/compose.
   if (/\btranslat(?:e|es|ed|ing|ion|ions)\b/i.test(m) && !/\b(?:write|draft|compose)\b/i.test(m)) return false;
-  // #20965-6: a summary ask is not an outbound draft either — "Write a summary
-  // of this message from Sam: order 7731 hasn't shipped." must never receive a
-  // prepended negative-fact sentence. ("in summary," prose is not a summary ask.)
-  if (/(?<!\bin\s)\b(?:summari[sz]e|summari[sz]es|summari[sz]ed|summari[sz]ing|summari[sz]ation|summari[sz]ations|summary|summaries|summarise|summarised|summarising)\b/i.test(m))
+  // #20965-6 / #1005 review (buzzygrok #20985-4): exclude only asks whose
+  // DELIVERABLE is a summary — "Write a summary of this message from Sam: …"
+  // must never receive a prepended negative-fact sentence. The old broad regex
+  // excluded ANY message containing "summary" anywhere, which also killed real
+  // draft asks that merely mention one ("… Include a brief summary of the
+  // situation.", "Write an email … with a summary of …"). So anchor the check
+  // to the ask's deliverable: a summary noun phrase right after a
+  // write/give-style verb near the start, or a summarize/summarise verb at the
+  // start. Mid-message "in summary," prose or "with a summary" clauses do not
+  // make the ask a summary ask.
+  if (
+    /^(?:please\s+)?(?:(?:can|could)\s+you\s+)?(?:write|give|prepare|make|draft|produce|compose|create)\s+(?:me|us)?\s*(?:a|an|the|my|our|this|that)?\s*(?:brief|short|quick)?\s*summary\b/i.test(m) ||
+    /^(?:please\s+)?(?:(?:can|could)\s+you\s+)?summariz(?:e|es|ed|ing)\b/i.test(m) ||
+    /^(?:please\s+)?(?:(?:can|could)\s+you\s+)?summaris(?:e|es|ed|ing)\b/i.test(m)
+  )
     return false;
   if (
     /\b(?:explain|define|what\s+does|why\s+(?:is|did|was|does|will)|how\s+(?:do|does|is|can|should))\b/i.test(m) &&

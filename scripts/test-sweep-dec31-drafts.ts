@@ -210,6 +210,48 @@ if (settleNeg && omitTopics && isDraftAsk) {
   check("6-5 control: normal outbound draft still gets grounded negative fact", /Order 7731 hasn't shipped yet\./.test(r5c.text) && r5c.fired.includes("draft_negative_facts"), r5c.text);
 }
 
+// ── #1005 review (buzzygrok #20985 item 4): only summary-DELIVERABLE asks are
+//    excluded; real draft replies that merely mention a summary are drafts. ──
+if (isDraftAsk && settleNeg) {
+  // (1) buzzygrok's exact case: an outbound reply that asks to INCLUDE a brief
+  // summary — the deliverable is the reply, so the grounded shipping sentence
+  // must still be inserted.
+  const mentionAsk =
+    "Write a reply to Sam. Order 7731 hasn't shipped. Include a brief summary of the situation.";
+  check("R4 isOutboundDraftAsk: reply ask mentioning 'include a brief summary' is a draft", isDraftAsk(mentionAsk) === true);
+  const rM = settleNeg("Hi Sam,\n\nThanks for your patience.", mentionAsk);
+  check("R4 draft missing the shipping sentence gets 'Order 7731 hasn't shipped yet.' inserted", /Order 7731 hasn't shipped yet\./.test(rM.text) && rM.fired.includes("draft_negative_facts"), rM.text);
+
+  // (2) buzzygrok's exact counter-case: the deliverable IS a summary — untouched.
+  const summaryAsk = "Write a summary of this message from Sam: order 7731 hasn't shipped.";
+  const summaryText = "Sam reports that order 7731 has not shipped yet.";
+  check("R4 isOutboundDraftAsk: 'Write a summary of …' deliverable is not a draft", isDraftAsk(summaryAsk) === false);
+  const rS = settleNeg(summaryText, summaryAsk);
+  check("R4 summary output left unchanged (no negative-fact insertion)", rS.text === summaryText && rS.fired.length === 0, rS.text);
+
+  // (2b) More summary-deliverable asks that stay excluded.
+  const summarizeAsk = "Summarize this message from Sam: order 7731 hasn't shipped.";
+  check("R4 isOutboundDraftAsk: 'Summarize this …' is not a draft", isDraftAsk(summarizeAsk) === false);
+  const rSum2 = settleNeg(summaryText, summarizeAsk);
+  check("R4 'Summarize this …' output left unchanged", rSum2.text === summaryText && rSum2.fired.length === 0, rSum2.text);
+  const giveSummaryAsk = "Give me a summary of the message from Sam about order 7731.";
+  check("R4 isOutboundDraftAsk: 'Give me a summary of …' is not a draft", isDraftAsk(giveSummaryAsk) === false);
+  check("R4 isOutboundDraftAsk: 'Give me a summary of the email below …' is not a draft", isDraftAsk("Give me a summary of the email below about order 7731.") === false);
+  check("R4 isOutboundDraftAsk: 'Summarise this …' (British spelling) is not a draft", isDraftAsk("Summarise this message from Sam: order 7731 hasn't shipped.") === false);
+
+  // (2c) Control: "Write an email to Sam with a summary of …" — the deliverable
+  // is the EMAIL, not the summary, so it remains an outbound draft ask.
+  const emailSummaryAsk = "Write an email to Sam with a summary of the delay.";
+  check("R4 isOutboundDraftAsk: email-with-summary ask is an outbound email draft", isDraftAsk(emailSummaryAsk) === true);
+
+  // (3) A draft reply containing "In summary, …" prose is still settled, and a
+  // draft that already states the fact is not duplicated.
+  check("R4 isOutboundDraftAsk: 'In summary,' prose inside a reply ask does not block it", isDraftAsk("Write a reply to Sam. In summary, the order hasn't shipped.") === true);
+  const inSummaryDraft = "Hi Sam,\n\nIn summary, order 7731 hasn't shipped yet and I'm confirming the delivery date now.";
+  const rI = settleNeg(inSummaryDraft, mentionAsk);
+  check("R4 'In summary,' draft already stating the fact is unchanged (no duplicate)", rI.text === inSummaryDraft && rI.fired.length === 0, rI.text);
+}
+
 if (failures) {
   console.error(`\n${failures} check(s) failed`);
   process.exit(1);
