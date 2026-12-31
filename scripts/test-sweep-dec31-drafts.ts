@@ -83,6 +83,8 @@ const { readFileSync } = await import("node:fs");
 const serverSrc = readFileSync(new URL("../src/lib/buzzy/server.ts", import.meta.url), "utf8");
 check("server.ts wires settleDraftAddressee and settleDraftNegativeFacts into cleanReply chain",
   /settleDraftAddressee\(cleanReply/.test(serverSrc) && /settleDraftNegativeFacts\(/.test(serverSrc));
+check("server.ts passes the full user message to both draft guards (end-to-end reproduction)",
+  /settleDraftAddressee\(cleanReply, message\)/.test(serverSrc) && /settleDraftNegativeFacts\(settleDraftAddressee\(cleanReply, message\)\.text, message\)/.test(serverSrc));
 
 // ── #20926-5 (buzzygrok): three reproduced regressions on PR #1005 + controls ──
 const isDraftAsk = ns.isOutboundDraftAsk as undefined | ((m: string) => boolean);
@@ -146,6 +148,66 @@ if (isDraftAsk && omitTopics) {
   check("5b isOutboundDraftAsk: genuine draft ask is a draft", isDraftAsk("Write a reply to Sam about order 7731.") === true);
   check("5c omittedMentionTopics detects 'Do not mention shipping or delivery'", omitTopics("Do not mention shipping or delivery details; I'll handle that by phone.").has("shipping"));
   check("5c omittedMentionTopics empty without an omit instruction", omitTopics("Write a reply to Sam. Order 7731 hasn't shipped.").size === 0);
+}
+
+// ── #20965 item 6 (buzzygrok review of #1005 @ f540eaef): five exceptions, all fixed ──
+if (settleAddressee) {
+  // (1) Recipient vs mentioned customer: the plumber is the recipient; "for my
+  // customer Lena" is a trailing beneficiary, NOT an addressee — the wrong
+  // "Hi Lena," greeting must be corrected to "Hello,".
+  const benAsk = "Write a message to my plumber about the job for my customer Lena.";
+  const r1 = settleAddressee("Hi Lena,\n\nCan you come take a look at the job?", benAsk);
+  check("6-1 'for my customer Lena' after 'about …' is not the recipient — greeting corrected", r1.text.startsWith("Hello,") && !r1.text.startsWith("Hi Lena") && r1.fired.includes("draft_addressee"), r1.text);
+  // Control: "to my customer Lena" IS the addressee — greeting stays.
+  const r1c = settleAddressee("Hi Lena,\n\nI arranged a visit to the plumber for you.", "Write a message to my customer Lena explaining that I arranged a visit to the plumber.");
+  check("6-1 control: 'to my customer Lena' recipient keeps 'Hi Lena,'", r1c.text.startsWith("Hi Lena,") && r1c.fired.length === 0, r1c.text);
+  // Control: an actual message TO Lena keeps its greeting.
+  const r1d = settleAddressee("Hi Lena,\n\nFollowing up on your kitchen sink.", "write a reply to Lena about her leaking kitchen sink");
+  check("6-1 control: message actually TO Lena keeps 'Hi Lena,'", r1d.text.startsWith("Hi Lena,") && r1d.fired.length === 0, r1d.text);
+}
+
+if (settleNeg && omitTopics && isDraftAsk) {
+  // (2) "Don't forget to mention shipping." is a POSITIVE instruction — the
+  // grounded missing shipping sentence MUST still be inserted.
+  const ask2 = "Write a reply to Sam. Order 7731 hasn't shipped. Don't forget to mention shipping.";
+  const r2 = settleNeg("Hi Sam,\n\nThanks for your patience.", ask2);
+  check("6-2 'Don't forget to mention shipping' still inserts the shipping sentence", /Order 7731 hasn't shipped yet\./.test(r2.text) && r2.fired.includes("draft_negative_facts"), r2.text);
+  check("6-2 'do not forget to mention' is not an omit instruction", !omitTopics("Write a reply to Sam. Do not forget to mention shipping.").has("shipping"));
+  check("6-2 'remember to mention' is not an omit instruction", !omitTopics("Write a reply to Sam. Remember to mention shipping.").has("shipping"));
+
+  // (3) Omit span must terminate at the clause boundary: shipping omitted,
+  // but the discount sentence is still inserted.
+  const ask3 = "Write a reply to Sam. No discount was approved. Don't mention shipping, but say no discount was approved.";
+  const r3 = settleNeg("Hi Sam,\n\nThanks for your patience.", ask3);
+  check("6-3 omit stops at ', but': discount sentence still inserted", /No discount has been approved/.test(r3.text) && r3.fired.includes("draft_negative_facts"), r3.text);
+  check("6-3 omit stops at ', but': shipping still omitted", !/hasn't shipped|has not shipped/i.test(r3.text), r3.text);
+  check("6-3 omittedMentionTopics: ', but say no discount' suppresses ONLY shipping", omitTopics("Don't mention shipping, but say no discount was approved.").has("shipping") && !omitTopics("Don't mention shipping, but say no discount was approved.").has("discount"));
+  // Control: multi-topic omit still omits both ("or" is inside the clause).
+  const both = omitTopics("Do not mention shipping or delivery details.");
+  check("6-3 control: 'Do not mention shipping or delivery' still omits shipping", both.has("shipping"));
+
+  // (4) Curly apostrophe + Omit/Leave out/Skip verbs.
+  const ask4a = "Write a reply to Sam. Order 7731 hasn't shipped. Don’t mention shipping.";
+  const r4a = settleNeg("Hi Sam,\n\nThanks for your patience.", ask4a);
+  check("6-4 curly 'Don’t mention shipping.' omits the shipping sentence", !/hasn't shipped/i.test(r4a.text) && r4a.fired.length === 0, r4a.text);
+  const ask4b = "Write a reply to Sam. Order 7731 hasn't shipped. Omit shipping details.";
+  const r4b = settleNeg("Hi Sam,\n\nThanks for your patience.", ask4b);
+  check("6-4 'Omit shipping details.' omits the shipping sentence", !/hasn't shipped/i.test(r4b.text) && r4b.fired.length === 0, r4b.text);
+  check("6-4 'Leave out shipping' and 'Skip shipping' are omit instructions", omitTopics("Leave out shipping.").has("shipping") && omitTopics("Skip shipping.").has("shipping"));
+  // Control: without any omit instruction the shipping sentence is inserted.
+  const r4c = settleNeg("Hi Sam,\n\nThanks for your patience.", "Write a reply to Sam. Order 7731 hasn't shipped.");
+  check("6-4 control: no omit instruction still inserts the shipping sentence", /Order 7731 hasn't shipped yet\./.test(r4c.text) && r4c.fired.includes("draft_negative_facts"), r4c.text);
+
+  // (5) A summary ask is NOT an outbound draft — no inserted shipping sentence.
+  const ask5 = "Write a summary of this message from Sam: order 7731 hasn't shipped.";
+  const summary = "Sam reports that order 7731 has not shipped yet.";
+  const r5 = settleNeg(summary, ask5);
+  check("6-5 summary ask gets no inserted shipping sentence", r5.text === summary && r5.fired.length === 0, r5.text);
+  check("6-5 isOutboundDraftAsk: summary ask is not a draft", isDraftAsk(ask5) === false);
+  check("6-5 isOutboundDraftAsk: 'in summary,' prose is not blocked by the summary rule", isDraftAsk("Write a reply to Sam. In summary, the order hasn't shipped.") === true);
+  // Control: a normal outbound draft about order 7731 still gets the insertion.
+  const r5c = settleNeg("Hi Sam,\n\nThanks for your patience.", "Write an email to Sam about order 7731. Notes: the order hasn't shipped.");
+  check("6-5 control: normal outbound draft still gets grounded negative fact", /Order 7731 hasn't shipped yet\./.test(r5c.text) && r5c.fired.includes("draft_negative_facts"), r5c.text);
 }
 
 if (failures) {

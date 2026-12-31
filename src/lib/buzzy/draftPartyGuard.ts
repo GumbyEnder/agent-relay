@@ -46,18 +46,32 @@ function escRe(s: string): string {
 }
 
 /**
+ * #20965-6: iPhone-style curly apostrophes (U+2019, U+2018, U+02BC) normalized
+ * to ASCII so "Don’t mention shipping." and "hasn’t shipped" are detected the
+ * same as their straight-quote forms.
+ */
+export function normalizeTypographicApostrophes(s: string): string {
+  return String(s || "").replace(/[‘’ʼ]/g, "'");
+}
+
+/**
  * #20926-5b: true only when the user actually asked for outbound draft text
  * ("write a reply to…", "draft a message…", "reply to Sam…"). Translations,
  * explanations, summaries and ordinary questions are NOT drafts and must never
  * receive negative-fact insertions, however the notes happen to read.
  */
 export function isOutboundDraftAsk(message: string): boolean {
-  const m = String(message || "");
+  const m = normalizeTypographicApostrophes(String(message || ""));
   if (!m.trim()) return false;
   // A translation/explanation ask is never an outbound draft unless it ALSO says write/draft/compose.
   if (/\btranslat(?:e|es|ed|ing|ion|ions)\b/i.test(m) && !/\b(?:write|draft|compose)\b/i.test(m)) return false;
+  // #20965-6: a summary ask is not an outbound draft either — "Write a summary
+  // of this message from Sam: order 7731 hasn't shipped." must never receive a
+  // prepended negative-fact sentence. ("in summary," prose is not a summary ask.)
+  if (/(?<!\bin\s)\b(?:summari[sz]e|summari[sz]es|summari[sz]ed|summari[sz]ing|summari[sz]ation|summari[sz]ations|summary|summaries|summarise|summarised|summarising)\b/i.test(m))
+    return false;
   if (
-    /\b(?:explain|summari[sz]e|summarise|define|what\s+does|why\s+(?:is|did|was|does|will)|how\s+(?:do|does|is|can|should))\b/i.test(m) &&
+    /\b(?:explain|define|what\s+does|why\s+(?:is|did|was|does|will)|how\s+(?:do|does|is|can|should))\b/i.test(m) &&
     !/\b(?:write|draft|compose)\b/i.test(m)
   )
     return false;
@@ -75,17 +89,41 @@ export function isOutboundDraftAsk(message: string): boolean {
  * ("Do not mention shipping or delivery details", "don't talk about the
  * discount"). Returns the suppressed negative-fact topics: "shipping"
  * (covers shipping/delivery/dispatch) and/or "discount".
+ *
+ * #20965-6 hardening:
+ *  - typographic apostrophes are normalized first, so an iPhone-typed
+ *    "Don’t mention shipping." suppresses shipping exactly like the ASCII form;
+ *  - "Don't/Do not/Remember FORGET to mention X" is a POSITIVE instruction and
+ *    never suppresses X;
+ *  - an omit instruction stops at a clause boundary (a comma before
+ *    but/and/so, a semicolon, or a sentence end), so "Don't mention shipping,
+ *    but say no discount was approved." suppresses ONLY shipping;
+ *  - direct-object omissions without a mention verb ("Omit shipping details.",
+ *    "Leave out shipping.", "Skip shipping.") are recognized too.
  */
 export function omittedMentionTopics(message: string): Set<string> {
-  const m = String(message || "");
+  const m = normalizeTypographicApostrophes(String(message || ""));
   const topics = new Set<string>();
-  const re =
-    /\b(?:do\s+not|don'?t|does\s+not|never|without|omit(?:ting)?|leave\s+out|skip|avoid|exclude)\b[^.;!?\n]{0,60}?\b(?:mention|talk|discuss|bring|include|refer|say|write|state|cover|touch)\w*[^.;!?\n]*/gi;
+  const TRIG = String.raw`\b(?:do\s+not|don'?t|does\s+not|never|without|omit(?:ting)?|leave\s+out|skip|avoid|exclude)\b(?!\s+(?:forget|forgot|remember)\s+to\b)`;
+  // Clause text: no sentence terminators; a comma is only part of the clause
+  // when it does NOT introduce but/and/so (that comma ends the omit instruction).
+  const CLAUSE = String.raw`(?:[^.;!?\n,]|,(?!\s+(?:but|and|so)\b))`;
+  const SHIP = /\bship(?:ping|ped|ment|ments)?\b|\bdeliver(?:y|ies|ed|ing)?\b|\bdispatch/i;
+  const DISC = /\bdiscount\b|\b\d+(?:\.\d+)?\s*%/i;
+  // Form 1: trigger … mention-verb … topics, bounded by the clause.
+  const re = new RegExp(`${TRIG}${CLAUSE}{0,60}?\\b(?:mention|talk|discuss|bring|include|refer|say|write|state|cover|touch)\\w*${CLAUSE}*`, "gi");
   let hit: RegExpExecArray | null;
   while ((hit = re.exec(m)) !== null) {
     const seg = hit[0];
-    if (/\bship(?:ping|ped|ment|ments)?\b|\bdeliver(?:y|ies|ed|ing)?\b|\bdispatch/i.test(seg)) topics.add("shipping");
-    if (/\bdiscount\b|\b\d+(?:\.\d+)?\s*%/i.test(seg)) topics.add("discount");
+    if (SHIP.test(seg)) topics.add("shipping");
+    if (DISC.test(seg)) topics.add("discount");
+  }
+  // Form 2: trigger … topic directly ("Omit shipping details.", "Skip shipping.").
+  const reDirect = new RegExp(`${TRIG}${CLAUSE}{0,40}?\\b(?:ship(?:ping|ped|ment|ments)?|deliver(?:y|ies|ed|ing)?|dispatch\\w*|discount)\\b`, "gi");
+  while ((hit = reDirect.exec(m)) !== null) {
+    const seg = hit[0];
+    if (SHIP.test(seg)) topics.add("shipping");
+    if (DISC.test(seg)) topics.add("discount");
   }
   return topics;
 }
@@ -115,10 +153,17 @@ export function settleDraftAddressee(text: string, message: string): DraftSettle
   // #20926-5a: if the message explicitly directs the write TO that person by name
   // ("message to my customer Lena", "reply to customer Priya", "write to client Marcus"),
   // they ARE the recipient — their greeting is correct and must be preserved.
-  if (
+  // #20965-6: only a `to` phrase directed at them counts. A trailing beneficiary
+  // ("... about the job FOR my customer Lena") names the customer as the subject
+  // of the job, not the recipient — it must never keep a wrong greeting. A `for`
+  // phrase counts only when no `about` clause precedes it (then it is the addressee).
+  const directedToName =
     new RegExp(`\\b(?:reply|write|respond|message)\\s+to\\s+${escRe(first)}\\b`, "i").test(m) ||
-    new RegExp(`\\b(?:to|for)\\s+(?:my|our|the)?\\s*(?:customer|client)\\s+${escRe(first)}\\b`, "i").test(m)
-  ) {
+    new RegExp(`\\bto\\s+(?:my|our|the)?\\s*(?:customer|client)\\s+${escRe(first)}\\b`, "i").test(m);
+  const aboutIdx = m.search(/\babout\b/i);
+  const forHit = m.match(new RegExp(`\\bfor\\s+(?:my|our|the)?\\s*(?:customer|client)\\s+${escRe(first)}\\b`, "i"));
+  const forIsAddressee = forHit !== null && (aboutIdx === -1 || (forHit.index ?? 0) < aboutIdx);
+  if (directedToName || forIsAddressee) {
     return { text: body, fired: [] };
   }
 
@@ -132,7 +177,8 @@ export function settleDraftAddressee(text: string, message: string): DraftSettle
 // ── H-42: negative-fact notes stay true in the draft ─────────────────────────
 
 function negativeNotes(message: string): { unshipped: boolean; noDisc: boolean; pct: string | null; unknownDate: boolean; orderNum: string | null } {
-  const m = String(message || "");
+  // #20965-6: typographic apostrophes normalized so "hasn’t shipped" counts.
+  const m = normalizeTypographicApostrophes(String(message || ""));
   const unshipped = /\b(?:hasn'?t|has\s+not|haven'?t|have\s+not)\s+(?:been\s+)?shipped\b|\bnot\s+shipped\b|\bstill\s+unshipped\b/i.test(m);
   const discPct = m.match(/(\d+(?:\.\d+)?)\s*%\s+discount/i);
   const noDisc =
