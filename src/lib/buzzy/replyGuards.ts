@@ -16,11 +16,41 @@
  */
 
 /**
+ * Remove a mangled citation path fragment such as
+ *   Source)/07:_Accounting_Applications/7.04:_Invoicing_-_Terms_of_Payment_and_Cash_Discounts
+ * (H-47 Daily E2E #20887). A half-remembered link from the model has no `Source:`
+ * colon and no `https://` URL left in it, so neither `SOURCE_LINE` nor `URL_IN_LINE`
+ * (nor `urlsIn`) recognises it and both citation strippers pass it as prose.
+ * Only the literal `Source)` / `Source]` (+ optional `(` / `[` wrapper) glued to a
+ * space-free URL path is removed, and never inside code blocks or inline code.
+ */
+export function stripMangledCitationPaths(text: string): string {
+  const body = String(text || "");
+  if (!/sources?\s*[)\]]\s*\//i.test(body)) return body;
+  const code = codeRanges(body);
+  const re = /[ \t]*(?:\(\s*|\[\s*)?\bSources?(?:\*\*)?\s*[)\]][ \t]*\/[^\s<>"'`)\]]+/gi;
+  let out = "";
+  let last = 0;
+  for (const m of body.matchAll(re)) {
+    const start = m.index ?? 0;
+    const token = m[0];
+    const end = start + token.length;
+    if (code.some(([a, b]) => start >= a && end <= b)) continue;
+    // Keep sentence punctuation that closed the fragment ("$500." keeps its dot).
+    const tailPunct = (token.match(/[.,;:]+$/)?.[0]) ?? "";
+    out += body.slice(last, start) + tailPunct;
+    last = end;
+  }
+  if (!last) return body;
+  return (out + body.slice(last)).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n");
+}
+
+/**
  * Remove an internal "CITE:" marker the model copied out of its instructions. The
  * URL that follows is kept — it is the citation, and the person needs it.
  */
 export function stripCitationMarkers(text: string): string {
-  return String(text || "")
+  return stripMangledCitationPaths(text)
     .replace(/\bCITE:[ \t]*/gi, "")
     .replace(/[ \t]+$/gm, "")
     .replace(/\n{3,}/g, "\n\n")
