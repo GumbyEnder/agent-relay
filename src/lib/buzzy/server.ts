@@ -7225,6 +7225,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       pastedTables,
       historyTables: historyUserMessages.flatMap((t) => parsePastedTables(t)),
       calcTexts: calcResultTexts,
+      // Approved option 1 (#20861): the renderer-computed total of the sheet
+      // THIS turn rendered is evidence — the model was handed the figure by the
+      // tool result (#908), so echoing it is not invention. Per-turn variable,
+      // null when nothing rendered: no stale total can ride along.
+      sheetTotalText: renderedSheetTotal,
       ownerText: message,
       historyOwnerText: historyUserMessages.join("\n"),
       inJourney: dataSheetJob,
@@ -7414,6 +7419,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
         pastedTables,
         historyTables: historyUserMessages.flatMap((t) => parsePastedTables(t)),
         calcTexts: calcResultTexts,
+        // Same evidence as the first pass (#20861 option 1). The late retry is a
+        // text-only regeneration — no tool loop runs inside it — so this reads
+        // THIS turn's renderedSheetTotal (null when nothing rendered): a stale
+        // total from another sheet or turn cannot leak into the retry.
+        sheetTotalText: renderedSheetTotal,
         ownerText: message,
         historyOwnerText: historyUserMessages.join("\n"),
         inJourney: dataSheetJob,
