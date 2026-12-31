@@ -358,6 +358,57 @@ console.log("H-23 part 4: form tag does not follow an extractor replacement");
   ok("persistJourneyData prunes persisted discovery_form without persisting live jobDiscoveryForm set",
     persistBody.includes("withoutRevokedDiscoveryFormTags(persistedDiscoveryFormKeys, jobDiscoveryFormRevoked)") &&
       !persistBody.includes("discovery_form: [...jobDiscoveryForm]"));
+
+  // #20680 follow-up: persistJourneyData must commit discovery values and the
+  // pruned discovery_form tag set in ONE UPDATE, never two separate UPDATEs.
+  ok("persistJourneyData issues exactly one UPDATE buzzy_jobs",
+    (persistBody.match(/UPDATE buzzy_jobs/g) || []).length === 1,
+    String((persistBody.match(/UPDATE buzzy_jobs/g) || []).length));
+  await (async () => {
+    const runPersist = (initialData: Record<string, unknown>, failSql: boolean) => {
+      const queries: string[] = [];
+      const params: unknown[][] = [];
+      const fakeSql = (_strings: TemplateStringsArray, ...vals: unknown[]) => {
+        queries.push(_strings.join("?"));
+        params.push(vals);
+        if (failSql) return Promise.reject(new Error("simulated single-statement failure"));
+        // Simulate Postgres shallow `||` merge of the JSON patch argument.
+        const patchIdx = vals.findIndex((v) => typeof v === "string" && v.includes('"discovery"'));
+        const patch = JSON.parse(String(vals[patchIdx]));
+        Object.assign(initialData, patch);
+        return Promise.resolve([]);
+      };
+      const revoked = new Set(["parties"]);
+      const persistedKeysLive = new Set(["parties", "end_goal"]);
+      const persistFnBody = persistBody.slice(0, persistBody.indexOf("\n  };\n") + 6);
+      const fn = new Function(
+        "sql", "journeyDiscovery", "discoveryValues", "slotValues", "jobDiscoverySkipped",
+        "STATEMENT_IDS", "jobId", "userId", "jobDiscoveryFormRevoked", "persistedDiscoveryFormKeys",
+        "withoutRevokedDiscoveryFormTags", "console",
+        `${persistFnBody.replace(/: (?:Record<string, [a-z]+>|string\[\])/g, "")} return persistJourneyData;`,
+      ) as (...a: unknown[]) => () => Promise<void>;
+      const persist = fn(
+        fakeSql, [{ id: "parties" }], { parties: EXTRACTED_TITLE }, {}, new Set(), [],
+        "job-1", "user-1", revoked, persistedKeysLive,
+        withoutRevokedDiscoveryFormTags, { warn: () => {} },
+      );
+      return persist().then(() => ({ queries, params, initialData, revoked, persistedKeysLive }));
+    };
+    await runPersist({ discovery_form: ["parties", "end_goal"] }, false).then((r) => {
+      ok("single UPDATE applies discovery + pruned discovery_form together and clears in-memory revoked state",
+        r.queries.length === 1 && r.queries[0].includes("UPDATE buzzy_jobs") &&
+          (r.initialData.discovery_form as string[]).join(",") === "end_goal" &&
+          (r.initialData.discovery as Record<string, string>).parties === EXTRACTED_TITLE &&
+          r.revoked.size === 0 && r.persistedKeysLive.size === 1 && r.persistedKeysLive.has("end_goal"),
+        JSON.stringify({ n: r.queries.length, data: r.initialData }));
+    });
+    await runPersist({ discovery_form: ["parties"] }, true).then((r) => {
+      ok("when the single UPDATE fails, persisted data and in-memory tag state stay untouched",
+        r.queries.length === 1 && r.initialData.discovery === undefined &&
+          (r.initialData.discovery_form as string[]).join(",") === "parties" &&
+          r.revoked.has("parties") && r.persistedKeysLive.has("parties"));
+    });
+  })();
 }
 
 if (failed) {
