@@ -66,6 +66,139 @@ const ASR_SYSTEM =
 const ASR_USER_TEXT = "Transcribe the audio verbatim.";
 
 /**
+ * High-confidence local detector for a clip that is ONLY stationary broadband
+ * noise (pink/white noise) or a steady tone — no speech bursts, no pauses.
+ *
+ * Why (Daily E2E #20887, M-11/M-12 family): given loud stationary noise, the
+ * multimodal ASR model invents a stock sentence ("I'm going to be a little bit
+ * late."). Asking it about pure noise at all can only lose words in the composer.
+ * For real WAV/PCM16 clips whose 20 ms short-time RMS envelope is nearly constant
+ * (coefficient of variation <= 0.30 and P90/P10 <= 2.2 — pink noise measures
+ * ~0.18–0.24 and 1.6–1.8, whereas speech with syllable bursts measures ~0.8–1.2 and
+ * P90/P10 well above 4), we return SILENCE locally in 0 ms with no model call.
+ *
+ * Conservative on purpose: speech over noise still modulates and passes to the
+ * model; invalid headers (and the all-zero synthetic buffers in tests) return
+ * false; non-WAV formats are never inspected here. Does NOT claim to catch speech
+ * buried under pink noise — that path still goes to the transcriber.
+ *
+ * Three guards keep real speech out of the net (#20926 item 7 — the gate once ate
+ * a short steady phrase, and a stereo clip's second channel, and the CI voice
+ * probe failed on the empty transcript):
+ *  - Energy is the LOUDEST channel of each 20 ms frame, never channel 0 alone:
+ *    a clip whose speech sits in the right channel is judged by that channel's
+ *    envelope, and a modulated channel saves the clip beside a steady hum.
+ *  - A clip under 1.5 s is never gated: the hallucination family this targets
+ *    (#20887 M-11) is sustained noise across a turn, and a short steady clip is
+ *    as likely to be a hummed note or a monotone phrase as a noise bed. The
+ *    model answers SILENCE itself when there is nothing to hear.
+ *  - A flat clip oscillating in the voiced band (70–350 positive zero-crossings
+ *    per second, the human F0 range with margin) goes to the model too: a
+ *    sustained vowel is flat AND in that band. DC and mains hum (0, 50/60 Hz),
+ *    steady test tones (1 kHz) and noise beds (1.6k+ crossings/s) are not, and
+ *    stay gated — which is what #1006 (#20887 M-11) was for.
+ */
+export function isStationaryNoiseWav(audio: Uint8Array): boolean {
+  try {
+    if (audio.byteLength < 1000) return false;
+    const dv = new DataView(audio.buffer, audio.byteOffset, audio.byteLength);
+    const str4 = (off: number) => String.fromCharCode(audio[off]!, audio[off + 1]!, audio[off + 2]!, audio[off + 3]!);
+    if (str4(0) !== "RIFF" || str4(8) !== "WAVE") return false;
+
+    let fmtSeen = false;
+    let pcmFormat = false;
+    let channels = 0;
+    let sampleRate = 0;
+    let bits = 0;
+    let dataOff = -1;
+    let dataLen = 0;
+    let off = 12;
+    while (off + 8 <= audio.byteLength) {
+      const id = str4(off);
+      const size = dv.getUint32(off + 4, true);
+      const body = off + 8;
+      if (id === "fmt " && body + 16 <= audio.byteLength) {
+        fmtSeen = true;
+        pcmFormat = dv.getUint16(body, true) === 1;
+        channels = dv.getUint16(body + 2, true);
+        sampleRate = dv.getUint32(body + 4, true);
+        bits = dv.getUint16(body + 14, true);
+      } else if (id === "data") {
+        dataOff = body;
+        dataLen = Math.min(size, audio.byteLength - body);
+        break;
+      }
+      off = body + size + (size % 2);
+    }
+    if (!fmtSeen || !pcmFormat || bits !== 16 || (channels !== 1 && channels !== 2)) return false;
+    if (dataOff < 0 || sampleRate < 8000 || sampleRate > 48000) return false;
+
+    const bytesPerSample = 2 * channels;
+    const totalSamples = Math.floor(dataLen / bytesPerSample);
+    // #20926 item 7: a short steady clip is as likely to be a hummed note or a
+    // monotone phrase as a noise bed, and the hallucination family this gate
+    // targets (#20887 M-11) is sustained noise across a turn. Under 1.5 s the
+    // clip goes to the model, which answers SILENCE itself when there is nothing.
+    if (totalSamples < sampleRate * 1.5) return false;
+
+    const frameLen = Math.max(1, Math.round(sampleRate * 0.02)); // 20 ms
+    const frameCount = Math.floor(totalSamples / frameLen);
+    if (frameCount < 20) return false;
+    // Per-frame energy is the LOUDEST channel's RMS, never channel 0 alone
+    // (#20926 item 7): a stereo clip whose voice sits in the right channel is
+    // measured there too, and the voiced-band check below reads every channel,
+    // so a steady hum on one channel cannot hide speech on the other.
+    const rms: number[] = [];
+    for (let f = 0; f < frameCount; f++) {
+      let best = 0;
+      for (let c = 0; c < channels; c++) {
+        let sumSq = 0;
+        const base = dataOff + f * frameLen * bytesPerSample + c * 2;
+        for (let i = 0; i < frameLen; i++) {
+          const s = dv.getInt16(base + i * bytesPerSample, true) / 32768;
+          sumSq += s * s;
+        }
+        best = Math.max(best, Math.sqrt(sumSq / frameLen));
+      }
+      rms.push(best);
+    }
+    const mean = rms.reduce((a, b) => a + b, 0) / rms.length;
+    if (mean < 0.003 || mean > 0.98) return false; // digital silence / clipping floor untouched
+    const sorted = [...rms].sort((a, b) => a - b);
+    const p10 = sorted[Math.floor(rms.length * 0.1)]!;
+    const p90 = sorted[Math.floor(rms.length * 0.9)]!;
+    const ratio = p90 / Math.max(p10, 1e-4);
+    if (ratio > 2.2) return false;
+    const sd = Math.sqrt(rms.reduce((s, v) => s + (v - mean) * (v - mean), 0) / rms.length);
+    const cv = sd / mean;
+    if (cv > 0.3) return false;
+    // Flat alone is not noise (#20926 item 7): a sustained vowel — one steady
+    // phrase, a hummed note — has a flat envelope too. Require the signal to sit
+    // OUTSIDE the voiced band: 70–350 positive zero-crossings per second is the
+    // human F0 range with margin, and speech-like cadence lives there. Measured:
+    // the CI voice probe's tone cadence (299–899/s) and a sustained vowel are in
+    // the band and pass; DC hum (0/s), mains hum (50/60/s), a 1 kHz test tone
+    // (1000/s) and pink/white noise (1600+/s) are outside and stay gated. Every
+    // channel is counted, so a right-channel voice passes even when the left
+    // channel carries a hum.
+    for (let c = 0; c < channels; c++) {
+      let cross = 0;
+      let prev = dv.getInt16(dataOff + c * 2, true);
+      for (let i = 1; i < totalSamples; i++) {
+        const v = dv.getInt16(dataOff + (i * channels + c) * 2, true);
+        if (prev < 0 && v >= 0) cross++;
+        prev = v;
+      }
+      const zcr = cross / (totalSamples / sampleRate);
+      if (zcr >= 70 && zcr <= 350) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Correct ASR text only, after silence filtering. Keep in sync with Talk's
  * brandName: require a Be/Bee prefix (not bare "Zil" or "Zilla"), allow the
  * heard "Bezella", clipped "Beezill" and misheard "Beezillic" (M-06 daily
@@ -198,6 +331,11 @@ export async function transcribeAudio(
 
   const url = BASE_URL.replace(/\/+$/, "") + "/chat/completions";
   const started = Date.now();
+  // Pure stationary noise / steady tone never reaches the model: no speech can be
+  // transcribed from it, and asking only invites a hallucinated stock sentence.
+  if (format === "wav" && isStationaryNoiseWav(audio)) {
+    return { text: "", ms: Date.now() - started, model: ASR_MODEL };
+  }
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${API_KEY}` },
