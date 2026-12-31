@@ -269,6 +269,51 @@ console.log("\npure helper — reply settling on the exact repro");
   check(!conflictSettled.includes("$140.50") && !conflictSettled.includes("$133.00"), "no total is silently asserted while the conflict stands");
 }
 
+// ── 1b. Reviewer #20701 item 4 regressions (mocked, pure) ───────────────────
+console.log("\npure helper — #20701 item 4: uncomma'd >=$1000, unparsed rows, negation, conflict-eq-row + subtotals");
+{
+  // (1) $1,000.00 / $1000.00 and a correct uncomma'd reply "The total is $1070.00."
+  const mComma = "Count repeated invoices only once and give me the total:\nK-104 rent $20.00\nK-104 rent $20.00\nK-105 food $30.00\nK-106 taxi $20.00\nK-107 rent $1,000.00";
+  check(dedup.settleExpenseDedupReply("The total is $1070.00.", mComma) === "The total is $1070.00.", "uncomma'd correct $1070.00 is NOT mangled into $1,070.000.00");
+  const mPlain1000 = mComma.replace("$1,000.00", "$1000.00");
+  const pPlain = dedup.planInvoiceDedup(dedup.parseInvoiceRows(mPlain1000));
+  check(dedup.parseInvoiceRows(mPlain1000).length === 5 && pPlain.totalCents === 107000, "a $1000.00 (uncomma'd) row is NOT dropped and sums with the rest to $1,070.00");
+  const fixedWrong = dedup.settleExpenseDedupReply("The total is $870.00.", mPlain1000);
+  check(fixedWrong.includes("$1,070.00") && !fixedWrong.includes("$870.00"), `a wrong $870.00 total corrects cleanly to $1,070.00 (got ${JSON.stringify(fixedWrong)})`);
+
+  // (2) Markdown table row parsed; an unreadable row leaves the reply UNCHANGED.
+  const mTable = "Count repeated invoices once:\nK-104 rent $20.00\nK-104 rent $20.00\nK-105 food $30.00\n| K-107 | Rent | $50.00 |";
+  const pTable = dedup.parseInvoiceRowsChecked(mTable);
+  check(pTable.rows.length === 4 && pTable.unparsed.length === 0, "Markdown table row | K-107 | Rent | $50.00 | is parsed, not silently ignored");
+  check(dedup.planInvoiceDedup(pTable.rows).totalCents === 10000, "table row's $50.00 joins the deduped sum ($20 + $30 + $50 = $100)");
+  const mUnreadable = mTable + "\n| K-108 | Supplies | call for quote |";
+  const partialReply = "The total is $70.00.";
+  check(dedup.parseInvoiceRowsChecked(mUnreadable).unparsed.length === 1, "an unreadable table row is reported as unparsed");
+  check(dedup.settleExpenseDedupReply(partialReply, mUnreadable) === partialReply, "with ANY unreadable invoice row the reply is left byte-for-byte unchanged (no partial-total rewrite)");
+  const mBadPlain = "Count repeated invoices once:\nK-104 rent $20.00\nK-104 rent $20.00\nK-105 food $30.00\nK-108 misc unknown";
+  check(dedup.settleExpenseDedupReply(partialReply, mBadPlain) === partialReply, "an unreadable plain invoice row also blocks any total rewrite");
+
+  // (3) Negated dedupe requests never trigger dedupe.
+  const mNeg = "Do not deduplicate these invoices; count every line.\nK-104 rent $20.00\nK-105 food $30.00\nK-104 rent $20.00";
+  check(dedup.asksToCountRepeatedOnce(mNeg) === false, "'Do not deduplicate these invoices; count every line.' does NOT ask for dedupe");
+  check(dedup.asksToCountRepeatedOnce("Don't dedup these, count every line:\nK-104 a $1\nK-105 b $2\nK-104 c $1") === false, "\"Don't dedup\" negation respected");
+  check(dedup.settleExpenseDedupReply("The total is $70.00.", mNeg) === "The total is $70.00.", "negated-dedupe reply ($20+$30+$20=$70, every line counted) passes through unchanged");
+
+  // (4) Conflict with a reported total equal to one row's amount still asks;
+  // and a secondary subtotal is never rewritten as the grand total.
+  const mConf = "Count repeated invoices only once:\nK-104 ink $20.00\nK-104 ink $30.00\nK-105 tape $40.00\nK-107 ship $90.00";
+  const confOut = dedup.settleExpenseDedupReply("The total is $90.00.", mConf);
+  check(confOut.includes("which one is right") && confOut.includes("K-104") && confOut.includes("$20.00") && confOut.includes("$30.00"), "conflict + reported total equal to a row's amount ($90.00) DOES add the clarifying question");
+  check(!confOut.includes("The total is $90.00."), "the conflicting $90.00 total claim is not left standing");
+
+  const mSub = "Count repeated invoices only once:\nK-104 ink $20.00\nK-104 ink $20.00\nK-105 tape $30.00\nK-107 ship $1000.00";
+  const subReply = "Sub-total is $50.00. The total is $1070.00.";
+  const subOut = dedup.settleExpenseDedupReply(subReply, mSub);
+  check(subOut.includes("Sub-total is $50.00."), "a secondary subtotal keeps its own figure and is never rewritten as the grand total");
+  check(!subOut.includes("$1070.00") && subOut.includes("$1,050.00"), "only the wrong headline total ($1070 -> $1,050) is corrected beside a subtotal");
+  check(dedup.settleExpenseDedupReply("Partial total: $50.00.", mSub) === "Partial total: $50.00.", "a reply stating only a subtotal is never rewritten into a grand total");
+}
+
 // ── 2. E2E through chatLoop: the settled reply is delivered AND persisted ───
 console.log("\nchatLoop — wrong $86.75 total is corrected end to end");
 scenario.main = WRONG_REPLY;
@@ -324,6 +369,29 @@ scenario.main = "The total is $140.50.";
   check(extra === 0, `no extra generation was spent (got ${extra})`);
   const persisted = await countRows("SELECT count(*)::int AS n FROM buzzy_chat_messages WHERE user_id = 'u_h44_4' AND role = 'assistant' AND content LIKE '%which one is right%'");
   check(persisted === 1, "the clarifying question is what got persisted");
+}
+
+// ── 2b. E2E mocked chatLoop for the #20701 item 4 cases ──────────────────────
+console.log("chatLoop — negated dedupe ask, uncomma'd $1000 rows and unparsed rows end to end");
+const mNegE2E = "Do not deduplicate these invoices; count every line.\nK-104 rent $20.00\nK-105 food $30.00\nK-104 rent $20.00";
+scenario.main = "The total is $70.00.";
+{
+  const { turn, extra } = await turnFor("u_h44_5_neg", mNegE2E);
+  check(turn.ok === true && String(turn.reply).includes("$70.00") && !String(turn.reply).includes("Counted"), "E2E negated dedupe: $70.00 every-line total ships with no dedupe note", );
+  check(extra === 0, "E2E negated dedupe: zero extra generations");
+}
+const m1000E2E = "Count repeated invoices only once and give me the total:\nK-104 rent $20.00\nK-104 rent $20.00\nK-105 food $30.00\nK-106 taxi $20.00\nK-107 rent $1000.00";
+scenario.main = "The total is $1070.00.";
+{
+  const { turn, extra } = await turnFor("u_h44_6_1000", m1000E2E);
+  check(turn.ok === true && turn.reply === "The total is $1070.00.", `E2E uncomma'd $1000 row + $1070.00 reply ships byte-for-byte (got ${JSON.stringify(turn.reply)})`);
+  check(extra === 0, "E2E uncomma'd $1000: zero extra generations");
+}
+scenario.main = "The total is $70.00.";
+{
+  const mUnparsedE2E = mNegE2E.replace("Do not deduplicate these invoices; count every line.", "Count repeated invoices only once:") + "\n| K-108 | Misc | call me |";
+  const { turn } = await turnFor("u_h44_7_unparsed", mUnparsedE2E);
+  check(turn.ok === true && turn.reply === "The total is $70.00.", "E2E unreadable row: model reply left unchanged rather than rewritten to a partial sum");
 }
 
 // ── 3. source pins: the wiring the suite depends on ─────────────────────────

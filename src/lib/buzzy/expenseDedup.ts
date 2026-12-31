@@ -94,26 +94,72 @@ export function formatCents(cents: number): string {
 // `<invoice-id> <desc…> <$amount>`: the id must contain a digit (so prose
 // words are never mistaken for one), the amount is the last token.
 const ID_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
-const AMOUNT_SHAPE = /^\$?\s*-?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?$/;
+// Allow BOTH comma-grouped ($1,000.00) and uncomma'd ($1000.00) thousands —
+// the old \d{1,3}(?:,\d{3})* dropped uncomma'd >=1000 rows from the sum.
+const AMOUNT_SHAPE = /^\$?\s*-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/;
 
-/** Parse every `<invoice-id> <desc> <$amount>` line of a message, in order. */
-export function parseInvoiceRows(message: string): InvoiceRow[] {
+/**
+ * Parse the owner's invoice lines and also report lines that LOOK like an
+ * invoice row (carry an id token with a digit or a $ amount) but could not be
+ * read in full — e.g. a malformed table row. Supported shapes:
+ *   - `<id> <desc…> <$amount>` (description optional) and bullet/numbered forms
+ *   - Markdown / pipe table rows `| K-107 | Rent | $50.00 |` (header and
+ *     `|---|` separator lines are skipped)
+ * Anything else in prose (instructions, headers without amounts) is ignored,
+ * NOT reported as an unread invoice row. When `unparsed` is non-empty the
+ * caller must leave the model's reply unchanged rather than settle a partial
+ * sum over only the rows it happened to read.
+ */
+export function parseInvoiceRowsChecked(message: string): { rows: InvoiceRow[]; unparsed: string[] } {
   const rows: InvoiceRow[] = [];
+  const unparsed: string[] = [];
   for (const rawLine of String(message ?? "").split(/\r?\n/)) {
-    const line = rawLine.replace(/^\s*(?:[-*•]\s+|\d+[.)]\s+)/, "").trim();
-    if (!line) continue;
-    const tokens = line.split(/\s+/);
-    if (tokens.length < 2) continue;
-    const amountToken = tokens[tokens.length - 1];
-    if (!AMOUNT_SHAPE.test(amountToken)) continue;
+    const stripped = rawLine.replace(/^\s*(?:[-*•]\s+|\d+[.)]\s+)/, "").trim();
+    if (!stripped) continue;
+
+    if (stripped.includes("|")) {
+      if (/^[\s|:-]+$/.test(stripped)) continue; // |---|---| separator
+      const cells = stripped.split("|").map((c) => c.trim()).filter((c) => c.length > 0);
+      if (cells.length < 2) continue;
+      // Header row: no currency figure anywhere and no id-like cell with a digit.
+      if (!cells.some((c) => /\$/.test(c)) && !cells.some((c) => ID_SHAPE.test(c) && /\d/.test(c))) continue;
+      const idIdx = cells.findIndex((c) => ID_SHAPE.test(c) && /\d/.test(c));
+      const idRaw = idIdx >= 0 ? cells[idIdx] : "";
+      // Prefer the last cell as the amount column (standard `| id | desc | amount |`).
+      const amountToken = cells[cells.length - 1].replace(/[|;]+$/g, "").trim();
+      const cents = AMOUNT_SHAPE.test(amountToken) ? parseAmountToCents(amountToken) : null;
+      if (idIdx >= 0 && cents !== null) {
+        const desc = cells.filter((_, i) => i !== idIdx && i !== cells.length - 1).join(" ");
+        rows.push({ idRaw, idKey: idRaw.trim().toLowerCase(), desc, cents });
+      } else {
+        unparsed.push(rawLine.trim());
+      }
+      continue;
+    }
+
+    const tokens = stripped.split(/\s+/);
+    const amountToken = tokens[tokens.length - 1].replace(/[|;]+$/g, "").trim();
+    const idToken = tokens[0];
+    const looksLikeRow =
+      (ID_SHAPE.test(idToken) && /\d/.test(idToken)) || /\$\s?\d/.test(stripped);
+    if (!looksLikeRow) continue; // prose instruction line, not an invoice row
+    if (!ID_SHAPE.test(idToken) || !/\d/.test(idToken) || tokens.length < 2 || !AMOUNT_SHAPE.test(amountToken)) {
+      unparsed.push(rawLine.trim());
+      continue;
+    }
     const cents = parseAmountToCents(amountToken);
-    if (cents === null) continue;
-    const idRaw = tokens[0];
-    if (!ID_SHAPE.test(idRaw) || !/\d/.test(idRaw)) continue;
-    if (tokens.length < 3) continue; // `<id> <desc> <$amount>` needs a description
-    rows.push({ idRaw, idKey: idRaw.trim().toLowerCase(), desc: tokens.slice(1, -1).join(" "), cents });
+    if (cents === null) {
+      unparsed.push(rawLine.trim());
+      continue;
+    }
+    rows.push({ idRaw: idToken, idKey: idToken.trim().toLowerCase(), desc: tokens.slice(1, -1).join(" "), cents });
   }
-  return rows;
+  return { rows, unparsed };
+}
+
+/** Parse every readable `<invoice-id> <desc> <$amount>` (or table) row, in order. */
+export function parseInvoiceRows(message: string): InvoiceRow[] {
+  return parseInvoiceRowsChecked(message).rows;
 }
 
 // ── the ask ─────────────────────────────────────────────────────────────────
@@ -127,7 +173,12 @@ const SUM_VERB = /\b(count|counting|counted|total|sum|add|add\s+up|tally|bill|ch
  * dedupe by invoice. Ordinary totals, bare numbers and prose never match.
  */
 export function asksToCountRepeatedOnce(message: string): boolean {
-  const text = String(message ?? "");
+  const raw = String(message ?? "");
+  // Respect negated requests FIRST: "Do not deduplicate these invoices; count
+  // every line" must never arm dedupe just because the word 'deduplicate' is in it.
+  const NEGATED_DEDUP = /\b(?:do\s+not|don't|dont|never)\s+(?:[^.\n;]{0,30}?\s)?(?:de-?duplicat\w*|dedup\w*)\b/gi;
+  const text = raw.replace(NEGATED_DEDUP, " ");
+  if (/\b(?:count|include|keep)\s+(?:every|all|each)\b/i.test(text) && !ONCE_CUE.test(text)) return false;
   if (/\bde-?duplicat\w*|dedup\b/i.test(text)) return true;
   return REPEAT_CUE.test(text) && ONCE_CUE.test(text) && SUM_VERB.test(text);
 }
@@ -185,10 +236,19 @@ export function planInvoiceDedup(rows: InvoiceRow[]): DedupPlan {
 
 // A sentence asserting a headline total (as opposed to echoing a line amount).
 const TOTAL_WORD = /\b(total|sum|comes?\s+to|comes?\s+out\s+to|grand\s+total|amount\s+due|altogether|in\s+all|owe|owes|add(?:s|ed)?\s+up to)\b/i;
+// A subtotal / partial sum is NOT the grand total and is never rewritten as one.
+const SUBTOTAL_CUE = /\b(?:sub[\s-]?total|partial\s+(?:total|sum)|(?:first|second|third)\s+(?:page|group|section)'?s?\s+total)\b/i;
+
+function isHeadlineTotalSentence(sentence: string): boolean {
+  return TOTAL_WORD.test(sentence) && !SUBTOTAL_CUE.test(sentence);
+}
 // A sentence claiming something was dropped / not counted.
 const DROP_WORD = /\b(dropp?(?:ed|s|ping)?|remov(?:ed|es|ing)|exclud(?:ed|es|ing)|skip(?:ped|s|ping)?|ignor(?:ed|es|ing)|deduct(?:ed|s|ing)?|subtract(?:ed|s|ing)?|left\s+out|not\s+counted|wasn'?t\s+counted|didn'?t\s+count)\b/i;
 
-const MONEY_RE = /\$\s?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?/g;
+// Match a FULL $ amount — grouped ($1,070.00) or ungrouped ($1070.00) — never a
+// 3-digit prefix like "$107" of "$1070.00" (which mangled "$1070.00" into
+// "$1,070.000.00"). The (?![\d.]) lookahead forbids stopping mid-number.
+const MONEY_RE = /\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?(?!\d)(?!\.\d)/g;
 
 function moneyCentsIn(text: string): number[] {
   const out: number[] = [];
@@ -212,15 +272,19 @@ function splitLinesSentences(reply: string): { line: string; sentences: string[]
  * comma-grouped dollars, and trailing ".0"/".00".
  */
 function replaceMoneyFigure(text: string, fromCents: number, toCents: number): string {
-  const abs = Math.abs(fromCents);
-  const dollars = Math.floor(abs / 100);
-  const dollarPart = String(dollars).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  // Match the dollars (with optional comma groups) and a 1–2 digit fraction;
-  // the callback then only rewrites when the parsed value really is
-  // `fromCents`, so "$86" inside "$8675" is never touched.
-  const re = new RegExp(`\\$\\s?${dollarPart}(?:,\\d{3})*(?:\\.\\d{1,2})?`, "g");
+  // Scan complete money tokens via MONEY_RE and rewrite only exact value hits —
+  // structurally impossible to splice a replacement inside a longer figure.
+  // Also never rewrite inside a subtotal/partial-sum sentence.
   const target = formatCents(toCents);
-  return text.replace(re, (found) => (parseAmountToCents(found) === fromCents ? target : found));
+  return text
+    .split(/(?<=[.!?])\s+/)
+    .map((sentence) => {
+      if (SUBTOTAL_CUE.test(sentence)) return sentence;
+      return sentence.replace(new RegExp(MONEY_RE.source, "g"), (found) =>
+        parseAmountToCents(found) === fromCents ? target : found,
+      );
+    })
+    .join(" ");
 }
 
 /**
@@ -237,7 +301,12 @@ function replaceMoneyFigure(text: string, fromCents: number, toCents: number): s
  */
 export function settleExpenseDedupReply(reply: string, message: string): string {
   if (!reply || !message) return reply;
-  const rows = parseInvoiceRows(message);
+  const parsed = parseInvoiceRowsChecked(message);
+  // Fail safe on ANY unread invoice row: never rewrite a reply to a total that
+  // silently drops a row we could not parse. Also require a repeat/conflict to
+  // exist before correcting anything (nothing to dedupe -> reply is its own).
+  if (parsed.unparsed.length > 0) return reply;
+  const rows = parsed.rows;
   if (rows.length < 3) return reply;
   if (!asksToCountRepeatedOnce(message)) return reply;
   if (asksOnlyForLinksOrSources(message)) return reply;
@@ -255,14 +324,16 @@ function settleConflictReply(reply: string, plan: DedupPlan): string {
       return `${c.idRaw} shows two amounts (${amounts}) — which one is right? I'll total the rest once you confirm.`;
     })
     .join(" ");
-  const rowCents = new Set(plan.rows.map((row) => row.cents));
   let replaced = 0;
   const lines = reply.split("\n").map((line) => {
     const sentences = line.split(/(?<=[.!?])\s+/).filter((s) => s.trim().length > 0);
     const keptSentences: string[] = [];
     for (const sentence of sentences) {
-      const hasTotalWord = TOTAL_WORD.test(sentence);
-      const figures = moneyCentsIn(sentence).filter((cents) => !rowCents.has(cents));
+      // A reported headline total during a conflict must trigger the question
+      // EVEN when its number equals one of the row amounts ($90.00 row vs a
+      // claimed $90.00 total — the old !rowCents filter missed that case).
+      const hasTotalWord = isHeadlineTotalSentence(sentence);
+      const figures = moneyCentsIn(sentence);
       if (hasTotalWord && figures.length > 0) {
         // A computed-total answer that conflicts with the owner's own lines:
         // the first one becomes the clarifying question, later ones go.
@@ -290,7 +361,7 @@ function settleTotalReply(reply: string, plan: DedupPlan): string {
   const candidates = new Set<number>();
   for (const { sentences } of splitLinesSentences(reply)) {
     for (const sentence of sentences) {
-      if (!TOTAL_WORD.test(sentence)) continue;
+      if (!isHeadlineTotalSentence(sentence)) continue; // never a subtotal
       for (const cents of moneyCentsIn(sentence)) if (!rowCents.has(cents)) candidates.add(cents);
     }
   }
