@@ -437,4 +437,157 @@ const BAKERY_ASK = "Find the three most common reasons small bakeries fail and g
   );
 }
 
+// 14. Review #20965 item 5: coordinate clauses after "and" split into two
+//     reads. A parallel NOUN PHRASE sharing the prescriptive verb keeps its
+//     rewritten threshold ("…and food cost in check.") instead of being
+//     stripped to a bare noun ("…and food cost."); a VERB-LED follow-up
+//     instruction ("…and review your budget.") is a clause boundary, so the
+//     unsourced figure in the first clause rewrites. Noun coordination
+//     ("of sales and marketing") keeps the safe skip, and a verb-homograph
+//     NOUN followed by its own threshold ("and review below 60%") is a noun
+//     phrase, not a clause. Zero model calls — pure function.
+{
+  const ownerFood = "My target is to keep food cost below 30%.";
+  // (1) Grounded first clause stays byte-identical; the unsourced parallel
+  //     noun phrase rewrites its threshold to "in check".
+  const parallel = settleUnsourcedPercentages(
+    "Keep food cost below 30% and food cost below 60%.",
+    { ownerText: ownerFood },
+  );
+  check(
+    parallel === "Keep food cost below 30% and food cost in check.",
+    `#20965 item 5 parallel noun phrase keeps the rewritten threshold (got ${JSON.stringify(parallel)})`,
+  );
+  check(!parallel.includes("60%"), "#20965 item 5: unsourced 60% is gone");
+  check(!/and food cost\.$/.test(parallel), "#20965 item 5: never strands the bare noun 'and food cost.'");
+  check(!parallel.includes("30% and food cost in check of"), "#20965 item 5: no dangling 'of' fragment");
+
+  // (2) Both figures ungrounded: the prescriptive clause AND the parallel
+  //     noun phrase each rewrite to "in check" — the second phrase is a noun
+  //     phrase with its own threshold, not a verb-led imperative to strip.
+  const health = settleUnsourcedPercentages(
+    "Keep costs under 20% of sales and health care under 10%.",
+    { ownerText: "restaurant tips" },
+  );
+  check(
+    health === "Keep costs in check and health care in check.",
+    `#20965 item 5 noun-phrase threshold rewritten, not stripped (got ${JSON.stringify(health)})`,
+  );
+  check(!health.includes("20%") && !health.includes("10%"), "#20965 item 5: both unsourced figures gone");
+  check(!/and health care\.$/.test(health), "#20965 item 5: never strands the bare noun 'and health care.'");
+
+  // (3)+(4) Verb-led follow-up instructions are clause boundaries: the
+  //     unsourced 20% in the first clause is removed and the instruction
+  //     survives verbatim (it is NOT noun coordination to skip).
+  const reviewInstr = settleUnsourcedPercentages(
+    "Keep costs under 20% of sales and review your budget.",
+    { ownerText: "tips" },
+  );
+  check(
+    reviewInstr === "Keep costs in check and review your budget.",
+    `#20965 item 5 verb-led instruction recognized as a clause (got ${JSON.stringify(reviewInstr)})`,
+  );
+  check(!reviewInstr.includes("20%"), "#20965 item 5: unsourced 20% removed before the instruction");
+  const trackInstr = settleUnsourcedPercentages(
+    "Keep costs under 20% of monthly sales and track expenses.",
+    { ownerText: "tips" },
+  );
+  check(
+    trackInstr === "Keep costs in check and track expenses.",
+    `#20965 item 5 second verb-led instruction (got ${JSON.stringify(trackInstr)})`,
+  );
+  check(!trackInstr.includes("20%"), "#20965 item 5: unsourced 20% removed before the instruction");
+
+  // Negative: noun coordination keeps the safe skip — the figure stays and
+  // nothing is rewritten into broken grammar.
+  for (const coord of [
+    "Keep costs under 20% of sales and marketing.",
+    "Keep costs under 20% of costs or expenses.",
+    "Keep costs under 20% of sales and marketing spend.",
+    "Keep costs under 20% of food and beverage.",
+    "Keep costs under 20% of sales or marketing spend.",
+  ]) {
+    const got = settleUnsourcedPercentages(coord, { ownerText: "tips" });
+    check(got === coord, `#20965 item 5 noun coordination unchanged (got ${JSON.stringify(got)})`);
+    check(!got.includes("in check"), `#20965 item 5 noun coordination never rewrites (got ${JSON.stringify(got)})`);
+  }
+
+  // Negative: a verb-homograph NOUN directly followed by its own threshold
+  // ("and review below 60%") is a parallel noun phrase read as noun
+  // coordination — the safe skip holds, matching the "of sales and
+  // marketing" controls. (A determiner-led tail like "and the review below
+  // 60%" is pre-existing signal-(a) clause-boundary behavior — the first
+  // figure rewrites, the tail keeps its figure — unchanged by this fix.)
+  for (const homograph of [
+    "Keep costs under 20% of sales and review below 60%.",
+    "Keep costs under 20% of sales and budget below 60%.",
+  ]) {
+    const got = settleUnsourcedPercentages(homograph, { ownerText: "tips" });
+    check(got === homograph, `#20965 item 5 verb-homograph noun + threshold keeps the safe skip (got ${JSON.stringify(got)})`);
+  }
+
+  // Grounding controls: an owner/evidence/calc-supported figure in the
+  // parallel noun phrase or the follow-up clause survives byte-for-byte.
+  const groundedBoth = settleUnsourcedPercentages(
+    "Keep food cost below 30% and food cost below 60%.",
+    { ownerText: "My target is to keep food cost below 30% and food cost below 60%." },
+  );
+  check(groundedBoth === "Keep food cost below 30% and food cost below 60%.", `#20965 item 5 owner-grounded parallel phrase preserved (got ${JSON.stringify(groundedBoth)})`);
+  const groundedEvidence = settleUnsourcedPercentages(
+    "Keep costs under 20% of sales and health care under 10%.",
+    { evidenceText: "Trade guide: keep health care under 10% of spending." },
+  );
+  check(
+    groundedEvidence === "Keep costs in check and health care under 10%.",
+    `#20965 item 5 evidence-grounded noun-phrase figure preserved (got ${JSON.stringify(groundedEvidence)})`,
+  );
+  const groundedCalc = settleUnsourcedPercentages(
+    "Keep food cost below 30% and food cost below 60%.",
+    { ownerText: "compute my ratio", calcTexts: ["30000 / 50000 = 60%"] },
+  );
+  check(
+    groundedCalc === "Keep food cost in check and food cost below 60%.",
+    `#20965 item 5 calc-grounded parallel figure preserved (got ${JSON.stringify(groundedCalc)})`,
+  );
+  const groundedInstr = settleUnsourcedPercentages(
+    "Keep costs under 20% of sales and review your budget.",
+    { ownerText: "My rule is costs under 20% of sales." },
+  );
+  check(
+    groundedInstr === "Keep costs under 20% of sales and review your budget.",
+    `#20965 item 5 owner-grounded figure before the instruction preserved (got ${JSON.stringify(groundedInstr)})`,
+  );
+
+  // Round-5 regression pins re-asserted next to the new reads: the
+  // coordinate-imperative matrix still drops the threshold tail, the
+  // prescriptive second clause still rewrites to "in check", the relative
+  // clause still drops with the tail, and the tracking-verb rewrite is
+  // untouched.
+  const r5a = settleUnsourcedPercentages("Keep costs under 20% of sales and maintain rent under 10%.", { ownerText: "tips" });
+  check(r5a === "Keep costs in check and maintain rent in check.", `#20965 item 5 round-5 pin A (got ${JSON.stringify(r5a)})`);
+  const r5b = settleUnsourcedPercentages("Keep food costs below 30% of revenue and avoid waste over 5%.", { ownerText: "tips" });
+  check(r5b === "Keep food costs in check and avoid waste.", `#20965 item 5 round-5 pin B (got ${JSON.stringify(r5b)})`);
+  const r5c = settleUnsourcedPercentages("Keep costs under 20% of sales that keep rising.", { ownerText: "tips" });
+  check(r5c === "Keep costs in check.", `#20965 item 5 round-5 pin C (got ${JSON.stringify(r5c)})`);
+  const r5d = settleUnsourcedPercentages("Stay responsive and track labor below 25%.", { ownerText: "tips" });
+  check(r5d === "Stay responsive and track labor closely.", `#20965 item 5 round-5 pin D tracking rewrite (got ${JSON.stringify(r5d)})`);
+  const r5e = settleUnsourcedPercentages("Keep food costs below 30% of revenue and avoid waste over 5%.", { ownerText: "waste over 5% is the owner's own target" });
+  check(r5e === "Keep food costs in check and avoid waste over 5%.", `#20965 item 5 round-5 pin E grounded coordinate figure (got ${JSON.stringify(r5e)})`);
+
+  // Whitespace and fixpoint: every new rewrite is stable — f(f(x)) == f(x) —
+  // and leaves no double spaces or glued words behind.
+  for (const [input, owner] of [
+    ["Keep food cost below 30% and food cost below 60%.", ownerFood],
+    ["Keep costs under 20% of sales and health care under 10%.", "restaurant tips"],
+    ["Keep costs under 20% of sales and review your budget.", "tips"],
+    ["Keep costs under 20% of monthly sales and track expenses.", "tips"],
+  ] as const) {
+    const once = settleUnsourcedPercentages(input, { ownerText: owner });
+    const twice = settleUnsourcedPercentages(once, { ownerText: owner });
+    check(twice === once, `#20965 item 5 fixpoint f(f(x)) == f(x) for ${JSON.stringify(input)} (once=${JSON.stringify(once)}, twice=${JSON.stringify(twice)})`);
+    check(!/ {2,}/.test(once), `#20965 item 5 no double spaces for ${JSON.stringify(input)} (got ${JSON.stringify(once)})`);
+    check(!/\bin\s+in\b|\s[.,]/.test(once), `#20965 item 5 no broken grammar for ${JSON.stringify(input)} (got ${JSON.stringify(once)})`);
+  }
+}
+
 console.log(`test-unsourced-percentages: ${checks} checks passed`);

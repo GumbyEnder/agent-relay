@@ -2815,6 +2815,16 @@ export function applyReplyDateGuards(
 //   3. a rewrite replaces the matched phrase in place — indentation, line
 //      breaks and sentence separators outside the phrase survive
 //      byte-for-byte (the old whole-sentence cleanup ate one indent space).
+//
+// Review #20965 item 5 (round 6): a coordinate clause after "and" is read two
+// ways. A VERB-LED follow-up instruction ("and review your budget", "and
+// track expenses") is a clause boundary, so the unsourced figure in the first
+// clause rewrites instead of the whole candidate being skipped as noun
+// coordination. A parallel NOUN PHRASE sharing the prescriptive verb ("and
+// food cost below 60%" = Keep food cost below 60%) keeps its own threshold:
+// it is rewritten to "in check" instead of stripped, which stranded the bare
+// noun ("and food cost."). Noun coordination ("of sales and marketing") is
+// unchanged — it keeps the safe skip.
 
 export interface UnsourcedPercentOptions {
   ownerText?: string | string[];
@@ -2933,10 +2943,24 @@ const NON_RESTRICTIVE_RELATIVE = new RegExp(`^\\s*,\\s*(${[...RELATIVE_WORD].joi
 const THRESHOLD_TARGET = /\b(?:below|under|above|over|less than|no more than)\s+\d+(?:\.\d+)?\s*(?:%|per\s?cent)/i;
 
 /**
+ * Matches text that BEGINS with a threshold+percentage target. The guard for
+ * the instruction-verb clause read (#20965 item 5): "and review below 60%"
+ * opens with a verb-homograph NOUN plus its own threshold — a parallel noun
+ * phrase, not a clause — while "and review your budget" (verb + object) is.
+ */
+const THRESHOLD_TARGET_AT_START = /^\s*(?:below|under|above|over|less than|no more than)\s+\d/i;
+
+/**
  * A threshold+percentage target, matchAll form (#20949 item 6). Used only to
- * locate the unsourced figures a coordinate imperative clause carries; the
- * clause itself is then read STRUCTURALLY (coordClauseIsImperative), never by
- * looking its verb up in an allowlist.
+ * locate the unsourced figures a coordinate clause carries; the clause itself
+ * is then read STRUCTURALLY — coordClauseIsImperative rules out subject-led
+ * and descriptive leads, and the lead's opening word splits the two reads
+ * (#20965 item 5): a base-form INSTRUCTION verb (FOLLOWUP_VERB) makes it a
+ * verb-led imperative whose threshold tail is dropped ("…and avoid waste
+ * over 5%." → "…and avoid waste."), while any other lead is a parallel NOUN
+ * PHRASE sharing the prescriptive verb ("…and food cost below 60%." = Keep
+ * food cost below 60%) whose threshold is rewritten to "in check" —
+ * stripping it there stranded the bare noun ("…and food cost.").
  */
 const COORD_THRESHOLD_RE = /\b(?:below|under|above|over|less than|no more than)\s+\d+(?:\.\d+)?\s*(?:%|per\s?cent)/gi;
 /** Coordinating conjunctions that can open a coordinate clause. */
@@ -3025,17 +3049,67 @@ const CLAUSE_VERB = new Set([
 ]);
 
 /**
+ * Base-form INSTRUCTION verbs that head a coordinate follow-up clause
+ * (#20965 item 5). Two structural uses:
+ *
+ *   - tailBoundaryStartsClause: an of-tail boundary whose rest opens with one
+ *     of these plus an object word ("and review your budget", "and track
+ *     expenses") starts a follow-up CLAUSE, so the first figure rewrites
+ *     instead of the whole candidate being skipped as noun coordination. A
+ *     guard keeps a verb-homograph NOUN followed by its own threshold
+ *     ("and budget below 60%") out of this read — that is a parallel noun
+ *     phrase, not a clause.
+ *   - the coordinate-threshold pass: a lead opening with one of these is a
+ *     VERB-LED imperative ("avoid waste over 5%") whose threshold tail is
+ *     dropped. Any other lead that still passes coordClauseIsImperative is a
+ *     parallel NOUN PHRASE sharing the prescriptive verb ("food cost below
+ *     60%" = Keep food cost below 60%) whose threshold is rewritten to
+ *     "in check" — stripping it there stranded the bare noun ("and food
+ *     cost.").
+ *
+ * Membership principle: a word belongs only when its VERB reading dominates
+ * in first position of a bare coordinate clause. Common finance NOUNS that
+ * head bare noun phrases without a determiner (budget, plan, forecast,
+ * project, estimate, set, save, measure) are deliberately ABSENT, so
+ * "budget review under 30%" reads as a noun phrase → "budget review in
+ * check" rather than being dropped to the bare fragment "budget review".
+ * Determiner-led nouns ("an increase", "the review") are already excluded
+ * upstream by coordClauseIsImperative's IMPERATIVE_SUBJECT_WORD check. The
+ * prescriptive heads (keep/maintain/stay/aim) are included defensively even
+ * though the prescriptive pass normally claims them first.
+ */
+const FOLLOWUP_VERB = new Set([
+  // Coordinate-imperative matrix verbs (#20949 item 6) — all clearly verbal.
+  "avoid", "boost", "cap", "cut", "drive", "grow", "hold", "limit",
+  "maximize", "maximise", "minimize", "minimise", "push", "reduce",
+  "shrink", "trim",
+  // Prescriptive heads (defensive) + the two verbs #20965 item 5 pins.
+  "keep", "maintain", "stay", "stays", "aim", "review", "track",
+  // Metric-tracking / follow-up instructions — verbal in first position.
+  "monitor", "watch", "observe", "verify", "confirm", "validate", "compare",
+  "analyze", "analyse", "assess", "evaluate", "study", "examine", "inspect",
+  "audit", "calculate", "compute", "allocate", "assign", "reserve", "adjust",
+  "revise", "update", "separate", "note", "flag", "log", "record", "check",
+  "test", "increase", "decrease", "raise", "lower",
+]);
+
+/**
  * True when the words right after a tail boundary word carry a clause
- * (#20949 item 6). Structural first, verb list last:
+ * (#20949 item 6, #20965 item 5). Structural first, verb list last:
  *   (a) another unsourced % target in a VERB-LED clause — the threshold must
  *       have a verb + object before it ("and maintain rent under 10%",
  *       "and avoid waste over 5%"); a bare noun before the figure
  *       ("…and marketing over 12%") is a noun phrase, not a clause;
  *   (b) a pronoun or modal opener — a function word heading a verb phrase;
- *   (c) fallback: a finite verb in the opening words.
+ *   (c) a base-form INSTRUCTION verb + object opener ("and review your
+ *       budget", "and track expenses") — a follow-up clause, not noun
+ *       coordination (#20965 item 5): a coordinated noun ("and marketing
+ *       spend") never opens with a bare instruction-verb form;
+ *   (d) fallback: a finite verb in the opening words.
  * Noun coordination ("of sales and marketing", "of costs or expenses",
  * "of food and beverage") is a short noun phrase with no figure, no function
- * word and no finite verb, so it fails all three and keeps the safe skip.
+ * word, no instruction-verb opener and no finite verb, so it fails all four
+ * and keeps the safe skip.
  */
 function tailBoundaryStartsClause(rest: string): boolean {
   const target = THRESHOLD_TARGET.exec(rest);
@@ -3049,6 +3123,15 @@ function tailBoundaryStartsClause(rest: string): boolean {
   const words = rest.trim().toLowerCase().split(/\s+/);
   const first = (words[0] ?? "").replace(/[^\w]/g, "");
   if (words.length > 1 && (CLAUSE_PRONOUN.has(first) || CLAUSE_MODAL.has(first))) return true;
+  // #20965 item 5: verb + object ("review your budget", "track expenses") —
+  // a bare instruction-verb form cannot head a noun coordination. Guard: a
+  // threshold DIRECTLY after the word ("and review below 60%") marks a
+  // verb-homograph NOUN with its own threshold — a parallel noun phrase,
+  // which keeps the safe skip like any other noun coordination.
+  if (words.length > 1 && FOLLOWUP_VERB.has(first)) {
+    const afterFirst = rest.trim().split(/\s+/).slice(1).join(" ");
+    if (!THRESHOLD_TARGET_AT_START.test(afterFirst)) return true;
+  }
   return words
     .slice(0, 4)
     .some((w) => CLAUSE_VERB.has(w.replace(/[^\w-]/g, "")));
@@ -3274,14 +3357,23 @@ function collectPercentCandidates(sentence: string): PercentCandidate[] {
       if (tailEnd.skip) continue;
       let dropStart = thrStart;
       while (dropStart > 0 && /\s/.test(sentence[dropStart - 1]!)) dropStart -= 1;
-      // Grounding phrase: the clause's object plus the figure, so the subject
-      // stems come from the object alone (the imperative verb is not a
-      // subject) — "waste over 5%" grounds on waste + 5, not on "avoid".
-      const subject = leadWords.slice(1).join(" ");
+      // #20965 item 5: split the two coordinate reads by the lead's opening
+      // word. A base-form instruction verb ("avoid waste over 5%") is a
+      // VERB-LED imperative — the threshold tail is dropped and the clause's
+      // wording kept, and the object alone is the grounding subject ("waste
+      // over 5%" grounds on waste + 5, not on "avoid"). Any other lead
+      // ("food cost below 60%", "health care under 10%") is a parallel NOUN
+      // PHRASE sharing the prescriptive verb — Keep [food cost below 30%]
+      // and [food cost below 60%] — so its threshold is rewritten to
+      // "in check": dropping it stranded the bare noun ("and food cost.").
+      // The whole noun phrase is the grounding subject there.
+      const leadFirst = (leadWords[0] ?? "").toLowerCase().replace(/[^\w-]/g, "");
+      const verbLed = FOLLOWUP_VERB.has(leadFirst);
+      const subject = (verbLed ? leadWords.slice(1) : leadWords).join(" ");
       out.push({
         start: dropStart,
         end: tailEnd.end,
-        replacement: "",
+        replacement: verbLed ? "" : " in check",
         phrase: subject ? `${subject} ${m[0]}` : m[0],
       });
     }
