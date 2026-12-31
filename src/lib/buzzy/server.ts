@@ -112,6 +112,7 @@ import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } fr
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
 import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, blankInventedDates, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, flagUnresolvedCounts, type SearchWorkFoundHit } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
+import { settleExpenseDedupReply } from "./expenseDedup";
 import { markJobStarted } from "./jobLifecycle";
 import { resolveJobTitle } from "./jobTitle";
 import { costOf } from "./pricing";
@@ -7124,6 +7125,27 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     const flagged = flagUnresolvedCounts(cleanReply, message);
     noteGuardIfChanged(trace, "unresolved_conflicting_counts", cleanReply, flagged);
     if (flagged !== cleanReply) cleanReply = flagged;
+  }
+  // H-44 (approved brief #20675, ruling #20680; failure #20596 item 1): the
+  // owner pastes five expense lines and asks to count a repeated invoice once
+  // — the model answered $86.75, dropping K-106 (a DISTINCT invoice at the
+  // same amount) while claiming K-104 was counted once. The deterministic
+  // backstop re-parses the owner's own lines, sums in integer cents keyed
+  // only on the invoice id, and corrects one unambiguous wrong headline total
+  // in place (option (i)); conflicting amounts for one id become a clarifying
+  // question instead of a silent total. Non-dedupe asks, prose, per-line
+  // amounts and artifact/document bodies are never touched — so a turn that
+  // rendered anything is skipped here entirely.
+  {
+    const artifactProduced = !!(renderedDocument || renderedInfographic || renderedAudio || renderedImage || renderedDocText);
+    if (!artifactProduced) {
+      const settled = settleExpenseDedupReply(cleanReply, message);
+      noteGuardIfChanged(trace, "expense_dedup_by_invoice", cleanReply, settled);
+      if (settled !== cleanReply) {
+        console.warn("[buzzy/expense-dedup] corrected the delivered total against the owner's own invoice lines");
+        cleanReply = settled;
+      }
+    }
   }
   // ── A refused save_request is answered with the refusal only (16142) ──
   // Same shape as the Library delivery check above. A save that did not happen
