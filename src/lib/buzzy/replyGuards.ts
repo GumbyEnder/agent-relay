@@ -2770,6 +2770,22 @@ export function applyReplyDateGuards(
 // non-benchmark phrasing are never targets. Rewrites run per line so line
 // breaks survive, leave natural wording behind, and are idempotent.
 
+// Review #20846 (three defects, all fixed here):
+//   1. every percentage in a sentence is a candidate of its own — the first
+//      matched benchmark no longer vouches for, or drags along, the others
+//      ("Keep prime cost below 60% and keep food cost below 30%." rewrites
+//      ONLY the unsourced 60%, in either clause order);
+//   2. only two shapes are candidates, because only their rewrites are
+//      natural wording: a prescriptive threshold ("keep X below N%" → "keep X
+//      in check") and a group statistic ("N% of <group>" → "a share of
+//      <group>"). Discounts ("a discount of no more than 20%", "20% off") and
+//      descriptive shares ("spend less than 20% of their budget") are
+//      preserved byte-for-byte — the old bare-threshold rewrite broke them
+//      into "a discount of in check";
+//   3. a rewrite replaces the matched phrase in place — indentation, line
+//      breaks and sentence separators outside the phrase survive
+//      byte-for-byte (the old whole-sentence cleanup ate one indent space).
+
 export interface UnsourcedPercentOptions {
   ownerText?: string | string[];
   evidenceText?: string | string[];
@@ -2778,24 +2794,88 @@ export interface UnsourcedPercentOptions {
 
 const PCT_VALUE_RE = /\b(\d+(?:\.\d+)?)\s*(?:%|per\s?cent)(?![\w])/gi;
 
-/** Target shapes: threshold/benchmark % or group failure-rate %, never discounts. */
-function benchmarkMatchIn(sentence: string): RegExpMatchArray | null {
-  if (!/\d/.test(sentence)) return null;
-  // Never touch discounts ("20% off", "a 15 percent discount").
-  if (/\b\d+(?:\.\d+)?\s*(?:%|per\s?cent)\s*(?:off\b|discount)/i.test(sentence)) {
-    // Only bail on the discount figure itself; if another benchmark % is in the
-    // sentence the targeted patterns below still find it.
+/**
+ * A percentage next to one of these words is an offer, never a benchmark
+ * (review #20846 defect 2): "a discount of no more than 20%", "20% off",
+ * "keep discounts under 20%". Such a figure is preserved byte-for-byte.
+ */
+const DISCOUNT_WORD = /\b(?:discount|discounts|off|deal|deals|promo|promotions?)\b/i;
+
+/**
+ * The two candidate shapes, and only these two — each match is one candidate
+ * with its own span, its own grounding check and its own rewrite (review
+ * #20846 defect 1). Both regexes are module-level and used ONLY with
+ * matchAll, which iterates over a clone and never advances lastIndex.
+ *
+ *   A. prescriptive threshold — "keep/maintain/stay/aim for <subject>
+ *      below/under/above/over/less than/no more than N%" becomes
+ *      "<verb> <subject> in check". A bare "below N%" with NO prescriptive
+ *      verb is NOT a candidate: "a discount of no more than 20%" and "spend
+ *      less than 20% of their budget" matched the old bare-threshold pattern
+ *      and were rewritten into broken grammar (review #20846 defect 2).
+ *   B. group statistic — "N% of <group>" (businesses, bakeries, shops,
+ *      restaurants, startups, companies) becomes "a share of <group>".
+ *      "20% of your revenue" describes the owner's own book, not a group
+ *      failure rate, and is never a candidate.
+ */
+const PRESCRIPTIVE_BENCHMARK =
+  /\b(keep|maintain|stay|stays|aim\s+for)\b((?:\s+[a-z][\w-]*){0,5}?)\s+(below|under|above|over|less than|no more than)\s+(\d+(?:\.\d+)?)\s*(?:%|per\s?cent)(?![\w])/gi;
+const GROUP_STATISTIC =
+  /\b(?:(?:about|around|roughly|nearly|almost|over|more than)\s+)?\d+(?:\.\d+)?\s*(?:%|per\s?cent)\s+of\s+(?:[a-z][a-z-]*\s+){0,4}(?:businesses|bakeries|shops|restaurants|startups|companies)\b/gi;
+/** The "N% of" head of a group-statistic match — the part a rewrite replaces. */
+const STAT_HEAD = /^(?:(?:about|around|roughly|nearly|almost|over|more than)\s+)?\d+(?:\.\d+)?\s*(?:%|per\s?cent)\s+of\b/;
+/** The threshold tail of a prescriptive match — removed, " in check" takes its place. */
+const THRESHOLD_TAIL = /\s+(?:below|under|above|over|less than|no more than)\s+\d+(?:\.\d+)?\s*(?:%|per\s?cent)(?![\w])$/i;
+
+/**
+ * One percentage candidate: the exact span a rewrite replaces, the natural
+ * wording that replaces it, and the full matched phrase the grounding check
+ * reads its subject stems from. Spans never overlap (see collectPercentCandidates).
+ */
+interface PercentCandidate {
+  start: number;
+  end: number;
+  replacement: string;
+  phrase: string;
+}
+
+/**
+ * Every benchmark/statistic candidate in one sentence, each with its own
+ * span — so each percentage is checked and rewritten SEPARATELY (review
+ * #20846 defect 1). Candidates are sorted by position and overlapping spans
+ * are dropped, so a sentence with two thresholds ("… below 60% and … below
+ * 30%") yields two independent candidates.
+ */
+function collectPercentCandidates(sentence: string): PercentCandidate[] {
+  const out: PercentCandidate[] = [];
+  for (const m of sentence.matchAll(PRESCRIPTIVE_BENCHMARK)) {
+    const end = m.index! + m[0].length;
+    // A discount word inside the phrase or right after it ("keep discounts
+    // under 20%", "keep costs under 20% off") marks the figure as an offer,
+    // never a benchmark (review #20846 defect 2).
+    if (DISCOUNT_WORD.test(m[0]) || DISCOUNT_WORD.test(sentence.slice(end, end + 12))) continue;
+    out.push({ start: m.index!, end, replacement: `${m[0].replace(THRESHOLD_TAIL, "")} in check`, phrase: m[0] });
   }
-  const patterns = [
-    /\b(?:keep|maintain|stay|stays|aim for)\b[^.\n;!?%]{0,40}?\b(?:below|under|above|over|less than|no more than)\s+\d+(?:\.\d+)?\s*(?:%|per\s?cent)/i,
-    /\b(?:below|under|less than|no more than)\s+\d+(?:\.\d+)?\s*(?:%|per\s?cent)/i,
-    /\b\d+(?:\.\d+)?\s*(?:%|per\s?cent)\s+of\s+(?:[a-z][a-z-]*\s+){0,4}(?:businesses|bakeries|shops|restaurants|startups|companies)\b/i,
-  ];
-  for (const re of patterns) {
-    const m = re.exec(sentence);
-    if (m && !/^\s*(?:20% off)/i.test(m[0])) return m;
+  for (const m of sentence.matchAll(GROUP_STATISTIC)) {
+    const head = STAT_HEAD.exec(m[0]);
+    if (!head) continue;
+    // The replacement reads naturally at a sentence start or after a colon;
+    // mid-sentence it stays lower-case, exactly as the old guard wrote it.
+    const before = sentence.slice(0, m.index!).trim();
+    const startsSentence = !before || /[.!?:]$/.test(before);
+    const replacement = startsSentence || /^[A-Z]/.test(m[0]) ? "A share of" : "a share of";
+    out.push({ start: m.index!, end: m.index! + head[0].length, replacement, phrase: m[0] });
   }
-  return null;
+  out.sort((a, b) => a.start - b.start);
+  const kept: PercentCandidate[] = [];
+  let lastEnd = -1;
+  for (const c of out) {
+    if (c.start >= lastEnd) {
+      kept.push(c);
+      lastEnd = c.end;
+    }
+  }
+  return kept;
 }
 
 function stemWord(w: string): string {
@@ -2813,7 +2893,7 @@ const SUBJECT_STOP = new Set([
   "small", "most", "per", "cent", "pct", "off",
 ]);
 
-function subjectStemsOf(matchText: string, fullSentence: string): string[] {
+function subjectStemsOf(matchText: string): string[] {
   // Include words in the match itself plus `of <group>` tails, minus numbers & verbs.
   const cleaned = matchText.replace(PCT_VALUE_RE, " ").replace(/\d+/g, " ");
   const words = (cleaned.match(/[a-z][a-z-]{2,}/gi) ?? [])
@@ -2832,43 +2912,22 @@ function segmentSupports(sentence: string, pctKey: string, stems: string[]): boo
   return stems.every((s) => segStems.has(s));
 }
 
-function rewriteBenchmarkSentence(sentence: string, isFirstOnLine: boolean): string {
-  let out = sentence;
-  // 1. keep/maintain/stay <subject> below/under N% -> keep <subject> in check
-  out = out.replace(
-    /\b(keep|maintain|stay|stays)(\s+[a-z][\w-]*){0,5}?\s+(?:below|under|above|over|less than|no more than)\s+\d+(?:\.\d+)?\s*(?:%|per\s?cent)/gi,
-    (full) => {
-      const subj = full
-        .replace(/\s+(?:below|under|above|over|less than|no more than)\s+\d+(?:\.\d+)?\s*(?:%|per\s?cent)$/i, "")
-        .replace(/\s+$/, "");
-      return `${subj} in check`;
-    },
+/**
+ * The grounding check for ONE candidate: the percentage key must appear in an
+ * owner or evidence segment that ALSO carries the candidate's subject stems
+ * (an unrelated 60% elsewhere must not legitimize prime-cost 60%), or a
+ * calculate result must have produced it.
+ */
+function candidateIsGrounded(phrase: string, ownerSegments: string[], evidenceSegments: string[], calcKeys: Set<string>): boolean {
+  const pctTok = phrase.match(new RegExp(PCT_VALUE_RE.source, "i"));
+  const key = pctTok ? figureKey(pctTok[0].replace(/%|per\s?cent/gi, "").trim()) : null;
+  if (!key) return true;
+  if (calcKeys.has(key)) return true;
+  const stems = subjectStemsOf(phrase);
+  return (
+    ownerSegments.some((s) => segmentSupports(s, key, stems)) ||
+    evidenceSegments.some((s) => segmentSupports(s, key, stems))
   );
-  // 2. bare below/under N% threshold -> in check (natural after verbs like stay/keep)
-  out = out.replace(
-    /\b(?:below|under|less than|no more than)\s+\d+(?:\.\d+)?\s*(?:%|per\s?cent)/gi,
-    "in check",
-  );
-  // 3. statistical N% of <group> -> a share of <group> (no invented quantity)
-  const capShare = (m: string, offset: number, whole: string): string => {
-    const before = whole.slice(0, offset).trim();
-    const startsSentence = !before || /[.!?:]$/.test(before);
-    return startsSentence || /^[A-Z]/.test(m.trim()) ? "A share of" : "a share of";
-  };
-  out = out.replace(
-    /\b(?:about|around|roughly|nearly|almost|over|more than)\s+\d+(?:\.\d+)?\s*(?:%|per\s?cent)\s+of\b/gi,
-    capShare,
-  );
-  out = out.replace(
-    /\b\d+(?:\.\d+)?\s*(?:%|per\s?cent)\s+of\b/gi,
-    capShare,
-  );
-  // Grammar tidy: no doubled spaces or space before punctuation introduced by edits.
-  out = out.replace(/[ \t]{2,}/g, " ").replace(/\s+([.,;:!?])/g, "$1");
-  if (isFirstOnLine && out.length && sentence[0] && /^[A-Z]/.test(sentence[0]) && /^[a-z]/.test(out)) {
-    out = out[0].toUpperCase() + out.slice(1);
-  }
-  return out;
 }
 
 export function settleUnsourcedPercentages(text: string, opts: UnsourcedPercentOptions = {}): string {
@@ -2893,31 +2952,28 @@ export function settleUnsourcedPercentages(text: string, opts: UnsourcedPercentO
     }
   }
 
-  const isGrounded = (sentence: string, bm: string): boolean => {
-    const pctTok = bm.match(new RegExp(PCT_VALUE_RE.source, "i"));
-    const key = pctTok ? figureKey(pctTok[0].replace(/%|per\s?cent/gi, "").trim()) : null;
-    if (!key) return true;
-    if (calcKeys.has(key)) return true;
-    const stems = subjectStemsOf(bm, sentence);
-    return (
-      ownerSegments.some((s) => segmentSupports(s, key, stems)) ||
-      evidenceSegments.some((s) => segmentSupports(s, key, stems))
-    );
-  };
-
+  // Lines are walked as-is (line breaks survive byte-for-byte), and each line
+  // is split into sentence pieces with their separators captured, so a rewrite
+  // replaces ONE phrase span and nothing else — indentation, separators and
+  // every other character stay exactly as written (review #20846 defect 3).
   return body
     .split("\n")
     .map((line) =>
       line
-        .split(/(?<=[.!?])[ \t]+/)
+        .split(/(?<=[.!?])([ \t]+)/)
         .map((piece, idx) => {
-          // Only judge sentences that still assert an ungrounded benchmark %.
-          const bm = benchmarkMatchIn(piece);
-          if (!bm) return piece;
-          if (isGrounded(piece, bm[0])) return piece;
-          return rewriteBenchmarkSentence(piece, idx === 0);
+          if (idx % 2 === 1) return piece; // the captured separator — never touched
+          const candidates = collectPercentCandidates(piece);
+          if (!candidates.length) return piece;
+          let out = piece;
+          // Apply right-to-left so earlier spans keep their offsets.
+          for (const c of [...candidates].reverse()) {
+            if (candidateIsGrounded(c.phrase, ownerSegments, evidenceSegments, calcKeys)) continue;
+            out = out.slice(0, c.start) + c.replacement + out.slice(c.end);
+          }
+          return out;
         })
-        .join(" "),
+        .join(""),
     )
     .join("\n");
 }

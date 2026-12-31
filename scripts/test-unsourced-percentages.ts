@@ -136,4 +136,76 @@ const BAKERY_ASK = "Find the three most common reasons small bakeries fail and g
   check(server.includes("Never state a numeric percentage benchmark or failure rate"), "prompt-level guidance sentence present");
 }
 
+// 7. Review #20846 defect 1: every percentage is checked and rewritten
+//    SEPARATELY — the first matched benchmark no longer vouches for, or
+//    drags along, the others in the same sentence.
+{
+  const ownerFood = "My target is to keep food cost below 30%.";
+  // 60% first: only the unsourced 60% is rewritten; the owner-grounded 30%
+  // survives byte-for-byte (the old guard rewrote BOTH).
+  const a = settleUnsourcedPercentages("Keep prime cost below 60% and keep food cost below 30%.", { ownerText: ownerFood });
+  check(a === "Keep prime cost in check and keep food cost below 30%.", `defect 1 order A (got ${JSON.stringify(a)})`);
+  // Reversed clauses: the unsourced 60% must NOT survive just because the
+  // grounded 30% is checked first (the old guard skipped the whole sentence).
+  const b = settleUnsourcedPercentages("Keep food cost below 30% and keep prime cost below 60%.", { ownerText: ownerFood });
+  check(b === "Keep food cost below 30% and keep prime cost in check.", `defect 1 order B (got ${JSON.stringify(b)})`);
+  // Owner supplied the catering sentence: its 20% is owner content and is
+  // preserved; the unsourced prime-cost 60% in the same sentence still goes.
+  const catering = settleUnsourcedPercentages("Keep prime cost below 60%, since 20% of your revenue is from catering.", {
+    ownerText: "20% of your revenue is from catering.",
+  });
+  check(catering === "Keep prime cost in check, since 20% of your revenue is from catering.", `defect 1 catering 20% preserved (got ${JSON.stringify(catering)})`);
+  // Owner supplied the WHOLE sentence: nothing is touched.
+  const whole = settleUnsourcedPercentages("Keep prime cost below 60%, since 20% of your revenue is from catering.", {
+    ownerText: "Keep prime cost below 60%, since 20% of your revenue is from catering.",
+  });
+  check(whole === "Keep prime cost below 60%, since 20% of your revenue is from catering.", "owner-supplied full sentence preserved");
+  // Two unsourced thresholds in one sentence: both rewritten, each on its own.
+  const both = settleUnsourcedPercentages("Keep prime cost below 60% and keep rent below 10%.", { ownerText: "restaurant tips" });
+  check(both === "Keep prime cost in check and keep rent in check.", `defect 1 both unsourced (got ${JSON.stringify(both)})`);
+}
+
+// 8. Review #20846 defect 2: discounts and ordinary descriptive percentages
+//    are preserved byte-for-byte — the old bare-threshold rewrite broke them
+//    into "Offer a discount of in check." and friends.
+{
+  for (const plain of [
+    "Offer a discount of no more than 20%.",
+    "Offer less than 20% off to returning customers.",
+    "Customers spend less than 20% of their budget on coffee.",
+  ]) {
+    check(settleUnsourcedPercentages(plain, { ownerText: "promo details" }) === plain, `defect 2 preserved byte-for-byte: ${plain}`);
+  }
+  // A prescriptive sentence ABOUT a discount is still an offer, not a benchmark.
+  const keepDisc = "Keep discounts under 20% for regulars.";
+  check(settleUnsourcedPercentages(keepDisc, { ownerText: "tips" }) === keepDisc, `defect 2 keep-discounts is an offer (got ${JSON.stringify(settleUnsourcedPercentages(keepDisc, { ownerText: "tips" }))})`);
+}
+
+// 9. Review #20846 defect 3: whitespace outside the rewritten phrase survives
+//    — indentation, line breaks and multi-space sentence separators.
+{
+  const nested = "  - Nested item: keep prime cost below 60%.";
+  const out = settleUnsourcedPercentages(nested, { ownerText: "tips" });
+  check(out === "  - Nested item: keep prime cost in check.", `defect 3 indentation exact (got ${JSON.stringify(out)})`);
+  const multi = "Keep prime cost below 60%.   Keep rent below 10%.\nSecond line: stay under 40%.";
+  const out2 = settleUnsourcedPercentages(multi, { ownerText: "tips" });
+  check(out2 === "Keep prime cost in check.   Keep rent in check.\nSecond line: stay in check.", `defect 3 separators and newlines (got ${JSON.stringify(out2)})`);
+}
+
+// 10. Same-subject grounding is enforced PER CANDIDATE, and the new shapes
+//     stay idempotent with indentation and statistics.
+{
+  // A grounded food-cost 30% beside an ungrounded prime-cost 60%: the
+  // evidence's unrelated bakery 60% must not legitimize the prime-cost one.
+  const mixed = settleUnsourcedPercentages("Keep food cost below 30% and keep prime cost below 60%.", {
+    ownerText: "My target is to keep food cost below 30%.",
+    evidenceText: "Industry report: 60% of small bakeries close within five years.",
+  });
+  check(mixed === "Keep food cost below 30% and keep prime cost in check.", `same-subject grounding per candidate (got ${JSON.stringify(mixed)})`);
+  const once = settleUnsourcedPercentages("  - Keep prime cost below 60%.   60% of small bakeries fail.", { ownerText: "tips" });
+  const twice = settleUnsourcedPercentages(once, { ownerText: "tips" });
+  check(twice === once, `idempotent with indentation and stats (once=${JSON.stringify(once)})`);
+  check(once === "  - Keep prime cost in check.   A share of small bakeries fail.", `stat + indent rewrite (got ${JSON.stringify(once)})`);
+}
+
 console.log(`test-unsourced-percentages: ${checks} checks passed`);
