@@ -2386,7 +2386,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // suggestion reads old company/client memory (SKYX…) and has nothing to do with
   // this invoice. No _one_mode interview state is left behind, and the follow-up
   // answer flows as an ordinary turn with the full thread in history.
-  const invoiceMissing = !req.passedDown ? underSpecifiedInvoiceMissing(message) : [];
+  // #20926 item 4: the ask is read against the conversation — the session's
+  // active draft plus the recent user turns — so a client/work/amount already
+  // stated ("Create an invoice from the details above", a follow-up after the
+  // facts were given) is not asked for again.
+  const invoicePriorText = [
+    previousDraft ?? "",
+    ...history.filter((h) => h.role === "user").slice(-6).map((h) => String(h.content ?? "")),
+  ].join("\n");
+  const invoiceMissing = !req.passedDown ? underSpecifiedInvoiceMissing(message, { priorText: invoicePriorText }) : [];
   const invoiceStop: string[] | null = invoiceMissing.length ? invoiceMissing : null;
   if (invoiceStop) {
     step = { kind: "offer" };

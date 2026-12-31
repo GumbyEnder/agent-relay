@@ -332,46 +332,137 @@ const INVOICE_WRITE_ASK_RE =
   /\b(?:send|write|draft|make|create|prepare|generate|bill|issue)\b[^.!?\n]{0,30}\binvoices?\b/i;
 
 /**
- * A fresh request to write/send an invoice that leaves client, job/work or amount
- * unspecified ("send an invoice to the client for the job we finished last week").
+ * buzzygrok #20926 item 4: the interceptor only owns NEW invoice-creation
+ * asks that lack essential facts. Every shape below is NOT that, and each one
+ * was reproduced being wrongly intercepted at 7f17f341:
+ *
+ *   (a) edits/refinements of an invoice that already exists
+ *       ("Make this invoice shorter", "change/update the invoice …");
+ *   (b) how-to/explanation questions ("Can you explain how to write an
+ *       invoice in QuickBooks?");
+ *   (c) negated, show-only or query turns ("Don't send the invoice, just show
+ *       me the totals", "Make a list of invoices that are overdue");
+ *   (d) template/sample requests ("Generate an invoice template I can reuse");
+ *   (e) asks that point at details already given ("Create an invoice from the
+ *       details above") — the conversation carries the facts, and the
+ *       render-time placeholder guard is the backstop for a truly blank one.
+ */
+/** (a) A demonstrative/possessive pointing at an invoice already on the table. */
+const EXISTING_INVOICE_RE = /\b(?:this|that|these|those|the|it|its|our|my|your|last|previous|existing|current|same|draft)\s+invoices?\b/i;
+/** (a) Refinement verbs/adjectives — an edit, not a creation. */
+const INVOICE_REFINE_RE =
+  /\b(?:shorten|shorter|shortens|longer|lengthen|change|changed|changing|changes|updates?|updating|revis(?:e|es|ed|ing)|revision|revisions|edits?|editing|fix(?:es|ed)?|correct(?:s|ed|ing)?|adjust(?:s|ed|ing)?|tweak(?:s|ed|ing)?|amend(?:s|ed|ing)?|rewrit(?:e|es|ing|ten)|rework(?:s|ed|ing)?|polish(?:es|ed|ing)?|improv(?:e|es|ed|ing)|reformat|restructure|simplif(?:y|ies|ied)|redo|finali[sz]e[ds]?)\b/i;
+/** (b) How-to / explanation shapes anywhere in the ask. */
+const INVOICE_HOWTO_RE =
+  /\b(?:how\s+to|how\s+do(?:es)?|how\s+can|how\s+would|how\s+should|explain|walk\s+(?:me|us)\s+through|step[-\s]by[-\s]step|steps?\s+(?:to|for)|tutorial|guide\s+to|teach\s+me|best\s+way\s+to|tips?\s+for|what\s+are\s+the\s+steps)\b/i;
+/** (c) The send/write verb is negated or held off. */
+const INVOICE_NEGATED_RE =
+  /\b(?:don't|dont|do\s+not|never|stop|hold\s+off|holding\s+off|not)\s+(?:to\s+)?(?:send|write|draft|create|make|generate|prepare|issue|bill|produce|submit)\b/i;
+/** (c) A display/review-only ask ("just show me the totals"). */
+const INVOICE_SHOW_ONLY_RE = /\b(?:just|only|instead)\s+(?:show|display|give|read|tell|print|list|review|see)\b/i;
+/** (c) Retrieval/query turns about invoices that exist. */
+const INVOICE_QUERY_RE =
+  /\b(?:list|show|find|check|which|any|all|some)\s+(?:of\s+)?(?:my|our|the|all)?\s*invoices?\b|\binvoices?\b[^.?!]{0,30}\b(?:overdue|outstanding|unpaid|past\s+due|late|aged|due|sent|received|paid)\b/i;
+/** (d) A template/example/blank invoice, not a billable one. */
+const INVOICE_TEMPLATE_RE =
+  /\binvoices?\s+(?:template|templates|example|examples|sample|samples|blank|boilerplate)\b|\b(?:template|boilerplate|blank)\s+invoices?\b/i;
+/** (e) The ask points at details/conversation/artifacts already present. */
+const INVOICE_PRIOR_REF_RE =
+  /\b(?:from|using|with|per|based\s+on|as|like|out\s+of|according\s+to)\s+(?:the|those|these|my|our|any|the\s+above)?\s*(?:details?|facts?|info|information|notes?|above|earlier|before|previously|conversation|chat|history|messages?|what\s+i\s+said|what\s+we\s+(?:said|discussed|agreed)|last\s+time|estimate|quote|quotation|proposal|order|timesheet|job\s+sheet|contract)\b/i;
+
+/** Conversation context the ask may point at (recent user turns + active draft). */
+export interface InvoiceAskContext {
+  /**
+   * Prior conversation text: recent user messages and/or the session's active
+   * draft. A fact already stated there is not missing — the ask is read
+   * against the conversation, not the message in isolation (#20926 item 4).
+   */
+  priorText?: string;
+}
+
+/**
+ * Does this text name a client? Capitalized name right after to/for
+ * ("to Acme Corp", "for Lena Ortiz"); a lowercase bill-to party
+ * ("invoice to acme corp" — #20926 item 4 case 7, where the client WAS
+ * named); or a draft bill-to field carrying a real value
+ * ("Bill to: Northfield Homes", never the [Client Name] placeholder).
+ */
+function namesClientIn(text: string): boolean {
+  const t = String(text ?? "");
+  if (!t.trim()) return false;
+  if (/\b(?:to|for)\s+(?!the\b|a\b|an\b|our\b|my\b|your\b)([A-Z][\w'.-]*(?:\s+[A-Z][\w'.-]*){0,3})\b/.test(t) &&
+      !/\b(?:to|for)\s+(?:Client|Customer|Boss)\b/.test(t)) return true;
+  if (/\bto\s+(?!the\b|a\b|an\b|our\b|my\b|your\b|client\b|customer\b|boss\b|whom\b|whoever\b|someone\b|somebody\b|anyone\b|everyone\b|them\b|us\b|me\b|you\b|it\b|be\b|make\b|get\b|see\b|confirm\b|check\b|double\b|verify\b|approve\b|ensure\b|know\b|send\b|show\b|pay\b|bill\b)([a-z][\w'.-]*)/i.test(t)) return true;
+  if (/\b(?:bill|invoice)\s+to\s*:?\s*(?!\[|\bthe\b|\ba\b|\ban\b|\bclient\b|\bcustomer\b|TBD)([A-Za-z][\w'.-]{2,})/i.test(t)) return true;
+  return false;
+}
+
+/** Does this text carry a billable amount? */
+function hasAmountIn(text: string): boolean {
+  return /(?:[$£€]\s?\d|\b\d[\d,]*(?:\.\d+)?\s?(?:dollars?|bucks?|usd|eur|gbp)\b)/i.test(String(text ?? ""));
+}
+
+/**
+ * Does this text name the job/work being billed? "for the job we finished"
+ * is a pointer, not a name; "for plumbing", "for the roof repair" is work.
+ */
+function namesWorkIn(text: string): boolean {
+  const t = String(text ?? "");
+  if (!t.trim()) return false;
+  const genericJob =
+    /\bfor\s+(?:the\s+|a\s+)?job(?:\s+(?:we|i|they)\b|\s*(?:[.,!?]|$))/i.test(t) ||
+    /\b(?:the|this|that)\s+job\s+(?:we|i|they)\b/i.test(t);
+  return !genericJob &&
+    /\bfor\s+(?!the\s+job\b)(?!job\b)(?!the\s+amount\b)(?!amount\b)(?:the\s+|a\s+)?[a-z][a-z'-]{2,}/i.test(t);
+}
+
+/**
+ * A fresh request to write/send an invoice that leaves client, job/work or
+ * amount unspecified ("send an invoice to the client for the job we finished
+ * last week").
  *
  * Intercepted BEFORE oneMode's interview: otherwise oneMode sizes "send an
  * invoice…" as a medium, irreversible door, and a remembered "ask" preference (or
  * offer) answers with OPENING_QUESTIONS[0] — "What problem are you trying to
  * solve?" — plus a model suggestion drawn from old company memory (SKYX…).
  *
+ * Scope (#20926 item 4): NEW invoice-creation asks only. Edits/refinements of
+ * an existing invoice, how-to/explanation questions, negated/show-only/query
+ * turns, template asks, and asks pointing at details already in the
+ * conversation are all left alone. `context.priorText` (recent user turns +
+ * the session's active draft) supplies facts the ask may rely on, so
+ * "Create an invoice from the details above" and follow-ups are read against
+ * what was already said.
+ *
  * Returns the missing facts as human answer-phrases ("which client it's for"),
  * or [] when the ask is specified enough to draft, or is about an existing
  * numbered invoice / arithmetic on an invoice.
  */
-export function underSpecifiedInvoiceMissing(message: string): string[] {
+export function underSpecifiedInvoiceMissing(message: string, context?: InvoiceAskContext): string[] {
   const m = String(message || "").trim();
   if (m.length < 8 || !INVOICE_WRITE_ASK_RE.test(m)) return [];
   // A leading information question ("How do I write an invoice…") is a how-to, not an invoice to produce.
   if (/^\s*(?:how|what|what's|when|where|why|which)\b/i.test(m) && !/^\s*(?:can|could|would)\s+you\b/i.test(m)) return [];
   // Referring to a specific existing invoice number is not a blank new-invoice ask.
   if (/\binvoices?\s*(?:#|no\.?|number)\s*\d+/i.test(m)) return [];
+  // (a) An edit/refinement of an invoice already on the table.
+  if (EXISTING_INVOICE_RE.test(m) && INVOICE_REFINE_RE.test(m)) return [];
+  // (b) A how-to/explanation question about invoices.
+  if (INVOICE_HOWTO_RE.test(m)) return [];
+  // (c) Negated, show-only, or retrieval/query turns.
+  if (INVOICE_NEGATED_RE.test(m) || INVOICE_SHOW_ONLY_RE.test(m) || INVOICE_QUERY_RE.test(m)) return [];
+  // (d) A template/sample/blank invoice ask.
+  if (INVOICE_TEMPLATE_RE.test(m)) return [];
+  // (e) The ask points at details the conversation already carries.
+  if (INVOICE_PRIOR_REF_RE.test(m)) return [];
 
-  const hasAmount = /(?:[$£€]\s?\d|\b\d[\d,]*(?:\.\d+)?\s?(?:dollars?|bucks?|usd|eur|gbp)\b)/i.test(m);
-  // A named client right after "to"/"for" ("to Acme Corp", "for Lena Ortiz"), or
-  // any capitalized multi-word name in the request that is not generic words.
-  const genericParty = /\b(?:to|for)\s+(?:the|a)\s+(?:client|customer)\b/i.test(m);
-  const namedAfterPrep =
-    /\b(?:to|for)\s+(?!the\b|a\b|an\b|our\b|my\b)([A-Z][\w'.-]*(?:\s+[A-Z][\w'.-]*){0,3})\b/.test(m) &&
-    !/\b(?:to|for)\s+(?:Client|Customer|Boss)\b/.test(m);
-  const hasClient = !genericParty && namedAfterPrep;
-
-  const genericJob =
-    /\bfor\s+(?:the\s+|a\s+)?job(?:\s+(?:we|i|they)\b|\s*(?:[.,!?]|$))/i.test(m) ||
-    /\b(?:the|this|that)\s+job\s+(?:we|i|they)\b/i.test(m);
-  const namesWork =
-    !genericJob &&
-    /\bfor\s+(?!the\s+job\b)(?!job\b)(?!the\s+amount\b)(?!amount\b)(?:the\s+|a\s+)?[a-z][a-z'-]{2,}/i.test(m);
-
+  // Facts are read against the message AND the prior conversation: a client
+  // named in a recent turn or in the active draft is not missing (#20926 item 4).
+  const prior = String(context?.priorText ?? "");
   const missing: string[] = [];
-  if (!hasClient) missing.push("which client it's for");
-  if (!namesWork || genericJob) missing.push("which job or work it bills for");
-  if (!hasAmount) missing.push("what amount to charge");
+  if (!namesClientIn(m) && !namesClientIn(prior)) missing.push("which client it's for");
+  if (!namesWorkIn(m) && !namesWorkIn(prior)) missing.push("which job or work it bills for");
+  if (!hasAmountIn(m) && !hasAmountIn(prior)) missing.push("what amount to charge");
   return missing;
 }
 
