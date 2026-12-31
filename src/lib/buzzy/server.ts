@@ -2414,6 +2414,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // step is cleared below), and the carried "still open" prompt never rides
   // along under a correction reply.
   if (complaintCorrectionSlot) [step, oneState] = [{ kind: "go", how: "fresh" }, null];
+  // A complaint slot correction is a small conversational continuation of the
+  // journey, never a document-sized deliverable: keep assessment.size small so
+  // the pinned goMakesSomething rule below never opens the document gate on it.
+  if (complaintCorrectionSlot) assessment.size = "small";
   let carry = decided.carry === true && !complaintCorrectionSlot;
   if (complaintCorrectionSlot) {
     traceMark(
@@ -2564,13 +2568,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // The rule's "go" on a request to make something real (a document, a plan, a project).
   // A schedule ask is answered by plan_dates alone: it must not open the document gate,
   // or a "work out when" turn would also be offered the renderers.
-  const goMakesSomethingBase = step.kind === "go" && assessment.size !== "small" && !orchestrating && !browserGo && !scheduleAsk && !scheduleJobAsk;
-  // #20926: a complaint field correction is journey content, not a request to make
-  // something real — the ladder read "policy"/"refund" cold and would open the
-  // document gate on it. The journey's own deliverable door
-  // (asksForComplaintDeliverable → requestedDraft) stays the only way a
-  // correction turn arms a draft.
-  const goMakesSomething = goMakesSomethingBase && !complaintCorrectionSlot;
+  // #20926: complaint correction turns set assessment.size="small" above (journey
+  // content, not a document deliverable — asksForComplaintDeliverable remains the
+  // journey's own draft door), so the pinned goMakesSomething rule needs no change.
+  const goMakesSomething = step.kind === "go" && assessment.size !== "small" && !orchestrating && !browserGo && !scheduleAsk && !scheduleJobAsk;
   // H-09 (room 15720): a deliverable the person said they will print ("they'll
   // print it", "hand it out", "post it on the door") is complete on paper — no
   // bracket blanks, sensible defaults listed under the assumptions heading.
