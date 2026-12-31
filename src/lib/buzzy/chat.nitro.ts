@@ -66,6 +66,8 @@ import { jobAccess } from "./jobAccess";
 import { cleanBoardView } from "./boardView";
 import { withLlmOverride } from "./llm";
 import { overrideFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
+import { connectedAccountsRoute, type Channel } from "./connectedAccounts";
+import { runDelivery, listAttempts } from "./deliveryChannels";
 import { enrichLater, backfillTags, recallPrompt, rememberPrompt } from "./tags";
 import { searchWork, validateSearchQuery } from "./searchWork";
 import { displayJobStatus, seedFirstQuestion } from "./jobLifecycle";
@@ -4321,6 +4323,83 @@ export default defineEventHandler(async (event) => {
     }
     setResponseStatus(event, 405);
     return { ok: false, error: "Use GET, PUT or DELETE.", code: "method_not_allowed" };
+  }
+
+  // ── /api/buzzy/connected-accounts — delivery channels a person connected (CR-42 / #596)
+  // Secrets are sealed at rest (BZ_KEY_SEAL_SECRET convention, userKeys.ts) and never
+  // returned after the write — only the last four characters. An account is 'pending'
+  // until the owner approves it; only an ACTIVE account can be used by a delivery or
+  // probed by a read-only test-connection. connectedAccounts.ts has the rules.
+  if (path === "/api/buzzy/connected-accounts" || path.startsWith("/api/buzzy/connected-accounts/")) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    let body: unknown = undefined;
+    if (method === "POST") {
+      if (Number(getHeader(event, "content-length") || 0) > AGENT_BODY_MAX_BYTES) {
+        setResponseStatus(event, 413);
+        return { ok: false, error: "That is more than an account needs.", code: "too_big" };
+      }
+      let raw = "";
+      try { raw = await event.req.text(); } catch { raw = ""; }
+      try { body = raw ? JSON.parse(raw) : {}; } catch {
+        setResponseStatus(event, 400);
+        return { ok: false, error: "Send JSON: { provider, secret?, label?, config? }.", code: "bad_json" };
+      }
+    }
+    const sql = await getSql();
+    const out = await connectedAccountsRoute(sql, user.id, method, path.slice("/api/buzzy/connected-accounts".length), body);
+    setResponseStatus(event, out.status);
+    return out.body;
+  }
+
+  // ── /api/buzzy/delivery — the delivery executor behind the approval gate (CR-42 / #596)
+  // POST runs one gated send; GET lists the account's attempt history. This is the ONLY
+  // door to deliveryChannels.ts: no chat tool offers it (rule (e)), and the executor
+  // itself refuses not_approved unless a decided approval exists for the exact
+  // artifact + recipient. One row per idempotency key; bounded retries; full audit.
+  if (path === "/api/buzzy/delivery") {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    if (method === "GET") {
+      return { ok: true, attempts: await listAttempts(sql, user.id) };
+    }
+    if (method === "POST") {
+      if (Number(getHeader(event, "content-length") || 0) > AGENT_BODY_MAX_BYTES) {
+        setResponseStatus(event, 413);
+        return { ok: false, error: "That is more than a delivery needs.", code: "too_big" };
+      }
+      let raw = "";
+      try { raw = await event.req.text(); } catch { raw = ""; }
+      let body: Record<string, unknown> = {};
+      try { body = raw ? JSON.parse(raw) : {}; } catch {
+        setResponseStatus(event, 400);
+        return { ok: false, error: "Send JSON: { channel, target, draftRef?, approvalRef, idempotencyKey, subject?, text? }.", code: "bad_json" };
+      }
+      const channel = body.channel as Channel;
+      const out = await runDelivery(sql, user.id, {
+        channel,
+        target: String(body.target ?? ""),
+        draftRef: typeof body.draftRef === "string" ? body.draftRef : undefined,
+        approvalRef: typeof body.approvalRef === "string" ? body.approvalRef : undefined,
+        idempotencyKey: String(body.idempotencyKey ?? ""),
+        subject: typeof body.subject === "string" ? body.subject : undefined,
+        text: typeof body.text === "string" ? body.text : undefined,
+      });
+      if (!out.ok && !out.attempt) {
+        setResponseStatus(event, out.code === "bad_key" || out.code === "bad_channel" || out.code === "bad_target" ? 400 : 500);
+        return { ok: false, code: out.code, error: out.error };
+      }
+      return { ...out, note: out.ok ? "Delivered — the receipt on the attempt row is the truth." : `Nothing was sent: ${out.error ?? out.code}.` };
+    }
+    setResponseStatus(event, 405);
+    return { ok: false, error: "Use GET or POST.", code: "method_not_allowed" };
   }
 
   // ── POST /api/buzzy/board-orchestrate — BeeZilla builds a flow on the Idea Board ──
