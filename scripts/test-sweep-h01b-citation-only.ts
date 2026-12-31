@@ -336,6 +336,95 @@ scenario.retry = PROSE_ANSWER;
 console.log("\nbudget ceiling");
 check(gw.retry <= 3, `total extra generations across all turns is bounded by the per-turn budget (got ${gw.retry} over 3 lookup turns)`);
 
+// ── 8. #20701 item 3: a late backstop retry passes the SAME final-reply guards ──
+// The backstop assigns regenerated.content AFTER the normal guard chain ran on
+// the first answer. A fabricated file/image-save claim, unverified figure or
+// CITE: marker inside that retry must still be stripped by those guards before
+// delivery and persistence — with NO second retry — and when nothing real
+// survives those guards the turn must fail honestly instead of saving them.
+console.log("\nchatLoop — late backstop retry runs through the final-reply guards (mocked)");
+
+// 8a. Real prose + a false artifact claim + an internal CITE: marker: the guards
+// strip the lie and the marker and deliver only the clean prose, once.
+const CLEAN_PROSE =
+  "The guide's key points are: keep one-on-ones short, agree on one action each, and book the follow-up.";
+const RETRY_WITH_CLAIM_AND_CITE =
+  CLEAN_PROSE +
+  " I have created your spreadsheet — [Download report.docx](sandbox:/mnt/data/report.docx). CITE: https://vibe.us/blog/meeting-action-items-tracker/";
+// Bypass early checkpoint (a) and #851: raw CITE: is not isCitationOnlyOrEmptyReply,
+// but stripCitationMarkers reduces it to a bare URL for the LATE backstop.
+scenario.main = "CITE: https://vibe.us/blog/meeting-action-items-tracker/";
+scenario.retry = RETRY_WITH_CLAIM_AND_CITE;
+{
+  const { turn, extra, main } = await turnFor(
+    "u_h01b_8a",
+    "Look up the latest guidance on running better one-on-one meetings and tell me the key points.",
+  );
+  check(turn.ok === true, `8a: the cleaned retry still ships as an answer (err=${String(turn.error ?? "")})`);
+  check(String(turn.reply).includes(CLEAN_PROSE), `8a: the real prose of the retry survives (got ${JSON.stringify(turn.reply)})`);
+  check(!String(turn.reply).includes("report.docx") && !String(turn.reply).includes("sandbox:"), "8a: the fabricated file claim / sandbox link is GONE");
+  check(!String(turn.reply).toLowerCase().includes("i have created your spreadsheet"), "8a: the false creation claim is GONE");
+  check(!/CITE:/i.test(String(turn.reply)), "8a: the internal CITE: marker is GONE");
+  check(extra === 1 && main === 1, `8a: exactly ONE extra generation ran — no second retry (extra=${extra}, main=${main})`);
+  const rows = await sql.query<Record<string, any>>(
+    "SELECT content FROM buzzy_chat_messages WHERE user_id = 'u_h01b_8a' AND role = 'assistant'",
+    [],
+  );
+  check(rows.length === 1, "8a: exactly one assistant chat row was persisted");
+  const saved = String(rows[0]?.content ?? "");
+  check(!saved.includes("report.docx") && !/CITE:/i.test(saved), "8a: the persisted assistant row holds neither the fabricated claim nor CITE:");
+  const ledgerRows = await sql.query<Record<string, any>>(
+    "SELECT completion_tokens FROM bz_usage_ledger WHERE user_id = 'u_h01b_8a' AND kind = 'model_call'",
+    [],
+  );
+  check(ledgerRows.some((r) => Number(r.completion_tokens) === 22), "8a: the guarded retry's spend (22 completion tokens) is on the turn ledger");
+}
+
+// 8b. False artifact claim + CITE: marker with NO real answer inside: after the
+// guards strip both, nothing real remains — fail honestly (empty_reply) and store
+// nothing, spending the one retry budget exactly once.
+const RETRY_PURE_LIE_AND_CITE =
+  "I have created your spreadsheet — [Download fake-report.docx](sandbox:/mnt/data/fake-report.docx). CITE: https://unread-page.example/no-body";
+// Bypass early checkpoint (a) and #851: raw CITE: is not isCitationOnlyOrEmptyReply,
+// but stripCitationMarkers reduces it to a bare URL for the LATE backstop.
+scenario.main = "CITE: https://vibe.us/blog/meeting-action-items-tracker/";
+scenario.retry = RETRY_PURE_LIE_AND_CITE;
+{
+  const { turn, extra } = await turnFor(
+    "u_h01b_8b",
+    "Look up the latest guidance on running better one-on-one meetings and tell me the key points.",
+  );
+  check(turn.ok === false, `8b: the pure-fabrication retry is refused, not shipped (got ok=${turn.ok}, reply=${JSON.stringify(turn.reply)})`);
+  check(turn.code === "empty_reply", `8b: the honest failure code is empty_reply (got ${String(turn.code)})`);
+  check(turn.reply === "", "8b: the failed turn returns an empty reply");
+  check(extra === 1, `8b: the one-retry budget held — no second regeneration (extra=${extra})`);
+  const assistantRows = await countRows("SELECT count(*)::int AS n FROM buzzy_chat_messages WHERE user_id = 'u_h01b_8b' AND role = 'assistant'");
+  check(assistantRows === 0, "8b: NO assistant chat row persisted the fabricated claim or its fallback");
+  const fakeRows = await countRows("SELECT count(*)::int AS n FROM buzzy_chat_messages WHERE user_id = 'u_h01b_8b' AND content LIKE '%fake-report.docx%'");
+  check(fakeRows === 0, "8b: zero rows anywhere hold the fabricated filename");
+  const jobRows = await countRows("SELECT count(*)::int AS n FROM buzzy_jobs WHERE user_id = 'u_h01b_8b'");
+  check(jobRows === 0, "8b: zero job/document rows were persisted from the bad retry");
+}
+
+// 8c. False image-save claim on a turn that rendered no image: guardImageDelivery
+// runs on the regenerated body (never shipped) and a pure image lie fails honestly.
+const RETRY_PURE_IMAGE_LIE =
+  "Your image is ready and saved in your Library — I generated the picture for you. CITE: https://unread-page.example/pic";
+// Bypass early checkpoint (a) and #851: raw CITE: is not isCitationOnlyOrEmptyReply,
+// but stripCitationMarkers reduces it to a bare URL for the LATE backstop.
+scenario.main = "CITE: https://vibe.us/blog/meeting-action-items-tracker/";
+scenario.retry = RETRY_PURE_IMAGE_LIE;
+{
+  const { turn, extra } = await turnFor(
+    "u_h01b_8c",
+    "Look up the latest guidance on running better one-on-one meetings and tell me the key points.",
+  );
+  check(turn.ok === false && turn.code === "empty_reply" && turn.reply === "", `8c: a retry that is only an image-save lie fails honestly (got ok=${turn.ok}, code=${String(turn.code)}, reply=${JSON.stringify(turn.reply)})`);
+  check(extra === 1, `8c: one retry budget respected (extra=${extra})`);
+  const saved = await countRows("SELECT count(*)::int AS n FROM buzzy_chat_messages WHERE user_id = 'u_h01b_8c' AND role = 'assistant'");
+  check(saved === 0, "8c: no assistant chat row persisted the image-save lie");
+}
+
 // ── 7. source pins: the wiring the suite depends on ─────────────────────────
 console.log("\nsource pins in server.ts");
 const serverSource = readFileSync(new URL("../src/lib/buzzy/server.ts", import.meta.url), "utf8");

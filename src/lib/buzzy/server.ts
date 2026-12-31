@@ -101,7 +101,7 @@ import { generateMusic, makeSong, musicConfigured, storeSong } from "./music";
 import { MADE_NAME } from "./fileNames";
 import { generateImage, storeImage, artConfigured, imageModel } from "./art";
 import { recordProjectImage } from "./projectImages";
-import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, guardImageDelivery } from "./artReply";
+import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, guardImageDelivery, HONEST_NO_IMAGE_SENTENCE } from "./artReply";
 import { registerChatTrack, musicContextForAgent } from "./studio";
 import { checkQuota, getEntitlement, recordUsage } from "./entitlements";
 import { followUpTools, keepSheetTools, echoRetryMessages, artifactClaimRetryMessages, searchWorkNameRetryMessages, pendingToolError, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
@@ -7232,6 +7232,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     }) &&
     isCitationOnlyOrEmptyReply(cleanReply)
   ) {
+    // True only when the regenerated body itself collapsed to a guard's canned
+    // fallback with none of its own answer left (never set on the non-retry path).
+    let retryGuardFallbackOnly = false;
     if (!degenerateExtraGenerationUsed) {
       degenerateExtraGenerationUsed = true;
       noteGuard(trace, "citation_only_backstop_retry");
@@ -7244,6 +7247,76 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
         // T-16: the regeneration is real spend — its ledger lands on the turn.
         noteMainCall(regenerated);
         cleanReply = regenerated.content;
+        // #20701 item 3: regenerated.content lands AFTER every cleanReply guard
+        // above, so run those same final-reply guards on it before delivery or
+        // persistence — with NO second retry (one-retry budget unchanged). A
+        // late retry must not smuggle back a fabricated file/image-save claim,
+        // an unverified figure, internal CITE: markers or a conflicting count
+        // that the guards above already strip. If they leave only a citation /
+        // URL / blank or one of their own canned fallbacks, the single honest
+        // empty_reply failure below ends the turn with nothing stored.
+        cleanReply = stripCitationMarkers(cleanReply);
+        cleanReply = withoutPlaceholderExamples(cleanReply);
+        if (countAnswerValue !== null) cleanReply = wholeCountAnswer(cleanReply, countAnswerValue);
+        const beforeImageGuard = cleanReply;
+        cleanReply = guardImageDelivery(cleanReply, {
+          renderedImage: Boolean(renderedImage), renderedDocText: Boolean(renderedDocText), artRefusal, bookPictures,
+        });
+        if (beforeImageGuard !== cleanReply && cleanReply === HONEST_NO_IMAGE_SENTENCE) retryGuardFallbackOnly = true;
+        const retryArtifactProduced = !!(renderedDocument || renderedInfographic || renderedAudio || renderedImage);
+        const retryArtifactSettled = settleFabricatedArtifactClaims(cleanReply, { artifactProduced: retryArtifactProduced });
+        cleanReply = retryArtifactSettled.text;
+        if (retryArtifactSettled.fallbackUsed) retryGuardFallbackOnly = true;
+        if (
+          claimsDelivery(cleanReply) &&
+          deliveryClaimIsFalse({ document: deliversThisTurn, audio: Boolean(renderedAudio), image: Boolean(renderedImage) }) &&
+          recalledLibraryDocs.length === 0
+        ) {
+          cleanReply = withoutDeliveryClaims(cleanReply);
+        }
+        if (verifyReplyMode() === "enforce") {
+          cleanReply = verifyReply(cleanReply, {
+            ownerText: [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""))],
+            toolResults: [...turnEvidenceText, ...calcResultTexts],
+            readPages,
+            calculator: calcResults,
+            today: new Date(),
+          }, "enforce").text;
+        }
+        if (calcResults.length) cleanReply = pinCalculatorFigures(cleanReply, calcResults);
+        if (pastedTables.length || (dataSheetJob && tablePayloads.length)) {
+          const historyUserMessages = history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""));
+          cleanReply = stripUnverifiedTableFigures(cleanReply, {
+            tables: tablePayloads,
+            pastedTables,
+            historyTables: historyUserMessages.flatMap((t) => parsePastedTables(t)),
+            calcTexts: calcResultTexts,
+            ownerText: message,
+            historyOwnerText: historyUserMessages.join("\n"),
+            inJourney: dataSheetJob,
+          }).text;
+        }
+        if (surface === "text") {
+          const webRanOnRetry = webToolsRanThisTurn({ webCitation, readPages, searchedWithSources });
+          cleanReply = stripUnreadCitations(cleanReply, webRanOnRetry ? [
+            webCitation,
+            message,
+            ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")),
+            ...turnEvidenceText,
+          ] : []);
+          cleanReply = rewriteUnverifiedLiveFigures(cleanReply, {
+            searchedThisTurn: searchedWithSources,
+            readPages,
+            ownerUrls: [...(webCitation ? [webCitation] : []), ...urlsIn(message)],
+          });
+          if (!isCitationOnlyOrEmptyReply(cleanReply)) cleanReply = nameTheSource(cleanReply, webCitation);
+        }
+        cleanReply = flagUnresolvedCounts(cleanReply, message);
+        // Same memory-refusal filter as above (its CLAIMS_MEMORY belt-and-braces
+        // pass below this block also still runs on the retried cleanReply).
+        if (rememberAttempt && !rememberedThisTurn && rememberRefusal) {
+          cleanReply = refusalReply(rememberAttempt.kind, cleanReply, rememberRefusal);
+        }
       } catch (err) {
         // The regeneration itself died (provider down, empty completion): the
         // turn still fails honestly below — a degenerate body is never shipped
@@ -7251,7 +7324,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
         console.warn("[buzzy/chat] the citation-only backstop's regeneration failed:", err instanceof Error ? err.message : err);
       }
     }
-    if (isCitationOnlyOrEmptyReply(cleanReply)) {
+    if (isCitationOnlyOrEmptyReply(cleanReply) || retryGuardFallbackOnly) {
       // "— nothing was saved" is only true when the turn saved nothing: an
       // earlier side effect (tool effects, a remembered fact, a scheduled job)
       // already happened this turn.
