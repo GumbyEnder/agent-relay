@@ -85,7 +85,7 @@ function main() {
   check("the corpus is OWNER turns only", /history\.filter\(\(h\) => h\.role === "user"\)/.test(gateBlock), gateBlock.slice(0, 300));
   check("an already-requested turn is untouched", /!requestedDraft/.test(wiring), wiring.slice(0, 200));
   check("a schedule ask keeps its own door (no double gate)", /!scheduleJobAsk/.test(wiring), wiring.slice(0, 200));
-  check("the conversation rule is NOT producesDeliverable or a size change", /goMakesSomething = step\.kind === "go" && assessment\.size !== "small" && !orchestrating && !browserGo && !scheduleAsk && !scheduleJobAsk;/.test(serverSrc), "goMakesSomething changed");
+  check("the conversation rule is NOT producesDeliverable or a size change (only complaint corrections excepted)", /goMakesSomething = !complaintCorrectionSlot && step\.kind === "go" && assessment\.size !== "small" && !orchestrating && !browserGo && !scheduleAsk && !scheduleJobAsk;/.test(serverSrc) && !/goMakesSomethingBase/.test(serverSrc), "goMakesSomething changed without the exact complaint-correction-only exception");
 
   // ── 1d. C-04 follow-up (defect 1, room 16043): the rule arms only the
   //        DELIVERING turn — an ordinary question in a chat that already

@@ -49,7 +49,7 @@ import { OVERDUE_REMINDER_DISCOVERY, overdueReminderChecks } from "./overdueRemi
 import { customerProposalChecks, reconcileProposalDraft } from "./customerProposal";
 import { teamHandoverChecks, reconcileHandoverDraft } from "./teamHandover";
 import { quoteComparisonChecks, reconcileQuoteDraft } from "./quoteComparison";
-import { asksForComplaintDeliverable, complaintChecks, stripInventedCurrentDate, COMPLAINT_INTERVIEW_COMPLETE_LINE, complaintExtractMayOverwrite, stripAnsweredComplaintDiscoveryQuestions } from "./complaintResolution";
+import { asksForComplaintDeliverable, complaintChecks, stripInventedCurrentDate, COMPLAINT_INTERVIEW_COMPLETE_LINE, complaintExtractMayOverwrite, stripAnsweredComplaintDiscoveryQuestions, complaintCorrectionTarget } from "./complaintResolution";
 import { getRecipe } from "./recipes";
 import { enrichLater, rememberPrompt, searchTagged } from "./tags";
 import { buildJobEstimate } from "./digest";
@@ -1568,6 +1568,19 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       Object.assign(discoveryValues, jobDiscovery);
     }
   }
+  // #20926 (buzzygrok room, item 1): a FIELD CORRECTION aimed at one of the
+  // complaint journey's own slots ("Actually, our policy authority is …") is
+  // the owner continuing the interview — not a new request for the ask-or-go
+  // ladder to weigh. It is detected here, once per turn, with the SAME
+  // targeting #1001's merge gate uses (complaintCorrectionTarget: a correction
+  // opener plus a unique slot signal — no sentence is hardcoded), and only
+  // when the slot is one of this job's known complaint discovery slots. Every
+  // other turn leaves it null and the ladder behaves exactly as before.
+  let complaintCorrectionSlot: string | null = null;
+  if (complaintJob && journeyDiscovery.length) {
+    const target = complaintCorrectionTarget(message);
+    if (target && journeyDiscovery.some((q) => q.id === target)) complaintCorrectionSlot = target;
+  }
   // Hydrate the project for a turn that names one. The component on a project page
   // passes jobId and nothing else, so "what is this project?" was answered with "I
   // do not have access to information about a specific project" — technically true,
@@ -1822,6 +1835,16 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   const extractExisting = complaintJob && journeyDiscovery.length
     ? { ...slotValues, ...preTurnDiscovery }
     : slotValues;
+  // #20926: on a correction aimed at ONE slot, that slot is no longer "already
+  // captured" as far as the extractor's guard is concerned — the owner is
+  // replacing its value this very turn. Drop ONLY the targeted slot from the
+  // guard so the model is not told to return null for the value being
+  // corrected; every other captured slot stays guarded, and the merge gate
+  // below (complaintExtractMayOverwrite) still blocks any other slot from
+  // moving. (complaintCorrectionSlot is non-null only in the complaint branch
+  // above, where extractExisting is a fresh object — slotValues is never
+  // mutated.)
+  if (complaintCorrectionSlot) delete extractExisting[complaintCorrectionSlot];
   const extractPromise = extractDecisions(
     message,
     resolvedModel,
@@ -2401,7 +2424,24 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     oneState = null;
     noteGuard(trace, "invoice_missing_facts_ask");
   }
-  let carry = decided.carry === true;
+
+  // #20926: a complaint field correction does the same. The ladder read the words
+  // cold — "refund" tripped the critical tier, "policy" a medium object — and
+  // stopped the turn for the generic "questions first, or just go?" chooser,
+  // short-circuiting the complaint's own continuation before it ran. The
+  // correction continues the journey: it goes, and the journey's interview
+  // block, extractor gate and settle do the rest. oneState is cleared so a
+  // chooser or question left waiting on the record is set aside (the saved
+  // step is cleared below), and the carried "still open" prompt never rides
+  // along under a correction reply.
+  if (complaintCorrectionSlot) [step, oneState] = [{ kind: "go", how: "fresh" }, null];
+  let carry = decided.carry === true && !complaintCorrectionSlot;
+  if (complaintCorrectionSlot) {
+    traceMark(
+      "Decide: continue the complaint",
+      `a field correction aimed at ${complaintCorrectionSlot} — the journey continues and the ladder steps aside`,
+    );
+  }
   let asked: { q: string; suggested: string } | null = null;
   if (step.kind === "ask" && oneState) {
     req.onStage?.({ phase: "question", label: "Picking the next question", etaMs: 2500 });
@@ -2547,7 +2587,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // The rule's "go" on a request to make something real (a document, a plan, a project).
   // A schedule ask is answered by plan_dates alone: it must not open the document gate,
   // or a "work out when" turn would also be offered the renderers.
-  const goMakesSomething = step.kind === "go" && assessment.size !== "small" && !orchestrating && !browserGo && !scheduleAsk && !scheduleJobAsk;
+  // #20926: keep every original goMakesSomething condition, plus one explicit
+  // complaint-correction exception — a correction continues the complaint
+  // journey's own interview/deliverable door, never the generic document gate.
+  const goMakesSomething = !complaintCorrectionSlot && step.kind === "go" && assessment.size !== "small" && !orchestrating && !browserGo && !scheduleAsk && !scheduleJobAsk;
   // H-09 (room 15720): a deliverable the person said they will print ("they'll
   // print it", "hand it out", "post it on the door") is complete on paper — no
   // bracket blanks, sensible defaults listed under the assumptions heading.
