@@ -85,6 +85,77 @@ for (const [label, msg] of FALSE_STOPS) {
   check("without context the client question still fires", noContext.some((x) => /client/i.test(x)), JSON.stringify(noContext));
 }
 
+// ── #20949 item 5: round-3 reproductions (buzzygrok) ────────────────────────
+// Case 1: creation asks that merely mention a due date / late-payment terms
+// must NOT be excluded as "retrieval" — they must ask for the missing facts.
+{
+  const dueFriday = underSpecifiedInvoiceMissing("Create an invoice that is due next Friday");
+  check("case 1a 'due next Friday' ask IS intercepted and names the client",
+    dueFriday.length > 0 && dueFriday.some((x) => /client/i.test(x)), JSON.stringify(dueFriday));
+  const due30 = underSpecifiedInvoiceMissing("Create an invoice for a new client, due in 30 days");
+  check("case 1b 'due in 30 days' ask IS intercepted and names the client",
+    due30.length > 0 && due30.some((x) => /client/i.test(x)), JSON.stringify(due30));
+  const lateTerms = underSpecifiedInvoiceMissing("Write an invoice and include late payment terms");
+  check("case 1c 'late payment terms' ask IS intercepted: client + work + amount",
+    lateTerms.some((x) => /client/i.test(x)) && lateTerms.some((x) => /job|work/i.test(x)) && lateTerms.some((x) => /amount|price|total/i.test(x)),
+    JSON.stringify(lateTerms));
+  // Negative controls: actual retrieval turns stay excluded.
+  check("case 1 neg: 'Show me the invoices that are unpaid' still NOT intercepted",
+    underSpecifiedInvoiceMissing("Show me the invoices that are unpaid").length === 0);
+  check("case 1 neg: 'Find my overdue invoices' still NOT intercepted",
+    underSpecifiedInvoiceMissing("Find my overdue invoices").length === 0);
+}
+// Case 2: generic phrases are not named clients.
+{
+  for (const [label, msg] of [
+    ["2a", "I need to write an invoice"],
+    ["2b", "Write an invoice to our client"],
+    ["2c", "Write an invoice to the client"],
+    ["2d", "Write an invoice to my client"],
+    ["2e", "Write an invoice to a client"],
+  ] as Array<[string, string]>) {
+    const miss = underSpecifiedInvoiceMissing(msg);
+    check(`case ${label} "${msg}" IS asked which client it's for`,
+      miss.some((x) => /client/i.test(x)), JSON.stringify(miss));
+  }
+  const someone = underSpecifiedInvoiceMissing("Write an invoice to someone for plumbing $300");
+  check("case 2f 'to someone' IS asked for the client (work + amount already given)",
+    someone.length === 1 && /client/i.test(someone[0]!), JSON.stringify(someone));
+  // Negative controls: SPECIFIC names still count (lowercase included).
+  check("case 2 neg: 'Write an invoice to northfield homes for the gutter cleaning, $420' is complete",
+    underSpecifiedInvoiceMissing("Write an invoice to northfield homes for the gutter cleaning, $420").length === 0);
+  check("case 2 neg: 'Write an invoice to Acme Corp for plumbing: $300' never asks the client",
+    !underSpecifiedInvoiceMissing("Write an invoice to Acme Corp for plumbing: $300").some((x) => /client/i.test(x)));
+}
+// Case 3: prior text fills facts ONLY when it is billing context — unrelated
+// spending chatter must never become the invoice's work/amount.
+{
+  const lunchPrior = "I spent $20 for lunch today.";
+  const miss = underSpecifiedInvoiceMissing("Create an invoice for the client", { priorText: lunchPrior });
+  check("case 3 'for the client' with lunch prior asks client + work + amount",
+    miss.some((x) => /client/i.test(x)) && miss.some((x) => /job|work/i.test(x)) && miss.some((x) => /amount|price|total/i.test(x)),
+    JSON.stringify(miss));
+  check("case 3 the $20 lunch is NOT silently used as the invoice amount",
+    miss.some((x) => /amount|price|total/i.test(x)), JSON.stringify(miss));
+  // Negative control: billing-relevant prior facts ARE respected.
+  const billingPrior = "send an invoice to Acme Corp for the roof repair for $940";
+  check("case 3 neg: billing prior still fills client/work/amount",
+    underSpecifiedInvoiceMissing("Create an invoice for the client", { priorText: billingPrior }).length === 0);
+}
+// Case 4: a concrete-artifact reference ("based on the estimate") suppresses
+// the questions ONLY when that artifact actually exists in the prior context.
+{
+  const noPrior = underSpecifiedInvoiceMissing("Create an invoice based on the estimate");
+  check("case 4a 'based on the estimate' with EMPTY prior still asks for the facts",
+    noPrior.length > 0 && noPrior.some((x) => /client/i.test(x)), JSON.stringify(noPrior));
+  const lunchEstimate = underSpecifiedInvoiceMissing("Create an invoice based on the estimate", { priorText: "I spent $20 for lunch today." });
+  check("case 4b 'based on the estimate' with NO estimate in prior still asks",
+    lunchEstimate.length > 0, JSON.stringify(lunchEstimate));
+  const withEstimate = underSpecifiedInvoiceMissing("Create an invoice based on the estimate", { priorText: "the estimate for the roof job is $940 for Acme Corp" });
+  check("case 4 neg: 'based on the estimate' WITH the estimate in prior is NOT intercepted",
+    withEstimate.length === 0, JSON.stringify(withEstimate));
+}
+
 // ── Server wiring: the call site passes conversation context ────────────────
 {
   const serverSrc = readFileSync(new URL("../src/lib/buzzy/server.ts", import.meta.url), "utf8");

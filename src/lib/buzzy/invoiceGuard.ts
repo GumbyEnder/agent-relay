@@ -360,15 +360,27 @@ const INVOICE_NEGATED_RE =
   /\b(?:don't|dont|do\s+not|never|stop|hold\s+off|holding\s+off|not)\s+(?:to\s+)?(?:send|write|draft|create|make|generate|prepare|issue|bill|produce|submit)\b/i;
 /** (c) A display/review-only ask ("just show me the totals"). */
 const INVOICE_SHOW_ONLY_RE = /\b(?:just|only|instead)\s+(?:show|display|give|read|tell|print|list|review|see)\b/i;
-/** (c) Retrieval/query turns about invoices that exist. */
+/**
+ * (c) Retrieval/listing turns about invoices that already exist — actual
+ * retrieval intent only (#20949 item 5 case 1). The previous shape also
+ * matched any state word within 30 characters after "invoice"
+ * (`invoices?\b[^.?!]{0,30}\b(?:...|late|aged|due|sent|received|paid)\b`),
+ * so creation asks like "Create an invoice that is due next Friday",
+ * "...due in 30 days" and "...include late payment terms" were excluded as
+ * queries and never asked for their missing client/work/amount. Branch 1 now
+ * allows the retrieval verbs to carry me/us, a determiner and a state word
+ * ("Show me the overdue invoices"); branch 2 requires a relative clause
+ * ("invoices that are overdue/unpaid") — a bare "due"/"late" near "invoice"
+ * is no longer retrieval evidence.
+ */
 const INVOICE_QUERY_RE =
-  /\b(?:list|show|find|check|which|any|all|some)\s+(?:of\s+)?(?:my|our|the|all)?\s*invoices?\b|\binvoices?\b[^.?!]{0,30}\b(?:overdue|outstanding|unpaid|past\s+due|late|aged|due|sent|received|paid)\b/i;
+  /\b(?:list|show|find|get|check|retrieve|pull|which|any|all|some)\s+(?:of\s+)?(?:me\s+|us\s+)?(?:my|our|the|all|these|those)?\s*(?:overdue|outstanding|unpaid|past\s+due|late|aged)?\s*(?:of\s+)?invoices?\b|\binvoices?\b\s+(?:that|which)\s+(?:are|is|were|remain)\s+(?:overdue|outstanding|unpaid|past\s+due|aged)\b/i;
 /** (d) A template/example/blank invoice, not a billable one. */
 const INVOICE_TEMPLATE_RE =
   /\binvoices?\s+(?:template|templates|example|examples|sample|samples|blank|boilerplate)\b|\b(?:template|boilerplate|blank)\s+invoices?\b/i;
 /** (e) The ask points at details/conversation/artifacts already present. */
 const INVOICE_PRIOR_REF_RE =
-  /\b(?:from|using|with|per|based\s+on|as|like|out\s+of|according\s+to)\s+(?:the|those|these|my|our|any|the\s+above)?\s*(?:details?|facts?|info|information|notes?|above|earlier|before|previously|conversation|chat|history|messages?|what\s+i\s+said|what\s+we\s+(?:said|discussed|agreed)|last\s+time|estimate|quote|quotation|proposal|order|timesheet|job\s+sheet|contract)\b/i;
+  /\b(?:from|using|use[ds]?|with|per|based\s+on|as|like|out\s+of|according\s+to)\s+(?:the|those|these|my|our|any|the\s+above)?\s*(?:details?|facts?|info|information|notes?|above|earlier|before|previously|conversation|chat|history|messages?|what\s+i\s+said|what\s+we\s+(?:said|discussed|agreed)|last\s+time|estimate|quote|quotation|proposal|order|timesheet|job\s+sheet|contract)\b/i;
 
 /** Conversation context the ask may point at (recent user turns + active draft). */
 export interface InvoiceAskContext {
@@ -386,14 +398,34 @@ export interface InvoiceAskContext {
  * ("invoice to acme corp" — #20926 item 4 case 7, where the client WAS
  * named); or a draft bill-to field carrying a real value
  * ("Bill to: Northfield Homes", never the [Client Name] placeholder).
+ *
+ * #20949 item 5 case 2: generic phrases are NOT names — "I need to WRITE
+ * an invoice" (verb after "to"), "to OUR client", "to SOMEONE", "to the
+ * client" must not satisfy the client fact, while lowercase SPECIFIC names
+ * ("to acme corp") still do. The verb/person filter keeps that line: a word
+ * that is an invoice verb or a generic person placeholder carries no
+ * identity, wherever it appears after to/bill-to.
  */
+const CLIENT_NON_NAME_SRC =
+  "the\\b|a\\b|an\\b|our\\b|my\\b|your\\b|clients?\\b|customers?\\b|boss\\b|whom\\b|whoever\\b|" +
+  "someone\\b|somebody\\b|anyone\\b|anybody\\b|everyone\\b|them\\b|us\\b|me\\b|you\\b|it\\b|" +
+  "writes?\\b|writing\\b|drafts?\\b|drafting\\b|creates?\\b|creating\\b|makes?\\b|making\\b|" +
+  "prepares?\\b|preparing\\b|generates?\\b|generating\\b|issues?\\b|issuing\\b|produces?\\b|" +
+  "prints?\\b|prints?\\b|emails?\\b|types?\\b|composes?\\b|raises?\\b|needs?\\b|wants?\\b|" +
+  "be\\b|get\\b|see\\b|confirm\\b|checks?\\b|double\\b|verif(?:y|ies)\\b|approves?\\b|ensures?\\b|knows?\\b|" +
+  "sends?\\b|shows?\\b|pays?\\b|bills?\\b|go\\b|starts?\\b|begins?\\b|have\\b|has\\b";
+
 function namesClientIn(text: string): boolean {
   const t = String(text ?? "");
   if (!t.trim()) return false;
+  // Capitalized name right after to/for; generic capitalized words like
+  // "to Client" still carry no identity.
   if (/\b(?:to|for)\s+(?!the\b|a\b|an\b|our\b|my\b|your\b)([A-Z][\w'.-]*(?:\s+[A-Z][\w'.-]*){0,3})\b/.test(t) &&
-      !/\b(?:to|for)\s+(?:Client|Customer|Boss)\b/.test(t)) return true;
-  if (/\bto\s+(?!the\b|a\b|an\b|our\b|my\b|your\b|client\b|customer\b|boss\b|whom\b|whoever\b|someone\b|somebody\b|anyone\b|everyone\b|them\b|us\b|me\b|you\b|it\b|be\b|make\b|get\b|see\b|confirm\b|check\b|double\b|verify\b|approve\b|ensure\b|know\b|send\b|show\b|pay\b|bill\b)([a-z][\w'.-]*)/i.test(t)) return true;
-  if (/\b(?:bill|invoice)\s+to\s*:?\s*(?!\[|\bthe\b|\ba\b|\ban\b|\bclient\b|\bcustomer\b|TBD)([A-Za-z][\w'.-]{2,})/i.test(t)) return true;
+      !/\b(?:to|for)\s+(?:Client|Customer|Boss|Someone|Somebody|Anyone|Everybody)\b/i.test(t)) return true;
+  // Lowercase bill-to party ("invoice to acme corp" — #20926 item 4 case 7):
+  // a SPECIFIC word counts; invoice verbs and generic person placeholders do not.
+  if (new RegExp(`\\bto\\s+(?!${CLIENT_NON_NAME_SRC})([a-z][\\w'.-]*)`, "i").test(t)) return true;
+  if (new RegExp(`\\b(?:bill|invoice)\\s+to\\s*:?\\s*(?!\\[|TBD\\b|${CLIENT_NON_NAME_SRC})([A-Za-z][\\w'.-]{2,})`, "i").test(t)) return true;
   return false;
 }
 
@@ -405,15 +437,66 @@ function hasAmountIn(text: string): boolean {
 /**
  * Does this text name the job/work being billed? "for the job we finished"
  * is a pointer, not a name; "for plumbing", "for the roof repair" is work.
+ *
+ * #20949 item 5 case 3: the captured phrase is checked at both ends — a
+ * phrase ENDING in a generic person word ("for a new CLIENT", "for the
+ * client") names the client, not the work, and a phrase starting with a
+ * generic word ("for the amount", "for TBD") carries no work either.
  */
+const GENERIC_WORK_TAIL_RE =
+  /^(?:clients?|customers?|boss|someone|somebody|anyone|anybody|everyone|them|us|me|you)$/i;
+const GENERIC_WORK_WORD_RE =
+  /^(?:clients?|customers?|jobs?|amounts?|prices?|totals?|charges?|costs?|someone|somebody|anyone|anybody|everyone|them|us|me|you|it|the|a|an|our|my|your|tbd|tbc|whatever|anything|nothing|stuff|things?)$/i;
+
 function namesWorkIn(text: string): boolean {
   const t = String(text ?? "");
   if (!t.trim()) return false;
   const genericJob =
     /\bfor\s+(?:the\s+|a\s+)?job(?:\s+(?:we|i|they)\b|\s*(?:[.,!?]|$))/i.test(t) ||
     /\b(?:the|this|that)\s+job\s+(?:we|i|they)\b/i.test(t);
-  return !genericJob &&
-    /\bfor\s+(?!the\s+job\b)(?!job\b)(?!the\s+amount\b)(?!amount\b)(?:the\s+|a\s+)?[a-z][a-z'-]{2,}/i.test(t);
+  if (genericJob) return false;
+  const m = /\bfor\s+(?:(?:the|a|an)\s+)?([a-z][a-z'-]{2,}(?:\s+[a-z][a-z'-]{2,}){0,2})/i.exec(t);
+  if (!m) return false;
+  const words = m[1].split(/\s+/);
+  if (GENERIC_WORK_TAIL_RE.test(words[words.length - 1])) return false;
+  return !GENERIC_WORK_WORD_RE.test(words[0]);
+}
+
+/**
+ * #20949 item 5 case 3: prior conversation text may fill client/work/amount
+ * facts ONLY when it is actually invoice/billing context. Unrelated personal
+ * spending chatter ("I spent $20 for lunch today") must never become the
+ * invoice's work and amount.
+ */
+const BILLING_CONTEXT_RE =
+  /\binvoices?\b|\bbills?\b|\bbilling\b|\bcharges?\b|\bcharged\b|\bquote[sd]?\b|\bestimat\w*\b|\bproposal\w*\b|\bpayment\w*\b|\bpay\b|\bpaid\b|\bowed\b|\bclients?\b|\bcustomers?\b|\bjobs?\b|\bprojects?\b|\bamount\b|\btotal\b|\bprice\b|\bcost\b|\bcontract\b|\brepairs?\b|\binstalls?\b|\bhours?\b|\brates?\b|\bbalance\b|\bcredit\b|\brefunds?\b|\bdeposits?\b|\bbilled\b|\binvoicing\b/i;
+
+/**
+ * #20949 item 5 case 4: an ask that points at a concrete artifact ("based on
+ * the estimate", "from that quote") only suppresses the questions when that
+ * artifact actually exists in the prior text. A reference to the conversation
+ * itself ("from the details above", "use those details") is satisfied by any
+ * non-empty prior text.
+ */
+const PRIOR_ARTIFACT_RE = /\b(estimates?|quotes?|quotations?|proposals?|orders?|timesheets?|job\s+sheets?|contracts?)\b/i;
+const PRIOR_ARTIFACT_SYNONYMS: Array<[RegExp, RegExp]> = [
+  [/^estimates?$/i, /estimat|quote|quotation|proposal|price|cost|\$\s?\d|\b\d[\d,]*(?:\.\d+)?\s?(?:dollars?|bucks?)\b/i],
+  [/^quotes?$/i, /quote|quotation|estimat|proposal|\$\s?\d/i],
+  [/^quotations?$/i, /quote|quotation|estimat|proposal|\$\s?\d/i],
+  [/^proposals?$/i, /propos|quote|quotation|estimat|\$\s?\d/i],
+  [/^orders?$/i, /order|quote|estimat|job|\$\s?\d/i],
+  [/^timesheets?$/i, /timesheet|job|hours?|quote|estimat|\$\s?\d/i],
+  [/^job\s+sheets?$/i, /job|timesheet|hours?|quote|estimat/i],
+  [/^contracts?$/i, /contract|agreement|quote|proposal|\$\s?\d/i],
+];
+
+function referencedArtifactInPrior(message: string, prior: string): boolean {
+  const art = PRIOR_ARTIFACT_RE.exec(message);
+  if (!art) return true; // the ask points at the conversation/details themselves
+  for (const [word, synonyms] of PRIOR_ARTIFACT_SYNONYMS) {
+    if (word.test(art[1])) return synonyms.test(prior);
+  }
+  return true;
 }
 
 /**
@@ -453,16 +536,37 @@ export function underSpecifiedInvoiceMissing(message: string, context?: InvoiceA
   if (INVOICE_NEGATED_RE.test(m) || INVOICE_SHOW_ONLY_RE.test(m) || INVOICE_QUERY_RE.test(m)) return [];
   // (d) A template/sample/blank invoice ask.
   if (INVOICE_TEMPLATE_RE.test(m)) return [];
-  // (e) The ask points at details the conversation already carries.
-  if (INVOICE_PRIOR_REF_RE.test(m)) return [];
 
   // Facts are read against the message AND the prior conversation: a client
-  // named in a recent turn or in the active draft is not missing (#20926 item 4).
+  // named in a recent turn or in the active draft is not missing (#20926
+  // item 4). #20949 item 5 gates that reuse:
+  //   (case 3) prior text fills client/work/amount facts ONLY when the ask
+  //     explicitly refers to prior details/artifacts (and the referenced
+  //     content actually exists there) OR the prior text is actually
+  //     invoice/billing context — unrelated personal spending chatter
+  //     ("I spent $20 for lunch today") must never become the invoice's
+  //     work and amount;
+  //   (case 4) a prior-details ask ("Create an invoice based on the
+  //     estimate") suppresses the questions ONLY when that referenced
+  //     context actually exists in priorText — with empty prior context it
+  //     still asks for the missing facts.
   const prior = String(context?.priorText ?? "");
+  const priorIsBilling = BILLING_CONTEXT_RE.test(prior);
+  const refPresent = INVOICE_PRIOR_REF_RE.test(m) && referencedArtifactInPrior(m, prior);
+  // (e) The ask points at details the conversation already carries: a
+  // conversation-level reference ("from the details above") is satisfied by
+  // the conversation itself; a concrete artifact reference ("based on the
+  // estimate") is satisfied only when that artifact is actually in priorText
+  // (#20949 item 5 case 4). Facts are then read from prior ONLY when it is
+  // billing context — case 3: unrelated spending chatter never becomes the
+  // invoice's work/amount.
+  if (refPresent && (!prior.trim() || priorIsBilling)) return [];
+  const usePrior = priorIsBilling;
+
   const missing: string[] = [];
-  if (!namesClientIn(m) && !namesClientIn(prior)) missing.push("which client it's for");
-  if (!namesWorkIn(m) && !namesWorkIn(prior)) missing.push("which job or work it bills for");
-  if (!hasAmountIn(m) && !hasAmountIn(prior)) missing.push("what amount to charge");
+  if (!namesClientIn(m) && !(usePrior && namesClientIn(prior))) missing.push("which client it's for");
+  if (!namesWorkIn(m) && !(usePrior && namesWorkIn(prior))) missing.push("which job or work it bills for");
+  if (!hasAmountIn(m) && !(usePrior && hasAmountIn(prior))) missing.push("what amount to charge");
   return missing;
 }
 
