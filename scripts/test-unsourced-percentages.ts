@@ -238,8 +238,10 @@ const BAKERY_ASK = "Find the three most common reasons small bakeries fail and g
 //     never "in check of …"; (2) a stranded preposition before the threshold
 //     ("waste TO under 5%") is stripped, so never "to in check"; (3) a subject
 //     that crosses a clause boundary into a metric-tracking verb ("and TRACK
-//     labor below 25%") is not rewritten at all — "track labor in check" is
-//     not English, and the untouched sentence is.
+//     labor below 25%") rewrites the threshold tail to "closely", keeping the
+//     tracking verb and object verbatim. #20926 item 6 adds the of-tail
+//     boundary rule: a tail that runs into a clause-starting conjunction or
+//     relative word ends the rewrite span BEFORE that word.
 {
   const inv = settleUnsourcedPercentages("Keep your inventory under 20% of monthly sales.", { ownerText: "tips" });
   check(inv === "Keep your inventory in check.", `of-object consumed (got ${JSON.stringify(inv)})`);
@@ -258,10 +260,46 @@ const BAKERY_ASK = "Find the three most common reasons small bakeries fail and g
   const budget = settleUnsourcedPercentages("Keep your inventory under 20% of the monthly sales budget.", { ownerText: "tips" });
   check(budget === "Keep your inventory in check.", `four-word of-object consumed (got ${JSON.stringify(budget)})`);
 
-  // An of-tail that runs into a new clause is skipped, not half-consumed: the
-  // unsourced figure stays rather than leaving "in check of sales" behind.
+  // #20926 item 6: an of-tail that runs into a clause-starting conjunction
+  // ends the span BEFORE the boundary word — the unsourced 20% is rewritten
+  // and " and keep rent under 10%." survives verbatim for the per-candidate
+  // pass to rewrite. The skip this replaces left the figure standing; the
+  // head before it emitted "in check of sales".
   const clause = settleUnsourcedPercentages("Keep costs under 20% of sales and keep rent under 10%.", { ownerText: "tips" });
-  check(clause === "Keep costs under 20% of sales and keep rent in check.", `clause-boundary of-tail skipped (got ${JSON.stringify(clause)})`);
+  check(clause === "Keep costs in check and keep rent in check.", `clause-boundary of-tail rewrites through the boundary (got ${JSON.stringify(clause)})`);
+  check(!clause.includes("in check of") && !clause.includes("20%"), `boundary rewrite leaves no dangling "of" and no unsourced figure (got ${JSON.stringify(clause)})`);
+
+  // Boundary variants. A comma already ends the captured object, so the clause
+  // after it survives and both figures still go.
+  const commaClause = settleUnsourcedPercentages("Keep costs under 20% of sales, and keep rent under 10%.", { ownerText: "tips" });
+  check(commaClause === "Keep costs in check, and keep rent in check.", `comma + and boundary (got ${JSON.stringify(commaClause)})`);
+
+  // A relative word followed by clause-like content is a boundary too: the
+  // figure is removed and the clause survives verbatim after the rewrite.
+  const relative = settleUnsourcedPercentages("Keep costs under 20% of sales that keep rising.", { ownerText: "tips" });
+  check(relative === "Keep costs in check that keep rising.", `relative-clause boundary (got ${JSON.stringify(relative)})`);
+
+  // A subordinator clause is a boundary too.
+  const subClause = settleUnsourcedPercentages("Keep costs under 20% of sales because rent is high.", { ownerText: "tips" });
+  check(subClause === "Keep costs in check because rent is high.", `subordinator-clause boundary (got ${JSON.stringify(subClause)})`);
+
+  // Noun coordination is NOT a clause: "and marketing" coordinates the object
+  // of the preposition, so cutting there would emit broken grammar — the
+  // figure stays instead (the safe skip).
+  const coord = "Keep costs under 20% of sales and marketing.";
+  check(settleUnsourcedPercentages(coord, { ownerText: "tips" }) === coord, `noun coordination keeps the figure (got ${JSON.stringify(settleUnsourcedPercentages(coord, { ownerText: "tips" }))})`);
+
+  // Whitespace and fixpoint: the boundary rewrite is stable — f(x) == f(f(x)) —
+  // and leaves no double spaces or glued words behind.
+  const once = settleUnsourcedPercentages(clause, { ownerText: "tips" });
+  const twice = settleUnsourcedPercentages(once, { ownerText: "tips" });
+  check(once === clause && twice === once, `boundary rewrite fixpoint f(x) == f(f(x)) (once=${JSON.stringify(once)}, twice=${JSON.stringify(twice)})`);
+  check(
+    settleUnsourcedPercentages(relative, { ownerText: "tips" }) === relative &&
+      settleUnsourcedPercentages(subClause, { ownerText: "tips" }) === subClause,
+    "relative/subordinator boundary rewrites idempotent",
+  );
+  check(!/ {2,}/.test(clause) && !/ {2,}/.test(relative) && !/ {2,}/.test(subClause), "boundary rewrites leave no double spaces");
 
   check(
     settleUnsourcedPercentages(inv, { ownerText: "tips" }) === inv &&

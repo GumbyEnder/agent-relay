@@ -2866,19 +2866,55 @@ const TRAILING_PREP = /\s+(?:to|of|at|in|on|with|by|from)$/i;
 /** Matches a trailing " of <object>" (1-6 words, digits allowed) after a percentage. */
 const OF_TAIL_RE = /^\s+of\s+((?:[a-z0-9][\w-]*)(?:\s+[a-z0-9][\w-]*){0,5})/i;
 
-/** Words that stop the "of" tail extension — conjunctions and relative pronouns. */
+/**
+ * Words that stop the "of" tail extension — conjunctions and relative pronouns.
+ * A stop word that starts a new clause ends the rewrite span BEFORE it
+ * (#20926 item 6); a stop word that only coordinates nouns inside the object
+ * keeps the candidate skipped so the guard never emits broken grammar.
+ */
 const OF_TAIL_STOP = new Set([
   "and", "or", "but", "nor", "yet", "so", "that", "which", "who", "whom",
   "whose", "because", "since", "while", "when", "where",
 ]);
 
+/**
+ * Unambiguous finite verbs that mark clause-like content after a tail boundary
+ * (#20926 item 6). Deverbative nouns that commonly sit in an of-object are
+ * deliberately absent ("cost", "spend", "review", "check", "track", "monitor",
+ * "need"), so noun coordination ("of sales and marketing spend") is never
+ * mistaken for a clause and keeps the safe skip.
+ */
+const CLAUSE_VERB = new Set([
+  "is", "are", "was", "were", "be", "been",
+  "has", "have", "had", "does", "do", "did",
+  "will", "would", "can", "could", "shall", "should", "may", "might", "must",
+  "keep", "keeps", "stay", "stays", "hold", "holds", "rise", "rises",
+  "fall", "falls", "drop", "drops", "grow", "grows", "exceed", "exceeds",
+  "cover", "covers", "pay", "pays", "reach", "reaches", "aim", "aims",
+  "apply", "applies", "add", "adds", "include", "includes", "come", "comes",
+  "go", "goes", "get", "gets", "make", "makes", "take", "takes", "set", "sets",
+  "run", "runs", "limit", "limits", "remain", "remains", "climb", "climbs",
+  "rose", "fell", "grew", "came", "went", "got", "took", "ran",
+]);
+
+/** True when the words right after a tail boundary word carry a clause. */
+function tailBoundaryStartsClause(rest: string): boolean {
+  return rest
+    .toLowerCase()
+    .split(/\s+/)
+    .slice(0, 4)
+    .some((w) => CLAUSE_VERB.has(w.replace(/[^\w-]/g, "")));
+}
+
 /** The result of analyzing the text after a prescriptive percentage for an "of" tail. */
 interface OfTailResult {
-  /** The span end: extended past a clean " of <object>" tail, or unchanged. */
+  /** The span end: extended past a clean " of <object>" tail, cut just before
+   *  a clause-starting boundary word (#20926 item 6), or unchanged. */
   end: number;
-  /** True when an " of …" tail exists but runs into a new clause. Rewriting
-   *  would leave "in check of …" dangling, so the candidate must be skipped
-   *  rather than rewritten into broken grammar (#20878 item 3, case 1). */
+  /** True when an " of …" tail cannot be consumed cleanly — it coordinates
+   *  nouns, or an uncapturable object / over-long tail would leave a fragment —
+   *  so the candidate must be skipped rather than rewritten into broken grammar
+   *  (#20878 item 3, case 1). */
   skip: boolean;
 }
 
@@ -2886,13 +2922,19 @@ interface OfTailResult {
  * Analyzes the text directly after a prescriptive percentage for a trailing
  * " of <object>" complement ("under 20% of monthly sales"). A clean tail is
  * consumed by the rewrite span so the result is "Keep your inventory in
- * check." and never "…in check of monthly sales." A tail that contains a
- * conjunction or relative pronoun runs into another clause; a tail the word
- * pattern cannot capture at all ("of $500", "of —the stores") or one that
- * runs past the capture window leaves a fragment either way. In all three
- * cases the caller must skip the candidate rather than rewrite into broken
- * grammar — the guard's rule is that it never emits "in check of …"
- * (#20878 item 3, case 1).
+ * check." and never "…in check of monthly sales."
+ *
+ * A tail that runs into a conjunction or relative word (#20926 item 6) ends
+ * the span BEFORE that word when the word starts a new clause — clause-like
+ * content (a finite verb) follows within a few words. "Keep costs under 20%
+ * of sales and keep rent under 10%." therefore rewrites to "Keep costs in
+ * check and keep rent in check.": the unsourced figure goes, the boundary and
+ * everything after it survive verbatim, and no "of" is left dangling. A stop
+ * word that only coordinates nouns ("of sales and marketing") carries no
+ * clause and keeps the candidate skipped. A tail the word pattern cannot
+ * capture at all ("of $500", "of —the stores") or one that runs past the
+ * capture window leaves a fragment either way and is skipped too — the
+ * guard's rule is that it never emits "in check of …" (#20878 item 3, case 1).
  */
 function analyzeOfTail(sentence: string, end: number): OfTailResult {
   const afterMatch = sentence.slice(end);
@@ -2903,7 +2945,25 @@ function analyzeOfTail(sentence: string, end: number): OfTailResult {
     return { end, skip: /^\s+of\b/i.test(afterMatch) };
   }
   const words = m[1]!.toLowerCase().split(/\s+/);
-  if (words.some((w: string) => OF_TAIL_STOP.has(w))) return { end, skip: true };
+  const stopIdx = words.findIndex((w: string) => OF_TAIL_STOP.has(w));
+  if (stopIdx === 0) return { end, skip: true };
+  if (stopIdx > 0) {
+    // #20926 item 6: the tail runs into a boundary word. End the span before
+    // it when it starts a new clause; noun coordination keeps the safe skip.
+    const boundary = [...m[1]!.matchAll(/[a-z0-9][\w-]*/gi)][stopIdx];
+    if (boundary) {
+      const boundaryStart = end + (m[0].length - m[1].length) + boundary.index;
+      const rest = sentence.slice(boundaryStart + boundary[0].length);
+      if (tailBoundaryStartsClause(rest)) {
+        // Walk the span end back over the whitespace so the replacement never
+        // glues the next word onto "in check" / "closely".
+        let cut = boundaryStart;
+        while (cut > end && /\s/.test(sentence[cut - 1]!)) cut -= 1;
+        return { end: cut, skip: false };
+      }
+    }
+    return { end, skip: true };
+  }
   // The capture window is bounded; if another word (or a cut percentage sign)
   // follows it, the tail is longer than the span and consuming it would leave
   // a fragment behind.
@@ -2961,8 +3021,10 @@ function collectPercentCandidates(sentence: string): PercentCandidate[] {
     // #20878 item 3, case 1: extend the span to consume a trailing
     // " of <object>" ("Keep your inventory under 20% of monthly sales." →
     // "Keep your inventory in check.") so the rewrite never leaves
-    // "in check of ..." dangling. A tail that runs into another clause is
-    // skipped rather than half-consumed.
+    // "in check of ..." dangling. A tail that runs into a clause-starting
+    // boundary word is cut before that word (#20926 item 6: "Keep costs under
+    // 20% of sales and keep rent under 10%." → "Keep costs in check and keep
+    // rent in check."); one that only coordinates nouns is skipped.
     const tail = analyzeOfTail(sentence, end);
     if (tail.skip) continue;
     // #20878 item 3, case 2: strip a trailing preposition from the subject
