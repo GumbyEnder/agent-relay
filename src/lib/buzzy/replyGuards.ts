@@ -2716,3 +2716,47 @@ export function degenerateReplyFailureMessage(sideEffectsOccurred: boolean): str
     ? "I gathered the sources but couldn't put the answer together. Try again."
     : "I gathered the sources but couldn't put the answer together. Try again — nothing was saved.";
 }
+
+/**
+ * Shared research-brief opener rule (room #791): while a research journey's
+ * discovery questions are unanswered, the reply IS the recipe's discovery ask.
+ * Used by BOTH the initial settled reply and the late regenerated reply so a
+ * retry cannot deliver a brief the first pass would refuse.
+ */
+export function researchOpenerSettled(
+  text: string,
+  researchOpenerAsk: boolean,
+  researchOpenerLine: string | null | undefined,
+): string {
+  const src = String(text ?? "");
+  if (researchOpenerAsk && researchOpenerLine && src.trim() !== researchOpenerLine) return researchOpenerLine;
+  return src;
+}
+
+/**
+ * Shared reply date guards (H-06 / CR-60 h06): drop weekday mismatches, restore a
+ * requested weekday beside a matching date, and blank full dates when the
+ * person's words and this turn's evidence carry none. `fired` lists the trace
+ * guard names that actually changed the text, in order, so callers record the
+ * exact same trace entries. Shared by the initial pass and the late retry.
+ */
+export function applyReplyDateGuards(
+  text: string,
+  opts: { message: string; ownerWords: string; hasEvidence: boolean; today?: Date },
+): { text: string; fired: string[] } {
+  const today = opts.today ?? new Date();
+  let out = String(text ?? "");
+  const fired: string[] = [];
+  const fixed = fixWeekdayDateMismatches(out, today.getFullYear());
+  if (fixed !== out) fired.push("weekday_dates");
+  out = fixed;
+  const restored = restoreRequestedWeekday(out, opts.message, today);
+  if (restored !== out) fired.push("requested_weekday");
+  out = restored;
+  if (!opts.hasEvidence) {
+    const blanked = blankInventedDates(out, opts.ownerWords);
+    if (blanked !== out) fired.push("unstated_dates");
+    out = blanked;
+  }
+  return { text: out, fired };
+}

@@ -425,6 +425,91 @@ scenario.retry = RETRY_PURE_IMAGE_LIE;
   check(saved === 0, "8c: no assistant chat row persisted the image-save lie");
 }
 
+// 8d. #20726 item 3: a late-retry INVOICE passes the #990/H-23 invoice guard —
+// an under-specified invoice becomes the honest ask (settled.ask), never an
+// invoice with placeholders/untraced From lines, and invoiceUnderSpecifiedAsk
+// blocks draft/job/document persistence (no second retry).
+const { settleInvoiceDraft: settleInvForExpect } = await import("../src/lib/buzzy/invoiceGuard");
+const UNDER_SPECIFIED_INVOICE_RETRY = [
+  "# INVOICE",
+  "",
+  "From: THE NEW US SAFETY STANDARD FOR CEILINGS",
+  "Bill to: [Client Name]",
+  "Amount: $940.00",
+].join("\n");
+const expectedInvoiceSettled = settleInvForExpect(UNDER_SPECIFIED_INVOICE_RETRY, {
+  ownerWords: "write an invoice",
+  searchTitles: ["THE NEW US SAFETY STANDARD FOR CEILINGS"],
+});
+scenario.main = "CITE: https://vibe.us/blog/meeting-action-items-tracker/";
+scenario.retry = UNDER_SPECIFIED_INVOICE_RETRY;
+{
+  const { turn, extra } = await turnFor(
+    "u_h01b_8d",
+    "Look up the latest guidance on running better one-on-one meetings and tell me the key points.",
+  );
+  check(expectedInvoiceSettled.underSpecified && !!expectedInvoiceSettled.ask, "8d precondition: the retry body IS an under-specified invoice");
+  check(turn.ok === true, `8d: the honest invoice question ships as an answer (code=${String(turn.code ?? "")}, err=${String(turn.error ?? "")})`);
+  check(String(turn.reply).includes(expectedInvoiceSettled.ask!), `8d: the reply is the #990 invoice ask (got ${JSON.stringify(turn.reply)})`);
+  check(!String(turn.reply).includes("# INVOICE") && !String(turn.reply).includes("[Client Name]") && !String(turn.reply).includes("$940.00"), "8d: no invoice body, placeholder client or draft amount shipped");
+  check(!String(turn.reply).includes("THE NEW US SAFETY STANDARD FOR CEILINGS"), "8d: the untraced sender name never shipped");
+  check(extra === 1, `8d: one retry budget respected — no second regeneration (extra=${extra})`);
+  const jobRows8d = await countRows("SELECT count(*)::int AS n FROM buzzy_jobs WHERE user_id = 'u_h01b_8d'");
+  check(jobRows8d === 0, `8d: invoiceUnderSpecifiedAsk -> refusedSaveTurn -> ZERO job rows saved (got ${jobRows8d})`);
+  check((turn as any).draft !== true && !(turn as any).document, "8d: no draft banner or document card offered on the refused invoice");
+  const saved8d = await sql.query<Record<string, any>>(
+    "SELECT content FROM buzzy_chat_messages WHERE user_id = 'u_h01b_8d' AND role = 'assistant'",
+    [],
+  );
+  check(saved8d.length === 1 && String(saved8d[0]?.content ?? "").includes(expectedInvoiceSettled.ask!) && !String(saved8d[0]?.content ?? "").includes("# INVOICE"), "8d: the persisted assistant row holds the question, not the invoice");
+}
+
+// 8e. #20726 item 3: a late retry starts from the shared scrub pass
+// (scrubInternalIds + stripEmbedTags + sanitizeReplyText + stripSlotMarkers),
+// so internal ids, raw embed tags, model_id lines and slot markers never reach
+// the bubble or the stored row.
+const RETRY_WITH_INTERNAL_IDS_AND_EMBED =
+  CLEAN_PROSE +
+  " Reference notes mention job_z9y8x7w6 with sess_ab12cd34 and doc_qwerty12.\n" +
+  '<audio src="https://vibe.us/private-clip.mp3" controls></audio>\n' +
+  "[decision: internal-option]\n" +
+  "model_id: secret-internal-model-77";
+scenario.main = "CITE: https://vibe.us/blog/meeting-action-items-tracker/";
+scenario.retry = RETRY_WITH_INTERNAL_IDS_AND_EMBED;
+{
+  const { turn, extra } = await turnFor(
+    "u_h01b_8e",
+    "Look up the latest guidance on running better one-on-one meetings and tell me the key points.",
+  );
+  check(turn.ok === true, `8e: cleaned retry ships (err=${String(turn.error ?? "")})`);
+  const rep8e = String(turn.reply);
+  check(rep8e.includes(CLEAN_PROSE), "8e: the real prose survives the scrub pass");
+  for (const bad of ["job_z9y8x7w6", "sess_ab12cd34", "doc_qwerty12", "<audio", "private-clip.mp3", "decision: internal-option", "secret-internal-model-77"]) {
+    check(!rep8e.includes(bad), `8e: delivered reply carries NO ${JSON.stringify(bad)} (got ${JSON.stringify(rep8e)})`);
+  }
+  check(rep8e.includes("that document") || rep8e.includes("work item") || rep8e.includes("this chat"), "8e: internal ids became human words, not blank holes");
+  check(extra === 1, `8e: one retry budget respected (extra=${extra})`);
+  const rows8e = await sql.query<Record<string, any>>(
+    "SELECT content FROM buzzy_chat_messages WHERE user_id = 'u_h01b_8e' AND role = 'assistant'",
+    [],
+  );
+  const saved8e = String(rows8e[0]?.content ?? "");
+  check(rows8e.length === 1 && !/job_z9y8x7w6|sess_ab12cd34|doc_qwerty12|<audio|secret-internal-model-77/.test(saved8e), "8e: the persisted assistant row is scrubbed too");
+}
+
+// 8f. source pins for the #20726 item 3 shared-guard wiring: raw regenerated
+// text never lands on cleanReply, and generation try/catch is separate from guard try/catch.
+{
+  const serverSource994 = readFileSync(new URL("../src/lib/buzzy/server.ts", import.meta.url), "utf8");
+  const lateRetryStart = serverSource994.indexOf('noteGuard(trace, "citation_only_backstop_retry")');
+  const lateRetryEnd = serverSource994.indexOf('noteGuard(trace, "citation_only_honest_fail")', lateRetryStart);
+  const lateRetrySrc = serverSource994.slice(lateRetryStart, lateRetryEnd);
+  check(!lateRetrySrc.includes("cleanReply = regenerated.content"), "8f: raw regenerated.content is NEVER assigned to cleanReply");
+  check(lateRetrySrc.includes("regeneratedText = regenerated.content;"), "8f: regenerated text stays in a local variable");
+  check(/const guarded = await guardLateRetryReply\(regeneratedText\);\s*cleanReply = guarded\.text;/.test(lateRetrySrc), "8f: cleanReply is committed ONLY after guardLateRetryReply returns");
+  check(serverSource994.includes("function cleanModelReplySurface(") && serverSource994.includes("async function settleInvoiceForSurface("), "8f: shared scrub and shared invoice-settle functions exist");
+}
+
 // ── 7. source pins: the wiring the suite depends on ─────────────────────────
 console.log("\nsource pins in server.ts");
 const serverSource = readFileSync(new URL("../src/lib/buzzy/server.ts", import.meta.url), "utf8");
