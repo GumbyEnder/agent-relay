@@ -119,7 +119,8 @@ import { withoutPlaceholderExamples } from "./placeholderText";
 import { turnStageFor } from "./turnStage";
 import { SLOT_IDS, STATEMENT_IDS, REQUIRED_SLOTS, DEEPENING_IDS, classifyJobType, TYPE_DRAFT_HINTS, EXPERT_SUGGESTIONS } from "./questions";
 import { getSql, type Sql } from "@/lib/db";
-import { getBrandKit, brandForRender, type RenderBrand } from "./profile";
+import { getBrandKit, getProfile, brandForRender, type RenderBrand } from "./profile";
+import { looksLikeInvoice, settleInvoiceDraft } from "./invoiceGuard";
 import { DbMemory } from "./memory";
 import {
   extractRememberedFact,
@@ -169,7 +170,7 @@ import { runToolRound, closeOutMessages } from "./toolLoop";
 import { startCodeProject } from "./codeMonkey.server";
 import { inboundCheck, inboundWriteCards, inboundTapLine, newestPaperId, asksForPaperCards } from "./inboundCheck";
 import { reconcileMeetingDraft, meetingSourceText, meetingPaperState, meetingPromptBlock, meetingEvidenceText, isCommandAnswer } from "./meetingCapture";
-import { captureInterviewAnswer } from "./interviewCapture";
+import { captureInterviewAnswer, applyExtractedDiscoveryValue, withoutRevokedDiscoveryFormTags } from "./interviewCapture";
 import { readPaperChanges } from "./paperChanges";
 import { readTimeCheck } from "./timeCheck";
 import { readPaperParties } from "./paperParties";
@@ -1420,6 +1421,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // existed) must show its date and figure tokens in the owner's own turns
   // before it may enter a repair's owner text.
   const jobDiscoveryForm = new Set<string>();
+  // Persisted-only form tag bookkeeping for #20641: never persist the live set
+  // (which also carries same-turn capture tags); prune ONLY slots whose form
+  // value the extractor replaced.
+  const persistedDiscoveryFormKeys = new Set<string>();
+  const jobDiscoveryFormRevoked = new Set<string>();
   // 17095 item 3 (skip): the slots the owner explicitly SKIPPED on earlier
   // turns. A skipped slot holds no value but is CONSUMED, so the asked-slot
   // picker moves on instead of naming it again and catching the next answer in
@@ -1475,9 +1481,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       // then get the token check, exactly as an inferred one does.
       const formTag = data.discovery_form;
       if (Array.isArray(formTag)) {
-        for (const v of formTag) if (typeof v === "string" && v.trim()) jobDiscoveryForm.add(v.trim());
+        for (const v of formTag) if (typeof v === "string" && v.trim()) { jobDiscoveryForm.add(v.trim()); persistedDiscoveryFormKeys.add(v.trim()); }
       } else if (formTag && typeof formTag === "object" && !Array.isArray(formTag)) {
-        for (const [k, v] of Object.entries(formTag as Record<string, unknown>)) if (v) jobDiscoveryForm.add(k);
+        for (const [k, v] of Object.entries(formTag as Record<string, unknown>)) if (v) { jobDiscoveryForm.add(k); persistedDiscoveryFormKeys.add(k); }
       }
       // 17095 item 3: read the skipped-slot ids the capture persisted. An array
       // of ids is the shape persistJourneyData writes; an older row has none.
@@ -1684,12 +1690,27 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       for (const q of journeyDiscovery) {
         if (jobDiscoverySkipped.has(q.id)) discovery_skipped.push(q.id);
       }
+      // #20641: when the extractor replaced a form-tagged value, also prune that
+      // slot's key from persisted data.discovery_form so later turns don't reload
+      // the stale tag onto the model-written value. Never persist the live
+      // jobDiscoveryForm set (BRIEF2 stored-date trap above).
       await sql`
         UPDATE buzzy_jobs
         SET data = COALESCE(data, '{}'::jsonb) || ${JSON.stringify({ discovery, statements, discovery_skipped })}::jsonb,
             updated_at = now()
         WHERE id = ${jobId} AND user_id = ${userId}
       `;
+      if (jobDiscoveryFormRevoked.size) {
+        const nextPersistedFormTags = withoutRevokedDiscoveryFormTags(persistedDiscoveryFormKeys, jobDiscoveryFormRevoked);
+        await sql`
+          UPDATE buzzy_jobs
+          SET data = jsonb_set(COALESCE(data, '{}'::jsonb), '{discovery_form}', ${JSON.stringify(nextPersistedFormTags)}::jsonb, true)
+          WHERE id = ${jobId} AND user_id = ${userId}
+        `;
+        persistedDiscoveryFormKeys.clear();
+        for (const k of nextPersistedFormTags) persistedDiscoveryFormKeys.add(k);
+        jobDiscoveryFormRevoked.clear();
+      }
     } catch (err) {
       // Persisting discovery is an improvement to the work item, never a gate.
       console.warn("[buzzy/journey] discovery persist failed:", err instanceof Error ? err.message : err);
@@ -1770,7 +1791,16 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
           discoveryTokensOwned(val, ownerWords) &&
           (!discoveryValues[slotId] || replacementKeepsStoredFacts(val, discoveryValues[slotId]))
         ) {
-          discoveryValues[slotId] = val;
+          // #20641: a form tag marks the original form-entered value, not this
+          // model-written replacement. Drop the tag (live + persisted) so the
+          // new value is judged by owner words, never trusted as form-entered.
+          applyExtractedDiscoveryValue({
+            slotId,
+            value: val,
+            discoveryValues,
+            formTags: jobDiscoveryForm,
+            revokedFormTags: jobDiscoveryFormRevoked,
+          });
         }
         continue;
       }
@@ -4247,6 +4277,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // person CAN be pointed at the Library row, so the honest-emptied-reply
   // guard must not deny a save that an earlier turn really made.
   const recalledLibraryDocs: { title: string; jobId: string }[] = [];
+  // H-23: the titles search_my_work recalled THIS turn, at function scope for
+  // the same reason as the array above — the H-23 invoice guard reads them
+  // AFTER the tool loop's catch, and `searchWorkFound` itself lives inside
+  // the loop's block. Titles only: an invoice's From line may never carry a
+  // recalled document title, so the guard needs to know what was recalled.
+  const searchWorkTitlesThisTurn: string[] = [];
   try {
     // BZ-F012 / BZ-F041 / BZ-F043: versioned, reasoned model-selection policy.
     // The operator's saved controls are read here (ownership-scoped to this
@@ -4920,6 +4956,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
                   // #880: remember what was found — the reply guard holds the
                   // final answer against these titles.
                   searchWorkFound.push({ title: h.title, type: h.type });
+                  // H-23: same titles at function scope for the invoice guard.
+                  searchWorkTitlesThisTurn.push(h.title);
                   // #922: a recalled document with a job behind it is linkable —
                   // remember it so the reply can point at the Library row
                   // instead of the emptied-reply disclaimer denying the save.
@@ -6726,6 +6764,74 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       console.warn("[buzzy/complaint] removed the invented current-date line(s) from the note:", noteSettled.stripped.join(" | "));
     }
   }
+  // H-23: when an under-specified invoice turns into an ask, this flag rides
+  // saveTurnNoDelivery so no draft banner, job row, document version or file
+  // card is persisted for an invoice the guard refused to write.
+  let invoiceUnderSpecifiedAsk = false;
+  // ── H-23: an invoice's From line is the owner's words or their confirmed
+  // profile — never a title search_my_work recalled — and an under-specified
+  // invoice asks for the missing job/client details instead of printing
+  // blanks. Live failure: an under-specified "write an invoice" shipped a
+  // From line reading "THE NEW US SAFETY STANDARD FOR CEILINGS" (a document
+  // title the search had recalled) with placeholder fields ([Client Name],
+  // [Your Company], TBD). Neither shape is caught anywhere else:
+  // withoutPlaceholderExamples only trims an "e.g." clause inside brackets,
+  // and stripBracketBlanks only runs on a printable turn. The guard is
+  // scoped to invoice-marked surfaces (invoiceGuard.ts) — a letter or
+  // minutes that opens "From: Dana" is untouched, and no existing
+  // owner-words / anti-placeholder guard is weakened.
+  {
+    const invoiceSurface = renderedDocText ?? cleanReply;
+    if (looksLikeInvoice(invoiceSurface)) {
+      // Sender evidence is ONLY the owner's own words plus confirmed
+      // profile/company facts — tool results (search_my_work titles
+      // included) are never evidence; they ride along as searchTitles so
+      // a recalled title on the From line is reported, not trusted.
+      let profileText = "";
+      try {
+        const profile = await getProfile(sql, userId);
+        // Confirmed profile facts only: every stored profile field carries the
+        // owner-set origin ("you set this"); filter explicitly so nothing else
+        // could ever become sender evidence.
+        profileText = Object.values(profile.fields)
+          .filter((f) => f.origin === "you set this")
+          .map((f) => f.value)
+          .join("\n");
+      } catch { /* a profile that cannot be read is not sender evidence */ }
+      const companyText = [companyName ?? "", ...(companyFacts ?? []).map((f) => `${f.label} ${f.value}`)].join("\n");
+      // Sender evidence is ONLY owner words, form-entered owner answers
+      // (tagged in jobDiscoveryForm — token-overlap-filtered inferred values
+      // never count), and confirmed profile/company facts. #20623 item 2.
+      const invoiceFormAnswers = Object.entries({ ...jobDiscovery, ...discoveryValues })
+        .filter(([id]) => jobDiscoveryForm.has(id))
+        .map(([, v]) => v);
+      const invoiceOwnerText = [ownerWordsForRepair, ...invoiceFormAnswers, profileText, companyText].join("\n");
+      const settled = settleInvoiceDraft(invoiceSurface, {
+        ownerWords: invoiceOwnerText,
+        searchTitles: searchWorkTitlesThisTurn,
+      });
+      if (settled.strippedSenders.length) {
+        console.warn(
+          "[buzzy/invoice] removed sender line(s) the owner never stated:",
+          settled.strippedSenders.join(" | "),
+          settled.searchTitleSenders.length ? `(recalled search title: ${settled.searchTitleSenders.join(" | ")})` : "",
+        );
+        noteGuard(trace, "invoice_sender_provenance");
+      }
+      if (settled.underSpecified && settled.ask) {
+        console.warn(
+          "[buzzy/invoice] under-specified invoice — the reply is the ask for the missing facts:",
+          (settled.missing.length ? settled.missing : settled.strippedSenders).join(", "),
+        );
+        noteGuard(trace, "invoice_under_specified");
+        invoiceUnderSpecifiedAsk = true;
+        cleanReply = settled.ask;
+      } else if (settled.text !== invoiceSurface) {
+        if (renderedDocText !== null) renderedDocText = settled.text;
+        else cleanReply = settled.text;
+      }
+    }
+  }
   // ── CR-62 (#740): every date, figure and citation is checked against its source ──
   // The guards below are a REPAIR layer: they fix known shapes (a weekday beside a
   // date, a total near the calculator's result, an unearned citation line, a bracket
@@ -7472,6 +7578,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // approval re-open — and response.jobId must never name an id this turn
   // did not write, so it stays unset on a fresh chat (the echo near the end
   // only fires for a caller-provided jobId, which already exists).
+  // H-23: an under-specified invoice the guard turned into an ask is a refused
+  // delivery too. Flag it just above refusedSaveTurn (which saveTurnNoDelivery
+  // combines) so the pinned saveTurnNoDelivery definition and every existing
+  // draft/job/materialize/document-card gate refuse it unchanged.
+  if (invoiceUnderSpecifiedAsk) {
+    refusedSaveRequest = true;
+    renderedDocText = null;
+    renderedDocument = null;
+  }
   const refusedSaveTurn =
     refusedSaveRequest &&
     renderedDocText === null &&

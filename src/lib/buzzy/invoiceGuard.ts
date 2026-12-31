@@ -1,0 +1,326 @@
+/**
+ * H-23 — an invoice's From line is the owner's words or their confirmed
+ * profile, and an under-specified invoice asks instead of printing blanks.
+ *
+ * The live failure: an under-specified "write an invoice" ask produced a
+ * deliverable whose From line carried a title `search_my_work` had recalled
+ * ("THE NEW US SAFETY STANDARD FOR CEILINGS") and whose fields were generic
+ * placeholders ([Client Name], [Your Company], TBD). Neither shape is caught
+ * anywhere else: `withoutPlaceholderExamples` only trims an "e.g." clause
+ * inside brackets, and `stripBracketBlanks` only runs on a printable turn —
+ * so a placeholder invoice and a recalled-title sender both sailed through
+ * every existing guard.
+ *
+ * The two rules this module enforces, deterministically:
+ *
+ *   (a) a labelled sender line (From / Issued by / Prepared by / Sent by /
+ *       Supplier / Vendor) stays ONLY when its value traces to the owner's
+ *       own words or confirmed company/profile facts — a value that merely
+ *       matches a title `search_my_work` returned this turn is never sender
+ *       evidence, and an untraceable line is removed, not printed;
+ *   (b) generic placeholders ([Client Name], [Your Company], [Date], TBD…)
+ *       are not invoice content: a line whose whole content is placeholders
+ *       is removed, the missing facts are named, and the caller turns the
+ *       reply into an ask for the missing job/client details — the same move
+ *       the #791 research opener makes when the journey is not answered yet.
+ *
+ * Pure string functions on purpose: the approval path, the turn's review and
+ * this guard's tests run exactly one implementation, the same standard as
+ * `customerProposalChecks` and the reminder's checks.
+ */
+
+// ── sender lines ─────────────────────────────────────────────────────────
+
+/**
+ * The sender label table. Deliberately narrow — the same families
+ * `paperParties.ts` treats as sender fields — and the label must be
+ * line-leading (optionally a list marker, bold, or a heading) with a
+ * separator, so "from time to time" and "Total from the quote" are not
+ * sender lines. Bold may wrap the label ("**From:** Acme") or trail the
+ * separator ("From:** Acme"); the captured value is sanitised of `*`.
+ */
+const SENDER_LABELS_SRC = "(?:from|issued by|prepared by|sent by|supplier|vendor|seller)";
+const SENDER_LINE_SRC =
+  "^[ \\t]*(?:[-*•][ \\t]*)?(?:\\*{0,2}|#{1,6}[ \\t]*)?" +
+  SENDER_LABELS_SRC +
+  "(?:\\*{0,2})?[ \\t]*[:\\-–—][ \\t]*(.*)$";
+/** One anchored match per line (no `g` flag — `test`/`exec` stay stateless).
+ *  The `m` flag lets `looksLikeInvoice` test a whole multi-line surface.
+ *  Value may be empty so a label-only "**From:**" line's block is checked. */
+const SENDER_LINE_RE = new RegExp(SENDER_LINE_SRC, "im");
+
+/** Lines that END the sender address/contact block (next invoice field, list, etc.). */
+const SENDER_BLOCK_STOP_RE =
+  /^\s*(?:[-*•]\s*)?(?:\*{0,2})?(?:to|bill\s+to|invoice\s+to|client|customer|recipient|date|invoice\s*(?:number|no\.?|#)?|inv\s*#|due(?:\s+date)?|total|subtotal|amount|balance(?:\s+due)?|terms|notes?|description|item|service|job|project|reference|po\s*#|for|from|issued\s+by|prepared\s+by|sent\s+by|supplier|vendor|seller)\b\s*[:#\-–—]/i;
+
+function isSenderBlockBreak(line: string): boolean {
+  const t = String(line ?? "");
+  if (!t.trim()) return true;
+  if (/^\s*#{1,6}\s/.test(t) || /^\s*\|/.test(t)) return true;
+  if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(t)) return true;
+  if (/^\s*\**invoice\s*\**$/i.test(t)) return true;
+  return SENDER_BLOCK_STOP_RE.test(t);
+}
+
+function cleanSenderLineText(raw: string): string {
+  return String(raw ?? "").replace(/\*/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/** Words that carry no identity in a sender value: filler and company suffixes. */
+const SENDER_STOPWORDS = new Set([
+  "the", "and", "for", "with", "from", "that", "this", "your", "into", "over",
+  "have", "has", "was", "were", "are", "you", "all", "any", "but", "not",
+  "ltd", "limited", "llc", "inc", "co", "company", "pty", "plc", "gmbh",
+]);
+
+function normalizeEvidence(text: string): string {
+  return String(text ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+/**
+ * True when the sender value traces to the evidence (the owner's own words
+ * plus confirmed company/profile facts). Whole-value substring first; then
+ * every significant word of the value must appear — a value whose only
+ * missing word is a company suffix ("Acme Roofing Ltd" against "Acme
+ * Roofing") still traces, while a recalled document title ("THE NEW US
+ * SAFETY STANDARD FOR CEILINGS") traces only when the owner said those
+ * words too, which is exactly the rule: owner words, never a search hit.
+ */
+function senderTraced(value: string, evidenceNorm: string): boolean {
+  const v = value.toLowerCase().replace(/\s+/g, " ").trim();
+  if (v.length < 2) return false;
+  if (evidenceNorm.includes(v)) return true;
+  const words = v.match(/[a-z0-9][a-z0-9&'.-]{3,}/g) ?? [];
+  const significant = words.filter((w) => !SENDER_STOPWORDS.has(w));
+  if (!significant.length) return false;
+  return significant.every((w) => evidenceNorm.includes(w));
+}
+
+// ── generic placeholders ─────────────────────────────────────────────────
+
+/**
+ * The generic placeholder shapes an invoice must not print. Bracketed
+ * placeholders naming a concrete missing fact are this product's convention
+ * on OTHER journeys (a proposal's open question is allowed to name its
+ * blank); on an invoice the reviewer's rule is stricter — ask for the fact
+ * instead. Scoped to invoice-marked surfaces, so nothing elsewhere changes.
+ */
+const PLACEHOLDER_BODY_SRC =
+  "(?:" +
+  "client(?:'?s)?|customer(?:'?s)?|your\\s+company|company|business|your\\s+name|name|address|date|amount|total|price|due\\s+date|invoice|your\\s+details?|details?|contact|phone|email" +
+  ")\\s*(?:name|number|no\\.?|#|details?|info(?:rmation)?|address)?";
+const PLACEHOLDER_SRC = `\\[\\s*${PLACEHOLDER_BODY_SRC}\\s*\\]`;
+const GENERIC_PLACEHOLDER_RE_G = new RegExp(PLACEHOLDER_SRC, "gi");
+const TBD_RE = /\bT(?:BD|BC)\b/;
+/**
+ * Field labels a placeholder-only line may carry. Explicit on purpose: a
+ * line with real content plus one placeholder ("Roofing repair - [Date]")
+ * is NOT placeholder-only and stays — the guard reports the missing fact
+ * and asks, it never eats prose.
+ */
+const FIELD_LABEL_RE = new RegExp(
+  "^\\s*(?:bill to|invoice to|from|issued by|prepared by|sent by|to|client(?:'?s)?|customer(?:'?s)?|supplier|vendor|seller|address|date|amount|total|price|due date|contact|phone|email|your\\s+company|company|business|your\\s+name|name|invoice\\s*(?:number|no\\.?|#)?|inv\\s*#|details?)\\s*[:\\-–—]\\s*",
+  "i",
+);
+
+/** Civilian name of the fact a placeholder stands for, for the ask. */
+function factName(placeholder: string): string {
+  const p = placeholder.toLowerCase();
+  if (/^t(?:bd|bc)$/i.test(p)) return `the detail you left as ${p.toUpperCase()}`;
+  if (/client|customer/.test(p)) return "the client's name";
+  if (/company|business/.test(p)) return "your company or business name";
+  if (/your name/.test(p)) return "your name";
+  if (/address/.test(p)) return "the address";
+  if (/due/.test(p)) return "the due date";
+  if (/date/.test(p)) return "the date";
+  if (/amount|total|price/.test(p)) return "the amount";
+  if (/number|no\.?|#/.test(p)) return "the invoice number";
+  if (/contact|phone|email/.test(p)) return "the contact details";
+  if (/details?/.test(p)) return "the details";
+  return p;
+}
+
+/**
+ * True when the line's whole content is placeholders: strip list markers,
+ * bold, a leading field label and separators, and what is left is nothing
+ * but placeholder/TBD tokens, commas, "and" and whitespace. "Bill to:
+ * [Client Name]" and "- [Your Company]" and a lone "TBD" are placeholder
+ * lines; "Bill to: [Client Name] — confirm before sending" is prose that
+ * happens to carry one and stays (its placeholder is still reported).
+ */
+function isPlaceholderOnlyLine(line: string): boolean {
+  const rest = line
+    .replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "")
+    .replace(/\*{1,2}/g, "")
+    .replace(FIELD_LABEL_RE, "")
+    .trim();
+  if (!rest) return false;
+  const stripped = rest
+    .replace(GENERIC_PLACEHOLDER_RE_G, "")
+    .replace(TBD_RE, "")
+    .replace(/[,;+]|\band\b/gi, "")
+    .trim();
+  return !stripped;
+}
+
+// ── the invoice test and the settle ──────────────────────────────────────
+
+/**
+ * Is this surface an invoice? It must carry a labelled sender line AND an
+ * invoice-specific mark: a Bill-to/Invoice-to field, an invoice number, an
+ * "Invoice" heading, or a line that is nothing but "Invoice". A letter or
+ * minutes that happens to open "From: Dana" or mention "invoice 1042" in
+ * prose is NOT caught — the overdue-reminder journey keeps its own checks.
+ */
+export function looksLikeInvoice(text: string): boolean {
+  const src = String(text ?? "");
+  if (!src.trim()) return false;
+  // An invoice is identified by its own heading or its invoice-number field —
+  // a From line is NOT required (an invoice missing From must still be checked).
+  // Ordinary letters mentioning "invoice 1042" in prose match none of these.
+  const invoiceHeading =
+    /^\s*#{1,6}\s*\**invoice\b/im.test(src) || /^\s*\**invoice\s*\**$/im.test(src);
+  const invoiceNumberField =
+    /^\s*(?:[-*•]\s*)?(?:\*\*)?(?:invoice\s*(?:number|no\.?|#)|inv\s*(?:#|no\.?))\s*\**\s*[:#\-–—]/im.test(src);
+  if (invoiceHeading || invoiceNumberField) return true;
+  if (!SENDER_LINE_RE.test(src)) return false;
+  return /\b(?:bill to|invoice to)\b/i.test(src) || /\binvoice\s*(?:number|no\.?|#)\b/i.test(src);
+}
+
+export interface InvoiceSettleOptions {
+  /**
+   * The owner's own words plus confirmed company/profile facts, joined —
+   * the ONLY sender evidence. `search_my_work` hit titles must never be
+   * part of it; pass them as `searchTitles` so they can be reported.
+   */
+  ownerWords: string;
+  /** Titles `search_my_work` returned this turn, for the log line. */
+  searchTitles?: ReadonlyArray<string>;
+}
+
+export interface InvoiceSettle {
+  /** The deliverable with untraceable sender lines and placeholder lines removed. */
+  text: string;
+  /** Sender lines removed because the owner never stated the value. */
+  strippedSenders: string[];
+  /** Of those, the ones matching a title `search_my_work` recalled this turn. */
+  searchTitleSenders: string[];
+  /** Civilian names of the missing facts a placeholder stood for. */
+  missing: string[];
+  /** True when the invoice must not ship as-is: the caller turns it into an ask. */
+  underSpecified: boolean;
+  /** The deterministic ask, when `underSpecified`. */
+  ask: string | null;
+}
+
+function joinList(items: string[]): string {
+  if (items.length === 1) return items[0];
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/**
+ * Settle one invoice-marked surface. Sender lines whose value does not
+ * trace to the owner's words / confirmed facts are removed (a recalled
+ * document title is never sender evidence); placeholder-only lines are
+ * removed and their facts named; when anything was removed, the result is
+ * `underSpecified` with an ask for the missing job/client details — an
+ * invoice with blanks or a guessed sender is worse than a question.
+ */
+export function settleInvoiceDraft(text: string, opts: InvoiceSettleOptions): InvoiceSettle {
+  const src = String(text ?? "");
+  const evidence = normalizeEvidence(opts.ownerWords);
+  const titles = (opts.searchTitles ?? [])
+    .map((t) => String(t ?? "").trim().toLowerCase())
+    .filter(Boolean);
+
+  const strippedSenders: string[] = [];
+  const searchTitleSenders: string[] = [];
+  const missing: string[] = [];
+  const outLines: string[] = [];
+  let missingSenderBlock = false;
+  const isTitleHit = (v: string) =>
+    titles.some((t) => v.toLowerCase() === t || v.toLowerCase().includes(t));
+
+  const lines = src.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const sender = SENDER_LINE_RE.exec(line);
+    if (sender) {
+      const value = cleanSenderLineText(sender[1] ?? "");
+      let tracedInline = false;
+      if (value) {
+        const traced = senderTraced(value, evidence);
+        if (isTitleHit(value)) searchTitleSenders.push(value);
+        if (traced) {
+          tracedInline = true;
+          outLines.push(line);
+        } else {
+          strippedSenders.push(value); // an untraceable sender line is never printed
+        }
+      } else {
+        outLines.push(line); // label-only "**From:**" — keep only if its block traces
+      }
+
+      // Whole sender block: lines under From (extra name lines, street/city
+      // address lines, contact lines). A recalled title on the line UNDER
+      // "From: SKYX Platforms Corp." is caught here; legitimate profile
+      // address lines trace to profile/company evidence and are kept verbatim.
+      let blockKept = tracedInline ? 1 : 0;
+      let j = i + 1;
+      for (; j < lines.length && j - i <= 5; j++) {
+        const next = lines[j];
+        if (isSenderBlockBreak(next)) break;
+        const blockVal = cleanSenderLineText(next.replace(/^\s*[-*•]\s+/, ""));
+        if (!blockVal) break;
+        if (senderTraced(blockVal, evidence)) {
+          outLines.push(next);
+          blockKept++;
+        } else {
+          strippedSenders.push(blockVal);
+          if (isTitleHit(blockVal)) searchTitleSenders.push(blockVal);
+        }
+      }
+      i = j - 1;
+      if (!tracedInline && blockKept === 0 && !value) {
+        outLines.pop(); // drop the dangling label-only From line
+        missingSenderBlock = true;
+      }
+      continue;
+    }
+
+    const placeholders = line.match(GENERIC_PLACEHOLDER_RE_G) ?? [];
+    const tbd = line.match(TBD_RE);
+    if (placeholders.length || tbd) {
+      for (const p of placeholders) {
+        const name = factName(p);
+        if (!missing.includes(name)) missing.push(name);
+      }
+      if (tbd) {
+        const name = factName(tbd[0]);
+        if (!missing.includes(name)) missing.push(name);
+      }
+      if (isPlaceholderOnlyLine(line)) continue; // the blank line is not content
+    }
+    outLines.push(line);
+  }
+
+  const settledText = outLines.join("\n");
+  const senderProblem = strippedSenders.length > 0 || missingSenderBlock;
+  const underSpecified = senderProblem || missing.length > 0;
+  let ask: string | null = null;
+  if (underSpecified) {
+    const needs: string[] = [];
+    if (senderProblem) {
+      needs.push("who the invoice is from — your name or business, in your own words");
+    }
+    for (const m of missing) needs.push(m);
+    const why = senderProblem
+      ? "its From line would name someone or carry a detail you never said"
+      : "it would go out with blanks in it";
+    ask =
+      `I can't write this invoice yet — ${why}. ` +
+      `Tell me ${joinList(needs)}, and I'll write it from your own facts only.`;
+  }
+
+  return { text: settledText, strippedSenders, searchTitleSenders, missing, underSpecified, ask };
+}
