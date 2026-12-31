@@ -2941,10 +2941,23 @@ function collectPercentCandidates(sentence: string): PercentCandidate[] {
     if (DISCOUNT_WORD.test(m[0]) || DISCOUNT_WORD.test(sentence.slice(end, end + 12))) continue;
     // #20878 item 3, case 3: when the prescriptive subject crosses a clause
     // boundary into a metric-tracking verb ("Stay responsive and track labor
-    // below 25%"), the rewrite would produce unnatural wording ("track labor
-    // in check" — you keep things in check, you don't track things in check).
-    // Skip the candidate; the original sentence is natural English.
-    if (hasTrackingClause(m[0])) continue;
+    // below 25%"), "track labor in check" is unnatural — but skipping entirely
+    // would leave the unsourced 25% benchmark standing. Replace only the
+    // threshold tail with " closely" so the tracking verb and object stay
+    // verbatim and the figure is removed ("track labor closely").
+    if (hasTrackingClause(m[0])) {
+      const tailMatch = THRESHOLD_TAIL.exec(m[0]);
+      if (!tailMatch) continue;
+      const tailEnd = analyzeOfTail(sentence, end);
+      if (tailEnd.skip) continue;
+      out.push({
+        start: m.index! + tailMatch.index,
+        end: tailEnd.end,
+        replacement: " closely",
+        phrase: m[0],
+      });
+      continue;
+    }
     // #20878 item 3, case 1: extend the span to consume a trailing
     // " of <object>" ("Keep your inventory under 20% of monthly sales." →
     // "Keep your inventory in check.") so the rewrite never leaves

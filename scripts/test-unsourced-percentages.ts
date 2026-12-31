@@ -250,8 +250,9 @@ const BAKERY_ASK = "Find the three most common reasons small bakeries fail and g
   check(!waste.includes("to in check"), `never emits "to in check" (got ${JSON.stringify(waste)})`);
 
   const labor = settleUnsourcedPercentages("Stay responsive and track labor below 25%.", { ownerText: "tips" });
-  check(labor === "Stay responsive and track labor below 25%.", `tracking clause left untouched (got ${JSON.stringify(labor)})`);
+  check(labor === "Stay responsive and track labor closely.", `tracking threshold rewrites naturally (got ${JSON.stringify(labor)})`);
   check(!labor.includes("labor in check"), `never emits "track labor in check" (got ${JSON.stringify(labor)})`);
+  check(!labor.includes("25%"), `unsourced tracking figure removed (got ${JSON.stringify(labor)})`);
 
   // A four-word of-object is still consumed cleanly.
   const budget = settleUnsourcedPercentages("Keep your inventory under 20% of the monthly sales budget.", { ownerText: "tips" });
