@@ -2288,3 +2288,475 @@ export function stateComputedSheetTotal(reply: string, figure: string | null): s
   const sentence = `The total is ${figure}.`;
   return base ? `${base}\n\n${sentence}` : sentence;
 }
+
+// ── H-45: two counts of the same thing that disagree are a question, not a choice ──
+
+/**
+ * H-45 (buzzygrok #20328 item 5): the person needs to reach 100 mugs. "Lena
+ * counted 72 and Omar 64, and neither count is checked." BeeZilla answered "you
+ * need 28 or 36 more" — treating the two conflicting counts as interchangeable
+ * branches, so it never resolved that the input itself was unresolved.
+ *
+ * Two halves, per the repo rule ("enforced by code, never only described to a
+ * model") and buzzygrok's behavioral-test rule:
+ *   1. the persona is told the rule (oneMode.ts), AND
+ *   2. `flagUnresolvedCounts` below is the deterministic backstop: it spots the
+ *      unresolved conflict in the person's ask and, when the reply still treats
+ *      the counts as interchangeable, appends one honest question so Talk
+ *      surfaces the conflict and asks which count is right.
+ *
+ * PRECISION over recall, on purpose. This must NEVER rewrite normal arithmetic
+ * or two genuinely different quantities, and an over-steered reply is worse than
+ * a missed one. So it only fires when all of these hold:
+ *   - the ask has at least two DISTINCT figures, each tied to a counting,
+ *     measuring or WRITING verb ("counted", "measured", "estimated", "tallied",
+ *     "recorded", "wrote") and each attributed to a distinct NAMED source — a
+ *     capitalised proper name like Lena/Omar, a lower-case one like lena/omar
+ *     (the live failing prompt wrote them that way), or the ellipsis form
+ *     "... and Omar 64" that follows a full count;
+ *   - the figures differ (equal counts are just agreeing sources, no conflict);
+ *   - the two counts are of the SAME thing: a different place, a different day,
+ *     or a different counted item ("Lena counted 72 mugs at Store A on Monday
+ *     and Omar counted 64 mugs at Store B on Tuesday") is two separate counts,
+ *     not a conflict, and never fires;
+ *   - the ask does NOT already settle it: no "I checked", no "the real count
+ *     is 66", no positive confirmation. "neither count is checked" and "not
+ *     verified" are absence, not a settlement, and do NOT stand the guard down
+ *     (that is the exact H-45 repro).
+ * The reply side is narrower still: it only appends when the reply has NOT
+ * already surfaced the conflict or committed to one count (says "disagree",
+ * "which count is right", "assuming Lena's", "going with Omar's", "depends
+ * which") AND the reply actually contains a number (so we know it answered;
+ * a reply that does not engage is never rewritten). A CONDITIONAL reply —
+ * "If Lena is right, you need 28 more. If Omar is right, you need 36 more." —
+ * is still treating the counts as interchangeable branches and IS re-flagged;
+ * only a reply that genuinely commits or asks which is right stays untouched.
+ * Everything else is left exactly as the model wrote it.
+ *
+ * Trade-off, stated plainly: the detector reads the SHAPE of a conflict, not its
+ * truth. A sentence like "Lena counted 72, Omar counted 64" is treated as
+ * unresolved even when the speaker clearly favours one of them, as long as they
+ * did not say the count is checked — a real conflict with no verified figure is
+ * exactly when a single confident answer is wrong, so that bias is intentional.
+ * Conversely it misses a conflict the person phrased without a counting/writing
+ * verb ("Lena says 72, Omar says 64") — that is a missed surface, and the
+ * harmless direction.
+ */
+
+/** The figures and the named sources that stated them, once a conflict is found. */
+export interface ConflictingCounts {
+  /** The disagreeing figure, in the order they appeared. */
+  figures: number[];
+  /** A display name per figure: "Lena", "Omar", "source A", … */
+  sources: string[];
+  /** The verb that tied each figure to its source ("counted", "wrote", …), so the
+   *  appended question can read the source's own wording instead of a hardcoded
+   *  "counted". Falls back to "counted" when a caller builds a question without one. */
+  verbs?: string[];
+}
+
+/** The counting/measuring/writing verbs that tie a figure to a source's count. */
+const COUNT_VERBS_SRC =
+  "(?:counted up|counted at|counted|counts|measured|estimates?|reckoned|tallied|recorded|logged|wrote|writes)";
+/** The verb a single matched attribution used — lifted out of the whole match. */
+const COUNT_VERB_ONE = new RegExp(COUNT_VERBS_SRC, "i");
+
+/**
+ * A full "<Source> counted/… <figure>" attribution, e.g. "Lena counted 72" or
+ * "wrote 72". The name may be capitalised (Lena) or lower-case (lena — the live
+ * H-45 prompt wrote it that way); pronouns are rejected before a claim is kept,
+ * so a different subject ("she counted 5 plates") never reads as a second count.
+ * `wrote` is a first-class counting verb here ("lena wrote 72 mugs").
+ */
+const COUNT_ATTRIBUTION = new RegExp(
+  `\\b([A-Z][A-Za-z'’-]+|[a-z]{2,})\\s+(?:also\\s+)?${COUNT_VERBS_SRC}\\s+(?:at\\s+)?(\\d{1,3}(?:,\\d{3})*)\\b`,
+  "g",
+);
+
+/** Pronouns that are never a distinct named source, even as a lower-case word. */
+const PRONOUN_SOURCES = new Set([
+  "i", "you", "he", "she", "it", "we", "they", "them", "him", "her", "us", "me",
+  "my", "your", "his", "their", "our", "hers", "its", "ours", "yours", "theirs",
+  "myself", "himself", "herself", "itself", "themselves",
+]);
+
+/**
+ * The ellipsis form that follows a full count: "Lena counted 72 and Omar 64" —
+ * the second figure drops the verb but keeps its named source. The counted
+ * subject is the same because the pair sits on one clause.
+ */
+const COUNT_ELLIPSIS =
+  /(?:and|,|while|but|then|also|, and)\s+([A-Z][A-Za-z'’-]{1,})\s+(?:(?:also\s+)?(?:counted|counted at|measured|estimated|reckoned|tallied|recorded|wrote|writes)\s+)?(\d{1,3}(?:,\d{3})*)\b/i;
+
+/** A counting word anywhere, so a lone number never reads as a count. */
+const COUNTING_CONTEXT = /\b(?:counted|counts?|counted up|measured|estimated|reckoned|tallied|recorded|tally|wrote|writes)\b/i;
+
+/**
+ * The ask already settled the count — a positive affirmation, not the H-45
+ * absence phrases ("neither count is checked", "not verified" carry CHECKED/
+ * VERIFIED but mean NOT verified and must NOT stand this guard down).
+ */
+const SETTLED_AFFIRM = [
+  /\b(?:i(?:'|’)?ve|i have|i|we(?:'|’)?ve|we have|we)\s+(?:double-?)?checked\b/i,
+  /\b(?:that(?:'|’)s|it(?:'|’)s|the count(?: is| was| =|:)|the real (?:count|number|figure)(?: is| was)?)\s+(?:confirmed|verified|checked)\b/i,
+  /\b(?:the|this) (?:real|actual|correct|true) (?:count|number|figure) (?:is|was)\s+\d/i,
+  /\b(?:count(?:ed)?|number|figure|total)[\s\S]{0,40}\b(?:is|was)\s+confirmed\b/i,
+];
+
+/** The reply already surfaced the conflict or committed to one count. */
+const SURFACED =
+  /\b(?:disagree|disagrees|conflict|conflicts?|differ|differs|differ(?:s)? from|don'?t match|doesn'?t match|do not match|can'?t tell|cannot tell|couldn'?t say|not enough to choose|unresolved|unverified|unchecked|neither(?: is)? (?:verified|checked|confirmed|right)|left to check)\b|\b(?:which|what)(?: one)?(?: is)? (?:count|figure|number|one)?(?: is)? (?:right|correct)\b|\b(?:is|was|seems|sounds) (?:right|correct(?: count)?)\b|\bassuming\b|\bgoing with\b|\b(?:i(?:'|’)?ll|i will|i) (?:use|take|trust|go with)\b|\b(?:using|trusting|taking) [A-Z][A-Za-z]+\b|\b(?:based on|from|per) [A-Z][A-Za-z]+(?:'|’)?s (?:count|figure|number|total|reading)\b|\bdepends? (?:on|which)\b|\beither (?:count|figure|way)\b|\bwhichever\b/i;
+
+/**
+ * A conditional "If Lena is right, you need 28 more. If Omar is right, you need
+ * 36 more." The reply is STILL treating the two counts as interchangeable
+ * branches — it has not committed to either, so it must be re-flagged. These
+ * branch clauses are blanked before the standing SURFACED test, so the bare
+ * "is right" — which is a genuine commit when NOT conditional ("Lena is right") —
+ * cannot stand the guard down just because it justified a branch.
+ */
+const CONDITIONAL_BRANCH = /\bif\s+[A-Z][A-Za-z'’-]+\s+(?:is|was|seems|sounds)\s+(?:right|correct)\b/gi;
+
+/** A reply that engages with the figures at all has a digit; unrelated glance-overs are untouched. */
+const HAS_A_NUMBER = /\d/;
+
+/**
+ * Plain additive/sum phrasing — "how many ... together / altogether / in total /
+ * combined / sum of / is the sum?", "add their counts", "the total count of", two
+ * amounts listed to add up. Summing two quantities is NOT comparing them, so this is
+ * never a conflict on its own: "Lena wrote 10 emails and Omar wrote 12 emails. How many
+ * emails did they write altogether?" asks for a total, not which count is right. It is
+ * still a conflict when the ask frames the two figures as disagreeing (see
+ * UNRESOLVED_CONTEXT below) — the H-45 prompt is the retest case, and a bare "sum",
+ * "total count" or "add their counts" never exonerates an explicit disagreement.
+ *
+ * Narrowed per buzzygrok #20600: `total` on its own is NOT a plain sum. "What is the
+ * total number I need to order to reach 100?" asks for the amount needed to reach a
+ * target from an unresolved starting count, not the sum of the stated figures. `total`
+ * only matches here when it names the sum of a set ("in total", "total of", "total
+ * count/number/amount of ...", or "What is the total?").
+ */
+const ADDITIVE_TOTAL =
+  /\b(?:together|altogether|in total|total of|total(?:s)?\s+(?:counts?|numbers?|amounts?)\s+of|total\s*\?|combined(?: total)?|sum of|sum(?:s)?\b|summed|add(?:ed)?(?:\s+them)?(?:\s+up|\s+together)|add(?:ed)?\s+(?:their|the|these|both|all)\s+(?:counts?|figures?|numbers?|amounts?|totals?))/i;
+
+/**
+ * The explicit unresolved-conflict / unverified framing that keeps a two-figure ask a
+ * conflict even when a sum word is nearby: "counts ... disagree", "haven't checked",
+ * "neither ... verified", "which ... right". This override must ONLY fire on real
+ * disagreement or unverified-count wording — never on the bare generic words `count`,
+ * `counts`, `figure(s)` or standalone `different`, which ride along inside innocuous
+ * plain-sum asks ("... count together?", "... to different customers ..."). Without a
+ * genuine disagreement/unverified marker here, a lone "wrote 10 emails, wrote 12
+ * emails" / "counted 10 boxes, counted 5 boxes" is a generic verb on a sum, not a
+ * conflict. `differ`/`differs` are kept only where anchored to a count noun
+ * ("counts differ"), never standalone.
+ */
+const UNRESOLVED_CONTEXT =
+  /\b(?:disagree(?:s|ing)?|disagreement|conflict(?:s|ing)?|counts?\s+differ(?:s| from)?|unresolved|unverified|unconfirmed|have(?:n'?t| not)\s+checked|havent checked|not\s+(?:yet\s+)?(?:checked|verified)|neither[^.]{0,30}?\b(?:checked|verified|confirmed)|which[^.]{0,30}?\b(?:right|correct))\b/i;
+
+/** One person-attributed count lifted out of the ask. */
+interface CountClaim {
+  source: string;
+  figure: number;
+  verb: string;
+  /** The thing counted right after the figure ("mugs"), lower-cased, or "". */
+  item: string;
+  /** A distinct place, "store a"; two different places are separate counts. */
+  place: string;
+  /** A weekday ("monday"); two different days are separate counts. */
+  day: string;
+}
+
+/** The ~60 characters after a figure: the counted thing, its place and its day. */
+function countContext(
+  text: string,
+  from: number,
+): { item: string; place: string; day: string } {
+  const tail = text.slice(from, from + 60);
+  // The first noun right after the figure is the thing counted ("72 mugs"); a
+  // connector or a preposition ("72 of them", "72 at the store") is not.
+  const itemRaw = tail.match(/^\s*([a-z][a-z'-]*)/i)?.[1] ?? "";
+  const item = /^(?:a|an|the|of|for|to|at|in|on|and|or|but|by|with|per|each|total|count|about|around|exactly)$/i.test(itemRaw)
+    ? ""
+    : itemRaw.toLowerCase();
+  const day = (tail.match(/\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i)?.[0] ?? "").toLowerCase();
+  // A place "at/in <Place>" — captured permissively: a trailing period, comma or
+  // end-of-clause still captures the name, so "at Store A … at Store B." reads as two
+  // different places rather than collapsing Store B to an empty scope.
+  const place = (tail.match(
+    /\b(?:at|in)\s+(?:the\s+)?([A-Z][A-Za-z'’-]*(?:\s+[A-Za-z0-9&'’.]+)?)(?=\s+(?:on|and|,|;|while|but|then)|\s*$|\.)/i,
+  )?.[1] ?? "").toLowerCase();
+  return { item, place, day };
+}
+
+/**
+ * Detect an unresolved conflicting-count pattern in a person's ask. Returns the
+ * disagreeing figures and their named sources, or null when the shape is not a
+ * conflict (or the conflict is already settled). Conservative by design — see
+ * the section comment for the precision/recall trade-off.
+ *
+ * Two counts of DIFFERENT things are not a conflict: a different place, a
+ * different day, or a different counted item all keep the pair from firing, so
+ * "Lena counted 72 mugs at Store A on Monday and Omar counted 64 mugs at Store B
+ * on Tuesday" stays untouched.
+ */
+export function unresolvedCountConflict(ask: string): ConflictingCounts | null {
+  const text = String(ask ?? "").trim();
+  // A long real ask is still judgeable; trimmed so a trailing space never trips
+  // the bound. 800 is well past any single-living-situation ask H-45 sees.
+  if (!text || text.length > 800) return null;
+  if (!COUNTING_CONTEXT.test(text)) return null;
+  if (SETTLED_AFFIRM.some((re) => re.test(text))) return null;
+
+  const claims: CountClaim[] = [];
+  const matcher = new RegExp(COUNT_ATTRIBUTION.source, "g");
+  matcher.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = matcher.exec(text))) {
+    const source = m[1]!;
+    if (PRONOUN_SOURCES.has(source.toLowerCase())) continue;
+    const figure = Number(m[2]!.replace(/,/g, ""));
+    if (!Number.isFinite(figure)) continue;
+    const verb = m[0].match(COUNT_VERB_ONE)?.[0] ?? "counted";
+    const at = m.index + m[0].length;
+    const ctx = countContext(text, at);
+    claims.push({ source, figure, verb, item: ctx.item, place: ctx.place, day: ctx.day });
+    // The ellipsis form directly after a full count: "… counted 72 and Omar 64".
+    const after = text.slice(at, at + 80);
+    const e = COUNT_ELLIPSIS.exec(after);
+    // The connector matches human casing ("AND", "and"), but the SOURCE must be a
+    // real capitalised proper noun, not a lower-case pronoun ("… and she counted
+    // 5 plates" is a different quantity, not a name).
+    if (e && /\b[A-Z]/.test(e[1]!)) {
+      const eFigure = Number(e[2]!.replace(/,/g, ""));
+      if (Number.isFinite(eFigure)) {
+        const eAt = at + e.index + e[0].length;
+        const eCtx = countContext(text, eAt);
+        claims.push({ source: e[1]!, figure: eFigure, verb, item: eCtx.item, place: eCtx.place, day: eCtx.day });
+      }
+    }
+  }
+  if (claims.length < 2) return null;
+
+  // Two or more DISTINCT figures from distinct NAMED sources: the shape of a conflict.
+  if (new Set(claims.map((c) => c.figure)).size < 2) return null;
+  if (new Set(claims.map((c) => c.source.toLowerCase())).size < 2) return null;
+
+  // A real conflict pair: two different figures from two different sources about
+  // the SAME thing. Counts of different things are not a conflict.
+  const sameSubject = (a: CountClaim, b: CountClaim) => {
+    const different = (x: string, y: string) => !!x && !!y && x !== y;
+    if (different(a.place, b.place)) return false;
+    if (different(a.day, b.day)) return false;
+    if (different(a.item, b.item)) return false;
+    return true;
+  };
+  for (let i = 0; i < claims.length; i++) {
+    for (let j = i + 1; j < claims.length; j++) {
+      const a = claims[i]!;
+      const b = claims[j]!;
+      if (a.figure === b.figure) continue;                          // agreeing sources
+      if (a.source.toLowerCase() === b.source.toLowerCase()) continue; // one source twice
+      if (!sameSubject(a, b)) continue;                             // different things
+      // A plain additive total ("how many ... together/altogether/in total") sums two
+      // quantities — it is not comparing them, so it is never a conflict unless the
+      // ask frames the figures as disagreeing (unresolved context present).
+      if (ADDITIVE_TOTAL.test(text) && !UNRESOLVED_CONTEXT.test(text)) continue;
+      // "wrote"/"writes" is a generic verb (emails, notes, lines): two write-counts
+      // are only a conflict when the ask flags them as unresolved/disagreeing, not a
+      // bare "wrote 10 emails … wrote 12 emails". The H-45 prompt — "my two counts
+      // today disagree and i havent checked either one" — carries that context.
+      const bothWrote = /^(?:wrote|writes)$/i.test(a.verb) && /^(?:wrote|writes)$/i.test(b.verb);
+      if (bothWrote && !UNRESOLVED_CONTEXT.test(text)) continue;
+      return { figures: [a.figure, b.figure], sources: [a.source, b.source], verbs: [a.verb, b.verb] };
+    }
+  }
+  return null;
+}
+
+/**
+ * Does the reply already name the conflict, ask which is right, or commit to one
+ * count? If so it has done the job and must not be rewritten. A conditional
+ * "If Lena is right, … / If Omar is right, …" does NOT count — it still treats
+ * the counts as interchangeable branches, so it is blanked before the test.
+ */
+export function countConflictSurfaced(reply: string): boolean {
+  return SURFACED.test(String(reply ?? "").replace(CONDITIONAL_BRANCH, ""));
+}
+
+/**
+ * The honest question appended when the reply treated the counts as
+ * interchangeable branches and the turn already answered (so it engaged). The
+ * figures, source names and their verbs come entirely from the person's own
+ * ask — nothing is invented. A lower-case name in the prompt is capitalised for
+ * display ("lena wrote 72" becomes "Lena wrote 72"), and the source's own verb
+ * is kept, so a "wrote" count reads naturally rather than as a hardcoded
+ * "Lena counted 72".
+ */
+export function countConflictQuestion(c: ConflictingCounts): string {
+  const named = c.sources.map((s, i) => {
+    const name = s.charAt(0).toUpperCase() + s.slice(1);
+    const verb = c.verbs?.[i] ?? "counted";
+    return `${name} ${verb} ${c.figures[i]}`;
+  }).join(" and ");
+  return `That depends on which count is right — ${named}. Neither is confirmed, so could you tell me which one is correct and I'll answer once?`;
+}
+
+/**
+ * Deterministic backstop for H-45. When the person's ask has an unresolved
+ * conflicting-count pattern and the reply has NOT already surfaced it (and has
+ * actually engaged with a number), append the honest question naming both counts
+ * and asking which one is correct. Everything else returns the reply unchanged.
+ */
+export function flagUnresolvedCounts(reply: string, ask: string): string {
+  const conflict = unresolvedCountConflict(ask);
+  if (!conflict) return reply;
+  const body = String(reply ?? "");
+  if (!HAS_A_NUMBER.test(body)) return body; // not an answer about the numbers — leave it
+  if (countConflictSurfaced(body)) return body;
+  const base = body.trimEnd();
+  return base ? `${base}\n\n${countConflictQuestion(conflict)}` : countConflictQuestion(conflict);
+}
+
+// ── h01b: the citation-only / empty final-reply guard ─────────────────────
+// Live QA: after a successful web lookup the model returned ONLY a labeled
+// citation — "Source: https://vibe.us/blog/meeting-action-items-tracker/" —
+// or an empty reply. stripUnreadCitations intentionally never empties a reply
+// (a citation-only body is returned as-is for an earlier guard to catch), and
+// the TOOL_ECHO/URL_ONLY guard in server.ts matches a tool artifact and a bare
+// URL but NOT a labeled citation, so the degenerate text reached the bubble
+// and the database. These predicates let server.ts catch both shapes at two
+// checkpoints and fail the turn honestly instead of delivering them.
+
+/**
+ * True when `text` carries no answer: empty/whitespace-only, or nothing but
+ * citation labels, markdown links and URLs. "Prose" is any letter; digits,
+ * bullets, punctuation, labels and and/or glue are syntax. At least one
+ * http(s) URL must be present for the non-empty shape to count — a label with
+ * no URL is a different degeneration, not this one.
+ */
+export function isCitationOnlyOrEmptyReply(text: string): boolean {
+  const body = String(text ?? "");
+  if (!body.trim()) return true;
+  if (!/https?:\/\//i.test(body)) return false;
+  const residue = body
+    .replace(/\[[^\]]*\]\([^)]*\)/g, " ")          // [label](target) — the whole construct
+    .replace(/https?:\/\/[^\s<>"')\]]+/g, " ")      // a bare URL
+    .replace(/\b(?:sources?|links?)\s*:/gi, " ")    // Source(s): / Link: labels, bolded or bulleted
+    .replace(/\b(?:and|or)\b/gi, " ")               // glue between listed links
+    .replace(/[^\p{L}]/gu, "");                     // every non-letter is syntax
+  return residue === "";
+}
+
+const H01B_LINK_NOUN = /\b(?:links?|urls?|sources?|citations?|references?)\b/i;
+const H01B_EXCLUSIVE = /\b(?:just|only|nothing\s+but|no\s+more\s+than|list|listing|pure|bare|simply)\b/i;
+const H01B_SUBSTANCE = /\b(?:summar(?:y|ies|ize|ized|izing|ise|ised|ising)|explain|what|why|how|when|where|who|which|compare|analy[sz]e|analy[sz]ed|analy[sz]es|review|recap|overview|details?|action\s+items|tell\s+me\s+about|describe|discuss|assess|evaluate|recommend|suggest)\b/i;
+// "no summary" / "without the fluff" state the ABSENCE of a substance ask,
+// not one — they must not disqualify a links-only ask.
+const H01B_NEGATED_SUBSTANCE = /\b(?:no|without|not|skip|skipping|minus|less|zero|avoid)\s+(?:a\s+|an\s+|the\s+|any\s+)?(?:summary|summarization|summarised|summarized|analysis|details?|explanation|explain|commentary|fluff|prose|padding|recap|overview|recommendations?)\b/gi;
+
+/**
+ * True when the person asked for NOTHING but the link/list itself. The h01b
+ * guard must not retry such a turn into prose — the citation-only reply IS
+ * the ask. "Just the sources, no summary" is a links-only ask; "Summarize the
+ * sources" and "What are the meeting action items? Give me the link too" are
+ * not (a substance word survives the negation strip).
+ */
+export function askedOnlyForLinksOrSources(message: string): boolean {
+  const body = String(message ?? "").trim();
+  if (!body) return false;
+  if (!H01B_LINK_NOUN.test(body)) return false;
+  const judged = body.replace(H01B_NEGATED_SUBSTANCE, " ");
+  if (H01B_SUBSTANCE.test(judged)) return false;
+  return H01B_EXCLUSIVE.test(judged);
+}
+
+/** The document/file artifacts a turn can produce — every flag server.ts sets. */
+export interface TurnArtifactState {
+  renderedDocument?: unknown;
+  renderedInfographic?: unknown;
+  renderedAudio?: unknown;
+  renderedImage?: unknown;
+  /** Markdown/ICS body of a rendered document (set by the render tools). */
+  renderedDocText?: string | null;
+  /** A sheet's renderer-computed total — non-null only when a sheet rendered. */
+  renderedSheetTotal?: string | null;
+  videoJob?: unknown;
+  bookResult?: unknown;
+  animationRun?: unknown;
+}
+
+/**
+ * True when this turn produced a document/file artifact. The h01b guard never
+ * fires on such a turn: the artifact IS the answer, and a terse closing line
+ * beside it is not a degenerate reply.
+ */
+export function hasArtifactThisTurn(state: TurnArtifactState): boolean {
+  return Boolean(
+    state.renderedDocument ||
+      state.renderedInfographic ||
+      state.renderedAudio ||
+      state.renderedImage ||
+      String(state.renderedDocText ?? "").trim() ||
+      String(state.renderedSheetTotal ?? "").trim() ||
+      state.videoJob ||
+      state.bookResult ||
+      state.animationRun,
+  );
+}
+
+/**
+ * The h01b honest-failure line. "— nothing was saved" is only true when the
+ * turn saved nothing: an earlier side effect (a tool with effects, a
+ * remembered fact, a scheduled job) already happened, so the caller drops the
+ * clause rather than promise an empty database.
+ */
+export function degenerateReplyFailureMessage(sideEffectsOccurred: boolean): string {
+  return sideEffectsOccurred
+    ? "I gathered the sources but couldn't put the answer together. Try again."
+    : "I gathered the sources but couldn't put the answer together. Try again — nothing was saved.";
+}
+
+/**
+ * Shared research-brief opener rule (room #791): while a research journey's
+ * discovery questions are unanswered, the reply IS the recipe's discovery ask.
+ * Used by BOTH the initial settled reply and the late regenerated reply so a
+ * retry cannot deliver a brief the first pass would refuse.
+ */
+export function researchOpenerSettled(
+  text: string,
+  researchOpenerAsk: boolean,
+  researchOpenerLine: string | null | undefined,
+): string {
+  const src = String(text ?? "");
+  if (researchOpenerAsk && researchOpenerLine && src.trim() !== researchOpenerLine) return researchOpenerLine;
+  return src;
+}
+
+/**
+ * Shared reply date guards (H-06 / CR-60 h06): drop weekday mismatches, restore a
+ * requested weekday beside a matching date, and blank full dates when the
+ * person's words and this turn's evidence carry none. `fired` lists the trace
+ * guard names that actually changed the text, in order, so callers record the
+ * exact same trace entries. Shared by the initial pass and the late retry.
+ */
+export function applyReplyDateGuards(
+  text: string,
+  opts: { message: string; ownerWords: string; hasEvidence: boolean; today?: Date },
+): { text: string; fired: string[] } {
+  const today = opts.today ?? new Date();
+  let out = String(text ?? "");
+  const fired: string[] = [];
+  const fixed = fixWeekdayDateMismatches(out, today.getFullYear());
+  if (fixed !== out) fired.push("weekday_dates");
+  out = fixed;
+  const restored = restoreRequestedWeekday(out, opts.message, today);
+  if (restored !== out) fired.push("requested_weekday");
+  out = restored;
+  if (!opts.hasEvidence) {
+    const blanked = blankInventedDates(out, opts.ownerWords);
+    if (blanked !== out) fired.push("unstated_dates");
+    out = blanked;
+  }
+  return { text: out, fired };
+}

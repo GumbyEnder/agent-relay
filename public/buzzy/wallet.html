@@ -18,6 +18,10 @@
     .stat .note { font-size:0.74rem; color:#7A7A7A; }
     h2 { font-size:0.78rem; letter-spacing:.12em; text-transform:uppercase; color:#8A8A8A; margin:2rem 0 0.75rem; padding-bottom:.5rem; border-bottom:1px solid #222; }
     table { width:100%; border-collapse: collapse; font-size:0.85rem; }
+    /* House pattern (shared.html): a table scrolls inside its wrapper instead of
+       widening the document. Without this the ledger's min-content width pushes
+       the page past the phone viewport and shifts the header sideways. */
+    .table-wrap { overflow-x:auto; max-width:100%; -webkit-overflow-scrolling:touch; }
     th { text-align:left; font-weight:600; color:#8A8A8A; font-size:0.72rem; letter-spacing:.08em; text-transform:uppercase; padding:0.5rem 0.6rem; border-bottom:1px solid #222; }
     td { padding:0.55rem 0.6rem; border-bottom:1px solid #1B1B1B; color:#C9CDD2; }
     td.num { text-align:right; font-variant-numeric: tabular-nums; }
@@ -144,7 +148,9 @@
           tr.appendChild(el("td", "num", money(e.balance_after)));
           table.appendChild(tr);
         });
-        box.appendChild(table);
+        var wrap = el("div", "table-wrap");
+        wrap.appendChild(table);
+        box.appendChild(wrap);
       }
 
       function renderSales(s) {
@@ -179,7 +185,9 @@
           tr.appendChild(el("td", "num pos", "+" + money(r.earned)));
           table.appendChild(tr);
         });
-        box.appendChild(table);
+        var wrap = el("div", "table-wrap");
+        wrap.appendChild(table);
+        box.appendChild(wrap);
         box.appendChild(el("p", "empty",
           "Total: " + money(s.sales) + " sold to " + money(s.distinctBuyers) +
           " buyer" + (s.distinctBuyers === 1 ? "" : "s") + ", " + money(s.earned) +
@@ -198,7 +206,9 @@
           tr.appendChild(el("td", "num pos", "+" + money(r.credit)));
           lt.appendChild(tr);
         });
-        led.appendChild(lt);
+        var lwrap = el("div", "table-wrap");
+        lwrap.appendChild(lt);
+        led.appendChild(lwrap);
       }
 
       // A figure is printed only when the server sent a number for it. `money()`

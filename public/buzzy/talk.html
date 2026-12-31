@@ -5152,8 +5152,24 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         .then(function (res) { return res.ok ? res.json() : null; })
         .then(function (data) {
           r.liveBusy = false;
-          // Once this recording has ended, the final clip owns the field.
-          if (recState !== r || !data || !data.ok) return;
+          if (!data || !data.ok) return;
+          var seg = dictSeg(r.uttId);
+          if (seg && seg.done) return;
+          // This partial belongs to ITS OWN stretch (r.uttId), so a recorder
+          // that has already ended must not, by itself, keep it from the box:
+          // the 15 s split hands stretch 1's full clip to the transcriber while
+          // a partial for it may still be in flight, and if that stretch's final
+          // clip is transcribed as nothing the live words ARE its record (M-13
+          // lost exactly this opening). But the stretch must be on its way —
+          // still the current recording, or already held open by dictHold for
+          // its final transcription. A recording cut short by cancelRecording /
+          // quietWindow / the barge-in restartTurnCapture ends recState without
+          // ever sending the stretch, so a late partial for it (the discarded
+          // words of an abandoned utterance) must not be written into the box
+          // nor left holding it read-only as an unfinished segment.
+          var current = recState === r && !r.stale;
+          var held = seg && seg.posted && !dictOwner(r.uttId).closed[r.uttId];
+          if (!current && !held) return;
           var text = jobNameFix(brandName(data.text)).trim();
           if (text) dictLive(r.uttId, text);
         })
@@ -6538,6 +6554,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var t = String(text || "").trim();
       var seg = dictSeg(id, !!t);
       if (!seg || seg.done) return;
+      // A guess that comes back with nothing must never blank the words this
+      // stretch already shows: once words are on the box for a stretch, a later
+      // empty event (a partial the model heard as nothing) is an update of the
+      // same stretch, not a deletion of it. The recorder lane depends on this:
+      // a live partial for stretch 1 can land AFTER the 15 s split (liveWords is
+      // slower than the cap at the turn boundary), and that partial is the only
+      // record of the opening when the whole-clip transcription hears nothing.
+      // M-13 — same rule as dictFinal.
+      if (!t) { dictRender(dictOwner(id)); return; }
       if (t && dictOwner(id) === dict) bzFreezeView();
       seg.text = t;
       dictRender(dictOwner(id));
@@ -6553,7 +6578,23 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var owner = dictOwner(id);
       if (owner === dict && String(text || "").trim()) bzFreezeView();
       var seg = dictSeg(id, !!text);
-      if (seg) { seg.text = String(text || "").trim(); seg.done = true; }
+      if (seg) {
+        var t = String(text || "").trim();
+        var kept = String(seg.text || "").trim();
+        // An authoritative "no words" must not erase the words this stretch
+        // already shows (its live guess, or an earlier transcription). A two-
+        // stretch dictation on the recorder lane lost exactly the opening this
+        // way: stretch 1's whole clip came back from the server as nothing, so
+        // dictFinal(id, "") settled it empty and wiped the opening words that
+        // were already on the box (a late live partial carried them — see
+        // liveWords — but "final, authoritative, empty" threw them off). The
+        // lasting stretch's words kept it, giving the recorded "lost the
+        // beginning, kept the ending" shape. M-13 — keep the best words we have.
+        if (t) seg.text = t;
+        else if (kept) seg.text = kept;
+        else seg.text = "";
+        seg.done = true;
+      }
       dictSettle(owner);
     }
     function dictSettle(owner) {
@@ -7725,9 +7766,17 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
     function openDraftReview(text) {
       var incoming = typeof text === "string" ? text : "";
+      // C-04: a follow-up draft turn replaces the open banner body. Keeping
+      // `if (!chatState.draftText)` here left v1's text in the textarea while v2's
+      // reply rendered below, so the money check judged v1 and Approve sent v1.
+      var changed = chatState.draftText !== incoming;
       if (!chatState.draftText) {
-        chatState.draftText = incoming;
         chatState.draftVersion = 1;
+      } else if (changed) {
+        chatState.draftVersion = (chatState.draftVersion || 1) + 1;
+      }
+      chatState.draftText = incoming;
+      if (changed) {
         chatState.approvedText = null;
         chatState.outwardConfirmed = false;
       }
@@ -7735,7 +7784,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var banner = document.getElementById("draftBanner");
       if (banner) banner.classList.remove("hidden");
       var body = draftBodyEl();
-      if (body && !body.value) body.value = chatState.draftText;
+      if (body && (changed || !body.value)) body.value = chatState.draftText;
       renderMoneyCheck();
       var csvBtn = document.getElementById("downloadCsvBtn");
       if (csvBtn) csvBtn.classList.toggle("hidden", !mdTableToCsv(chatState.draftText || ""));
