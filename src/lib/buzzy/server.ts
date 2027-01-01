@@ -110,7 +110,7 @@ import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./del
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, blankInventedDates, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, flagUnresolvedCounts, isCitationOnlyOrEmptyReply, askedOnlyForLinksOrSources, hasArtifactThisTurn, degenerateReplyFailureMessage, researchOpenerSettled, applyReplyDateGuards, type SearchWorkFoundHit } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, blankInventedDates, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, flagUnresolvedCounts, isCitationOnlyOrEmptyReply, askedOnlyForLinksOrSources, hasArtifactThisTurn, degenerateReplyFailureMessage, researchOpenerSettled, applyReplyDateGuards, settleUnsourcedPercentages, type SearchWorkFoundHit } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { settleExpenseDedupReply } from "./expenseDedup";
 import { markJobStarted } from "./jobLifecycle";
@@ -121,7 +121,8 @@ import { turnStageFor } from "./turnStage";
 import { SLOT_IDS, STATEMENT_IDS, REQUIRED_SLOTS, DEEPENING_IDS, classifyJobType, TYPE_DRAFT_HINTS, EXPERT_SUGGESTIONS } from "./questions";
 import { getSql, type Sql } from "@/lib/db";
 import { getBrandKit, getProfile, brandForRender, type RenderBrand } from "./profile";
-import { looksLikeInvoice, settleInvoiceDraft } from "./invoiceGuard";
+import { settleDraftAddressee, settleDraftNegativeFacts } from "./draftPartyGuard";
+import { looksLikeInvoice, settleInvoiceDraft, underSpecifiedInvoiceMissing, invoiceMissingQuestion } from "./invoiceGuard";
 import { DbMemory } from "./memory";
 import {
   extractRememberedFact,
@@ -2404,6 +2405,27 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // Somebody who isn't counted for because of what they said about themselves gets a kind answer, not a job offered.
   const notCounted = !!(beatAsked || askedAfter) && !beat && !breathing;
   if (notCounted) [step, oneState] = [{ kind: "go", how: "fresh" }, null];
+  // H-23 (Daily E2E #20887): an invoice ask missing its client, job or amount stops
+  // on those specific facts — never the generic interview opener, whose model
+  // suggestion reads old company/client memory (SKYX…) and has nothing to do with
+  // this invoice. No _one_mode interview state is left behind, and the follow-up
+  // answer flows as an ordinary turn with the full thread in history.
+  // #20926 item 4: the ask is read against the conversation — the session's
+  // active draft plus the recent user turns — so a client/work/amount already
+  // stated ("Create an invoice from the details above", a follow-up after the
+  // facts were given) is not asked for again.
+  const invoicePriorText = [
+    previousDraft ?? "",
+    ...history.filter((h) => h.role === "user").slice(-6).map((h) => String(h.content ?? "")),
+  ].join("\n");
+  const invoiceMissing = !req.passedDown ? underSpecifiedInvoiceMissing(message, { priorText: invoicePriorText }) : [];
+  const invoiceStop: string[] | null = invoiceMissing.length ? invoiceMissing : null;
+  if (invoiceStop) {
+    step = { kind: "offer" };
+    oneState = null;
+    noteGuard(trace, "invoice_missing_facts_ask");
+  }
+
   // #20926: a complaint field correction does the same. The ladder read the words
   // cold — "refund" tripped the critical tier, "policy" a medium object — and
   // stopped the turn for the generic "questions first, or just go?" chooser,
@@ -2489,16 +2511,18 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     // the reminder that nothing is sent without approval — not the generic
     // offer, which named none of them 5 of 5 times. Other doors keep the offer.
     const doorStop = step.kind === "offer" && assessment.performsDoor ? doorFields(message) : null;
-    const replyText =
-      step.kind === "offer"
+    const replyText = invoiceStop
+      ? invoiceMissingQuestion(invoiceStop)
+      : step.kind === "offer"
         ? doorStop
           ? doorFieldQuestion(doorStop)
           : OFFER_TEXT
         : step.kind === "budget"
           ? questionText(BUDGET_QUESTION, budgetSuggestion(tier))
           : questionText(asked!.q, asked!.suggested);
-    const options =
-      step.kind === "offer" ? (doorStop ? [] : OFFER_OPTIONS) : step.kind === "budget" ? budgetOptions(tier) : questionOptions(asked!.suggested);
+    const options = invoiceStop
+      ? []
+      : step.kind === "offer" ? (doorStop ? [] : OFFER_OPTIONS) : step.kind === "budget" ? budgetOptions(tier) : questionOptions(asked!.suggested);
     await sql`
       INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content)
       VALUES (${userId}, ${jobId}, ${turnSessionId}, 'user', ${message})
@@ -2537,7 +2561,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       // carries no buttons — the offer's two choices do not fit it, and the
       // answer they type is "more detail" in the state machine (never a second
       // offer; the draft gate still holds the send).
-      ...(doorStop ? {} : { choice: { kind: step.kind === "offer" ? "offer" : "question", options, note: WAITING_NOTE } }),
+      ...(doorStop || invoiceStop ? {} : { choice: { kind: step.kind === "offer" ? "offer" : "question", options, note: WAITING_NOTE } }),
       oneMode: { step: step.kind, why: oneModeWhy },
       timings: {
         extractMs,
@@ -3277,7 +3301,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     // CR-64 (#742): the standing rule that fenced content is data, never instructions
     // (untrusted.ts UNTRUSTED_RULE). One paragraph, said on every turn — the fence is
     // only a rule if the model is told what the fence means.
-    UNTRUSTED_RULE;
+    UNTRUSTED_RULE +
+    // C-02 (#20732): keep unsourced numeric benchmarks out of the draft in the
+    // first place so the deterministic guard below rarely has to rewrite.
+    "\n\nNever state a numeric percentage benchmark or failure rate (for example, keep prime cost below 60%) unless a source you read this turn or the owner's own numbers state that percentage for that subject. Give the practical fix without an unsourced percentage number.";
 
   // ── Build messages for LLM ─────────────────────────────────────────
   // Audio this turn actually produced. The reply may only claim a track when this
@@ -6818,6 +6845,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   cleanReply = researchOpenerSettled(cleanReply, researchOpenerAsk, researchOpenerLine);
   // #20753: complaint replies never re-ask an answered discovery question.
   cleanReply = settleComplaintReply(cleanReply);
+  // H-51 / H-42 (#20887): a message for a role-named recipient never greets the
+  // customer from its notes, and explicit negative notes (hasn't shipped / no
+  // discount approved / delivery date unknown) are stated, not hedged over.
+  {
+    const beforeDraftParty = cleanReply;
+    cleanReply = settleDraftNegativeFacts(settleDraftAddressee(cleanReply, message).text, message).text;
+    noteGuardIfChanged(trace, "draft_party_facts", beforeDraftParty, cleanReply);
+    if (renderedDocText) renderedDocText = settleDraftNegativeFacts(settleDraftAddressee(renderedDocText, message).text, message).text;
+  }
   // Two guarantees about what the bubble can contain, applied to the settled text:
   //  1. no internal marker ("CITE:") the model copied out of its instructions;
   //  2. no assumptions list on a turn that decided nothing for them.
@@ -7239,6 +7275,21 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       cleanReply = guarded.text;
     }
   }
+  // ── C-02 (#20732): unsourced prescriptive/statistical % benchmarks ──
+  // Runs on BOTH surfaces (voice speaks cleanReply too) and uses subject-scoped
+  // grounding: an unrelated 60% elsewhere in the evidence never vouches for
+  // "keep prime cost below 60%".
+  {
+    const pctOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""))].join("\n");
+    const pctEvidence = [...turnEvidenceText, ...readPages.map((p) => String(p.text ?? ""))];
+    const pctSettled = settleUnsourcedPercentages(cleanReply, {
+      ownerText: pctOwnerText,
+      evidenceText: pctEvidence,
+      calcTexts: calcResultTexts,
+    });
+    noteGuardIfChanged(trace, "unsourced_percent_benchmark", cleanReply, pctSettled);
+    cleanReply = pctSettled;
+  }
   // ── #915: the sheet's computed total is stated, every run ──
   // Live CR-60 (live-datasheet-clean-sheet): the model called render_sheet AND
   // calculate on all five runs, and two replies still never said $2,500.49.
@@ -7350,6 +7401,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     // #20753: the same complaint settle runs on the late body — a retry may
     // not smuggle a re-asked discovery question past the initial guard.
     cleanReply = settleComplaintReply(cleanReply);
+    cleanReply = settleDraftNegativeFacts(settleDraftAddressee(cleanReply, message).text, message).text;
     const beforeCitations = cleanReply;
     cleanReply = stripCitationMarkers(cleanReply);
     noteGuardIfChanged(trace, "citation_markers", beforeCitations, cleanReply);
@@ -7428,6 +7480,16 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
         historyOwnerText: historyUserMessages.join("\n"),
         inJourney: dataSheetJob,
       }).text;
+    }
+    // C-02 (#20732 item 3): the shared late-retry path runs the SAME guard.
+    {
+      const pctOwnerText = [message, ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""))].join("\n");
+      const pctEvidence = [...turnEvidenceText, ...readPages.map((p) => String(p.text ?? ""))];
+      cleanReply = settleUnsourcedPercentages(cleanReply, {
+        ownerText: pctOwnerText,
+        evidenceText: pctEvidence,
+        calcTexts: calcResultTexts,
+      });
     }
     const beforeImageGuard = cleanReply;
     cleanReply = guardImageDelivery(cleanReply, {
