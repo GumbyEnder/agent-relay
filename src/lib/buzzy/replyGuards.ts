@@ -3256,6 +3256,8 @@ interface PercentCandidate {
   end: number;
   replacement: string;
   phrase: string;
+  /** #21083 item 6: unsourced descriptive benchmark — remove its whole sentence, never rephrase into another unsupported claim. */
+  dropSentence?: boolean;
 }
 
 /**
@@ -3405,11 +3407,13 @@ function collectPercentCandidates(sentence: string): PercentCandidate[] {
   }
   // #21027 item 4 (C-02 follow-up): a descriptive benchmark predicated by a
   // copula — "A typical prime cost target for restaurants is 60% of total
-  // sales." The copula AND any hedging/quantifying adverb (approximately,
-  // generally, …) sit INSIDE the replaced span, so the rewrite never strands
-  // them ("is approximately a share of" is not English); the replacement
-  // keeps the copula with natural wording: "is a substantial share of total sales" (#21048 item 6). A discount context
-  // ("The discount is 20% of the price.") is an offer, not a benchmark.
+  // sales." #21083 item 6: DESCRIPTIVE_BENCHMARK matches ANY percentage of a
+  // group ("failures are 3% of the total"), so rewording it to "a substantial
+  // share" replaces one unsupported claim with another ("substantial"). Mark
+  // the whole sentence for removal instead; surrounding sentences and every
+  // owner/evidence/calculated figure stay untouched. Grounded claims skip via
+  // candidateIsGrounded as before. A discount context ("The discount is 20%
+  // of the price.") is an offer, not a benchmark.
   for (const m of sentence.matchAll(DESCRIPTIVE_BENCHMARK)) {
     const start = m.index!;
     const end = start + m[0].length;
@@ -3417,8 +3421,9 @@ function collectPercentCandidates(sentence: string): PercentCandidate[] {
     out.push({
       start,
       end,
-      replacement: `${m[1]} a substantial share of`,
+      replacement: "",
       phrase: contextPhrase(sentence, start, m[0]),
+      dropSentence: true,
     });
   }
   // #20949 item 6: a coordinate imperative clause carries its own unsourced
@@ -3568,27 +3573,58 @@ export function settleUnsourcedPercentages(text: string, opts: UnsourcedPercentO
   }
 
   // Lines are walked as-is (line breaks survive byte-for-byte), and each line
-  // is split into sentence pieces with their separators captured, so a rewrite
-  // replaces ONE phrase span and nothing else — indentation, separators and
-  // every other character stay exactly as written (review #20846 defect 3).
+  // is split into sentence pieces with their separators captured, so span
+  // rewrites replace ONE phrase span and nothing else (review #20846 defect 3)
+  // and flagged ungrounded descriptive sentences (#21083 item 6) are removed
+  // whole while surviving sentences and separators stay intact.
   return body
     .split("\n")
-    .map((line) =>
-      line
-        .split(/(?<=[.!?])([ \t]+)/)
-        .map((piece, idx) => {
-          if (idx % 2 === 1) return piece; // the captured separator — never touched
-          const candidates = collectPercentCandidates(piece);
-          if (!candidates.length) return piece;
-          let out = piece;
-          // Apply right-to-left so earlier spans keep their offsets.
-          for (const c of [...candidates].reverse()) {
-            if (candidateIsGrounded(c.phrase, ownerSegments, evidenceSegments, calcKeys)) continue;
-            out = out.slice(0, c.start) + c.replacement + out.slice(c.end);
-          }
-          return out;
-        })
-        .join(""),
-    )
+    .map((line) => {
+      // Even entries are sentences, odd entries the exact [ \t]+ separators
+      // after them (same split as before). Sentence-level rewrites keep their
+      // exact spans; a flagged ungrounded descriptive sentence is removed
+      // whole (#21083 item 6) and the surviving sentences rejoin on the
+      // original whitespace without double or trailing spaces. Line count is
+      // always preserved.
+      const parts = line.split(/(?<=[.!?])([ \t]+)/);
+      const nodes: Array<{ piece: string; sep: string }> = [];
+      for (let i = 0; i < parts.length; i += 2) {
+        nodes.push({ piece: parts[i] ?? "", sep: parts[i + 1] ?? "" });
+      }
+      const settled = nodes.map((n): string | null => {
+        if (!n.piece) return n.piece;
+        const candidates = collectPercentCandidates(n.piece);
+        if (!candidates.length) return n.piece;
+        const ungrounded = candidates.filter(
+          (c) => !candidateIsGrounded(c.phrase, ownerSegments, evidenceSegments, calcKeys),
+        );
+        if (ungrounded.some((c) => c.dropSentence)) {
+          console.warn(`[buzzy/percent] removed an unsourced descriptive benchmark sentence (${ungrounded[0]!.phrase})`);
+          return null;
+        }
+        let out = n.piece;
+        // Apply right-to-left so earlier spans keep their offsets.
+        for (const c of [...candidates].reverse()) {
+          if (candidateIsGrounded(c.phrase, ownerSegments, evidenceSegments, calcKeys)) continue;
+          out = out.slice(0, c.start) + c.replacement + out.slice(c.end);
+        }
+        return out;
+      });
+      let lastKept = -1;
+      for (let i = settled.length - 1; i >= 0; i--) {
+        if (settled[i] !== null) {
+          lastKept = i;
+          break;
+        }
+      }
+      let out = "";
+      for (let i = 0; i < nodes.length; i++) {
+        const s = settled[i];
+        if (s === null) continue;
+        out += s;
+        if (i < lastKept) out += nodes[i]!.sep;
+      }
+      return out;
+    })
     .join("\n");
 }

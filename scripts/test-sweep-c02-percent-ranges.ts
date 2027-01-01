@@ -41,7 +41,7 @@ const OPTS = { ownerText: OWNER };
   const s3 = "A typical prime cost target for restaurants is 60% of total sales.";
   const out3 = settleUnsourcedPercentages(s3, OPTS);
   check(!out3.includes("60%"), `#21027-3: descriptive single-figure benchmark gone (got ${JSON.stringify(out3)})`);
-  check(out3 === "A typical prime cost target for restaurants is a substantial share of total sales.", `#21027-3 / #21048-6: copula reworded naturally, no bare 'is a share' (got ${JSON.stringify(out3)})`);
+  check(out3 === "", `#21027-3 / #21083-6: unsupported descriptive sentence removed whole (got ${JSON.stringify(out3)})`);
 
   const s4 =
     "industry data frequently cites that approximately 50% of small restaurants close within their first year of operation.";
@@ -93,18 +93,49 @@ const OPTS = { ownerText: OWNER };
   }
 }
 
-// 4. Copula descriptive benchmarks: hedging adverbs consumed, not stranded.
+// 4. Copula descriptive benchmarks: unsupported sentence removed whole (#21083 item 6),
+// never replaced with "a substantial share" or a stranded hedge.
 {
-  for (const [input, expected] of [
-    ["The data shows closure rates are typically 25% of the market.", "The data shows closure rates are a substantial share of the market."],
-    ["Failure rates is not it — but surveys say failures are approximately 30% of the first-year total.", "Failure rates is not it — but surveys say failures are a substantial share of the first-year total."],
-  ] as const) {
+  for (const input of [
+    "The data shows closure rates are typically 25% of the market.",
+    "Failure rates is not it — but surveys say failures are approximately 30% of the first-year total.",
+    "Failures are 3% of the total.",
+    "Our defects are 0.5% of shipments.",
+  ]) {
     const out = settleUnsourcedPercentages(input, OPTS);
-    check(!/\d+%/.test(out) || out.includes("30% of the first-year"), `copula benchmark figure handled (${JSON.stringify(input)} -> ${JSON.stringify(out)})`);
-    check(!/(?:approximately|about|roughly|around|nearly|almost|typically|generally|usually|commonly|often|normally) a share/.test(out), `copula: hedge never stranded (got ${JSON.stringify(out)})`);
-    check(settleUnsourcedPercentages(out, OPTS) === out, `copula rewrite idempotent (${JSON.stringify(input)})`);
-    check(out === expected, `copula exact natural wording (got ${JSON.stringify(out)})`);
+    check(out === "", `copula unsupported sentence removed whole (got ${JSON.stringify(out)})`);
+    check(!out.toLowerCase().includes("substantial") && !out.toLowerCase().includes("a share"), "no replacement magnitude claim introduced");
+    check(settleUnsourcedPercentages(out, OPTS) === out, `copula removal idempotent (${JSON.stringify(input)})`);
   }
+}
+
+// 4b. Surrounding sentences and owner figures survive byte-for-byte and read cleanly.
+{
+  const surrounding =
+    "Here is your summary. Failures are 3% of the total. Your food cost stays below 30% and you offer 20% off. Next steps follow.";
+  const settled = settleUnsourcedPercentages(surrounding, OPTS);
+  check(
+    settled === "Here is your summary. Your food cost stays below 30% and you offer 20% off. Next steps follow.",
+    `middle sentence removed, surrounding text exact and readable (got ${JSON.stringify(settled)})`,
+  );
+  check(settleUnsourcedPercentages(settled, OPTS) === settled, "surrounding-text removal idempotent");
+
+  const bulletBlock = [
+    "Checklist:",
+    "- Keep food cost below 30%.",
+    "- A typical prime cost target for restaurants is 60% of total sales.",
+    "- Offer returning customers 20% off.",
+  ].join("\n");
+  const bOut = settleUnsourcedPercentages(bulletBlock, OPTS);
+  check(
+    bOut === "Checklist:\n- Keep food cost below 30%.\n\n- Offer returning customers 20% off.",
+    `bulleted list removes unsupported bullet cleanly, owner figures verbatim (got ${JSON.stringify(bOut)})`,
+  );
+
+  const firstDropped = settleUnsourcedPercentages("A typical margin is 40% of revenue. Start by checking receipts.", OPTS);
+  check(firstDropped === "Start by checking receipts.", `leading sentence dropped without leading space (got ${JSON.stringify(firstDropped)})`);
+  const lastDropped = settleUnsourcedPercentages("Start by checking receipts. A typical margin is 40% of revenue.", OPTS);
+  check(lastDropped === "Start by checking receipts.", `trailing sentence dropped without trailing space (got ${JSON.stringify(lastDropped)})`);
 }
 
 // 5. Grounding: owner, evidence and calculated figures survive the new shapes.
