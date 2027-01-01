@@ -81,6 +81,23 @@ function main() {
   }
   check("the banner warning and the money check give the same verdict on every draft", agree, disagree);
 
+  // Word/USD currency amounts (#20623): owner words supply them, bare numbers do not.
+  const wordCorpus: Array<[string, string, boolean]> = [
+    ["Please pay $380.00 for invoice 1042.", "Write a polite payment reminder to a customer 30 days late on invoice 1042 for 380 dollars", false],
+    ["Please pay $380.00 for invoice 1042.", "Invoice 1042 — 380 USD", false],
+    ["Please pay $380.00 for invoice 1042.", "Write a payment reminder on invoice 1042, 30 days late", true],
+    ["Please pay $1042.00 for the invoice.", "Invoice 1042 is 30 days late", true],
+    ["Please pay $30.00 late fee note.", "30 days late on invoice 1042", true],
+    ["Please pay $400.00.", "380 dollars", true],
+    ["Please pay $380.00.", "", true],
+  ];
+  for (const [draft, owner, shouldBlock] of wordCorpus) {
+    const warn = mentionsInventedAmount(draft, owner);
+    const blocks = moneyCheckBlocks(draft, owner);
+    check(`word/USD case draft=${JSON.stringify(draft)} owner=${JSON.stringify(owner)} blocks=${shouldBlock}`,
+      warn === shouldBlock && blocks === shouldBlock, `warn=${warn} blocks=${blocks}`);
+  }
+
   // ── 5. the server has ONE definition, the shared module ──────────────────
   const serverSrc = src("src/lib/buzzy/server.ts");
   check("server.ts imports the guard from ./amounts", /import \{ mentionsInventedAmount \} from "\.\/amounts";/.test(serverSrc), "the import is missing");

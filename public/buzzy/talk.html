@@ -7766,9 +7766,17 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
     function openDraftReview(text) {
       var incoming = typeof text === "string" ? text : "";
+      // C-04: a follow-up draft turn replaces the open banner body. Keeping
+      // `if (!chatState.draftText)` here left v1's text in the textarea while v2's
+      // reply rendered below, so the money check judged v1 and Approve sent v1.
+      var changed = chatState.draftText !== incoming;
       if (!chatState.draftText) {
-        chatState.draftText = incoming;
         chatState.draftVersion = 1;
+      } else if (changed) {
+        chatState.draftVersion = (chatState.draftVersion || 1) + 1;
+      }
+      chatState.draftText = incoming;
+      if (changed) {
         chatState.approvedText = null;
         chatState.outwardConfirmed = false;
       }
@@ -7776,7 +7784,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var banner = document.getElementById("draftBanner");
       if (banner) banner.classList.remove("hidden");
       var body = draftBodyEl();
-      if (body && !body.value) body.value = chatState.draftText;
+      if (body && (changed || !body.value)) body.value = chatState.draftText;
       renderMoneyCheck();
       var csvBtn = document.getElementById("downloadCsvBtn");
       if (csvBtn) csvBtn.classList.toggle("hidden", !mdTableToCsv(chatState.draftText || ""));

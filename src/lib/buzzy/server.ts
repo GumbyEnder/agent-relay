@@ -7669,7 +7669,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
           : "In progress";
     const jobData = calTurnNoDraft
       ? {}
-      : { draft: cleanReply, slots: slotValues, approved: false, previous_draft: previousDraft, artifact: renderedDocument };
+      // C-04: persist the SAME body the banner showed and Approve sends
+      // (renderedDocText on a document turn, cleanReply when the reply IS the
+      // draft). Writing bare cleanReply stored the lead-in sentence as the job's
+      // draft, so the next turn's previousDraft (read from data->>'draft') and
+      // the job's review text diverged from the owner's document.
+      : { draft: renderedDocText ?? cleanReply, slots: slotValues, approved: false, previous_draft: previousDraft, artifact: renderedDocument };
     // 16177 item 3: the whole persist is OFF a refused save turn — and, since
     // room 16257, off a memory-only successful save too — see
     // saveTurnNoDelivery above. A fresh chat writes no job (and response.jobId
