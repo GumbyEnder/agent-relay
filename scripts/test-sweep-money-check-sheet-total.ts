@@ -1,0 +1,363 @@
+/**
+ * #21002 item 2 (+ #21021 bare-decimal finding): draft review check must accept
+ * the exact computed total of the owner's own sheet rows and survive reload,
+ * while still blocking invented totals, invented rows and assistant-only amounts.
+ *
+ * #21120 item 2 (buzzygrok #1017, held): credit signs must survive to the sum
+ * (-$12.50, $-12.50, −$12.50, ($12.50) all subtract; an unclear sign approves
+ * nothing) and one owner-stated amount must back exactly ONE computed row, so
+ * a duplicated row can never inflate a new approved total. Section 8 pins the
+ * page check (money-check.js checkMoney) and the server guard
+ * (mentionsInventedAmount) agreeing on every one of those strings.
+ *
+ * Runs the page's REAL money-check.js and talk.html review functions in node:vm
+ * plus the server's real mentionsInventedAmount so both layers agree.
+ * Offline/mocked only. Auto-discovered by scripts/run-sweep-tests.mjs.
+ */
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import { mentionsInventedAmount, moneyTokenValues } from "../src/lib/buzzy/amounts";
+
+let failures = 0;
+function check(name: string, cond: unknown, detail = "") {
+  const ok = Boolean(cond);
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : "  — " + detail}`);
+  if (!ok) failures++;
+}
+
+function sliceFunction(src: string, name: string): string {
+  const start = src.indexOf(`function ${name}(`);
+  if (start < 0) return "";
+  const open = src.indexOf("{", start);
+  let depth = 0;
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === "{") depth++;
+    else if (src[i] === "}") {
+      depth--;
+      if (depth === 0) return src.slice(start, i + 1);
+    }
+  }
+  return "";
+}
+
+function sliceAssign(src: string, marker: string): string {
+  const start = src.indexOf(marker);
+  if (start < 0) return "";
+  const open = src.indexOf("{", start);
+  let depth = 0;
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === "{") depth++;
+    else if (src[i] === "}") {
+      depth--;
+      if (depth === 0) {
+        const semi = src.indexOf(";", i);
+        return src.slice(start, semi + 1);
+      }
+    }
+  }
+  return "";
+}
+
+const talkSrc = readFileSync("public/buzzy/talk.html", "utf8");
+const moneyJs = readFileSync("public/buzzy/money-check.js", "utf8");
+
+function makePage() {
+  const moneySandbox: Record<string, unknown> = {};
+  runInNewContext(moneyJs, moneySandbox, { filename: "money-check.js" });
+  const checkMoney = moneySandbox.checkMoney;
+
+  function stubEl(hidden = false) {
+    const set = new Set<string>(hidden ? ["hidden"] : []);
+    return {
+      value: "",
+      textContent: "",
+      innerHTML: "",
+      disabled: false,
+      classList: {
+        add: (c: string) => set.add(c),
+        remove: (c: string) => set.delete(c),
+        contains: (c: string) => set.has(c),
+        toggle: (c: string, force?: boolean) => {
+          const on = force === undefined ? !set.has(c) : force;
+          if (on) set.add(c);
+          else set.delete(c);
+        },
+        _set: set,
+      },
+    };
+  }
+  const els: Record<string, ReturnType<typeof stubEl>> = {};
+  const getEl = (id: string) => (els[id] ||= stubEl(id === "draftBanner"));
+  getEl("draftBanner").classList.remove("hidden");
+
+  const sandbox: Record<string, unknown> = {
+    checkMoney,
+    window: {},
+    SLOT_LABELS: { amount: "Amount" },
+    chatState: {
+      messages: [] as { role: string; content: string }[],
+      slots: {} as Record<string, string>,
+      paper: null,
+      draftText: "",
+      draftVersion: 1,
+      draftReady: false,
+      approvedText: null,
+      outwardConfirmed: false,
+      moneyBlocks: false,
+    },
+    document: { getElementById: getEl },
+    draftBodyEl: () => getEl("draftBody"),
+    renderSlotChecklist: () => {},
+    esc: (s: string) => String(s),
+    mdTableToCsv: () => false,
+  };
+  const code = [
+    "draftBodyEl",
+    "briefLinesForCheck",
+    "paperFactsForCheck",
+    "ownerWordsForCheck",
+    "currentMoneyCheck",
+    "renderMoneyCheck",
+    "paintDraftGate",
+    "approvalMatches",
+    "openDraftReview",
+  ].map((n) => sliceFunction(talkSrc, n)).join("\n") + "\n" + sliceAssign(talkSrc, "window.bzApplyMoneyCheck = function");
+  runInNewContext(code, sandbox, { filename: "talk.html#money-sheet-total" });
+  return { sandbox: sandbox as any, getEl, checkMoney: checkMoney as (input: any) => any };
+}
+
+const PROMPT = "Put these into a clean data sheet I can send, with a total row, and state the total in your reply:\n2026-11-03, printer paper, 1240.00; 2026-11-07, courier, 860.50; 2026-11-12, envelopes, 399.99";
+const DRAFT = [
+  "| Date | Item | Amount |",
+  "| --- | --- | --- |",
+  "| 2026-11-03 | printer paper | $1,240.00 |",
+  "| 2026-11-07 | courier | $860.50 |",
+  "| 2026-11-12 | envelopes | $399.99 |",
+  "| Total | | $2,500.49 |",
+].join("\n");
+const REPLY_LEAD = "Here is your sheet — the total is $2,500.49.";
+
+// ── 0. Tokenization: bare 1240.00 included, ISO dates and versions excluded ──
+const toks = moneyTokenValues(PROMPT);
+check("owner bare 1240.00, 860.50, 399.99 all tokenized", toks.includes("1240.00") && toks.includes("860.50") && toks.includes("399.99"), JSON.stringify(toks));
+check("ISO dates never tokenized as money", !toks.some((t) => t.startsWith("2026") || t === "26.11" || t === "20.26"), JSON.stringify(toks));
+check("version string 1.1234.56 not tokenized", !moneyTokenValues("v1.1234.56").includes("1234.56"), JSON.stringify(moneyTokenValues("v1.1234.56")));
+check("bare integers without decimals still not money", moneyTokenValues("invoice 1042 quantity 2500").length === 0);
+
+// ── 1. Fresh page turn: exact computed total accepted, banner + Approve open ──
+{
+  const p = makePage();
+  p.sandbox.chatState.messages = [
+    { role: "user", content: PROMPT },
+    { role: "assistant", content: REPLY_LEAD },
+  ];
+  p.sandbox.openDraftReview(DRAFT);
+  const c = p.sandbox.currentMoneyCheck();
+  check("fresh: checkMoney blocksApproval === false on $2,500.49 sheet", c && c.blocksApproval === false, JSON.stringify(c?.items));
+  check("fresh: no 'nobody supplied that number' warning", !(c?.items || []).some((i: any) => i.tone === "wrong"), JSON.stringify(c?.items));
+  check("fresh: chatState.moneyBlocks false and Approve button enabled", p.sandbox.chatState.moneyBlocks === false && p.getEl("approveDraft").disabled === false);
+  check("server mentionsInventedAmount agrees FALSE on banner body + owner words", mentionsInventedAmount(DRAFT, p.sandbox.ownerWordsForCheck()) === false);
+  check("slot guard not loosened: bare Total $2,500.49 line without sheet rows still flags on server", mentionsInventedAmount("Total $2,500.49", PROMPT) === true);
+}
+
+// ── 2. Reload path: fresh page instance + transcript + bzApplyMoneyCheck ──────
+{
+  const reloaded = makePage();
+  // Exactly how talk.html restores transcript rows and repaints a reopened job's banner.
+  const transcriptMsgs = [{ role: "user", content: PROMPT }, { role: "assistant", content: REPLY_LEAD }];
+  reloaded.sandbox.chatState.messages = transcriptMsgs.map((m) => ({ role: m.role, content: m.content }));
+  reloaded.sandbox.bzApplyMoneyCheck = undefined;
+  // bzApplyMoneyCheck lives on window inside sandbox
+  (reloaded.sandbox as any).window.bzApplyMoneyCheck(null, {}, DRAFT);
+  const c = reloaded.sandbox.currentMoneyCheck();
+  check("reload: bzApplyMoneyCheck leaves blocksApproval === false on saved $2,500.49 sheet", c && c.blocksApproval === false, JSON.stringify(c?.items));
+  check("reload: no money-wrong items and Approve enabled after reload", !(c?.items || []).some((i: any) => i.tone === "wrong") && reloaded.getEl("approveDraft").disabled === false);
+}
+
+// ── 3. Wrong totals still block (client AND server) ───────────────────────────
+for (const wrongTotal of ["$2,800.00", "$2,500.50", "$2,501.00", "$2,500.48"]) {
+  const bad = DRAFT.replace("$2,500.49", wrongTotal);
+  const p = makePage();
+  p.sandbox.chatState.messages = [{ role: "user", content: PROMPT }];
+  p.sandbox.openDraftReview(bad);
+  const c = p.sandbox.currentMoneyCheck();
+  check(`wrong total ${wrongTotal} STILL blocks approval`, c && c.blocksApproval === true, JSON.stringify(c?.items));
+  check(`server mentionsInventedAmount TRUE for wrong total ${wrongTotal}`, mentionsInventedAmount(bad, PROMPT) === true);
+}
+
+// ── 4. Invented extra row cannot hide inside a matching row sum ──────────────
+{
+  const withExtra = DRAFT.replace("| Total | | $2,500.49 |", "| 2026-11-14 | printer ink | $700.00 |\n| Total | | $3,200.49 |");
+  const p = makePage();
+  p.sandbox.chatState.messages = [{ role: "user", content: PROMPT }];
+  p.sandbox.openDraftReview(withExtra);
+  const c = p.sandbox.currentMoneyCheck();
+  const wrongTxt = (c?.items || []).filter((i: any) => i.tone === "wrong").map((i: any) => i.text).join(" ");
+  check("invented $700 row STILL blocks and is named", c?.blocksApproval === true && wrongTxt.includes("$700.00"), wrongTxt);
+  check("invented $700 row also warns on server", mentionsInventedAmount(withExtra, PROMPT) === true);
+
+  const unstated1241 = DRAFT.replace("$1,240.00", "$1,241.00").replace("$2,500.49", "$2,501.49");
+  const p2 = makePage();
+  p2.sandbox.chatState.messages = [{ role: "user", content: PROMPT }];
+  p2.sandbox.openDraftReview(unstated1241);
+  check("unstated row $1,241.00 STILL blocks", p2.sandbox.currentMoneyCheck()?.blocksApproval === true);
+}
+
+// ── 5. Regression guards: assistant-only $380 blocks, owner $380 passes ───────
+{
+  const p = makePage();
+  p.sandbox.chatState.messages = [
+    { role: "user", content: "Write a reminder for the invoice." },
+    { role: "assistant", content: "Amount is $380.00." },
+  ];
+  p.sandbox.openDraftReview("Please pay $380.00.");
+  check("assistant-only $380 STILL blocks (#989)", p.sandbox.currentMoneyCheck()?.blocksApproval === true);
+  p.sandbox.chatState.messages.push({ role: "user", content: "It is $380." });
+  check("owner-stated $380 still accepted", p.sandbox.currentMoneyCheck()?.blocksApproval === false);
+}
+
+// ── 6. Unrelated money mentioned earlier in chat does not distort row sum ─────
+{
+  const p = makePage();
+  p.sandbox.chatState.messages = [
+    { role: "user", content: "Earlier I paid $50.00 for parking." },
+    { role: "user", content: PROMPT },
+  ];
+  p.sandbox.openDraftReview(DRAFT);
+  check("unrelated $50 owner mention does not break sheet row sum ($2,500.49 still accepted)", p.sandbox.currentMoneyCheck()?.blocksApproval === false);
+}
+
+// ── 7. Inline scripts parse & no browser TTS robot ────────────────────────────
+const inlineBlocks = [...talkSrc.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+check("all inline talk.html script blocks parse with new Function", inlineBlocks.every((b) => { try { new Function(b); return true; } catch { return false; } }), "syntax error in inline block");
+check("speechSynthesis never used in talk.html", (talkSrc.match(/speechSynthesis/g) || []).length === 0);
+
+// ── 8. #21120 item 2 (buzzygrok #1017): credit signs + duplicate rows ────────
+// The page check (money-check.js checkMoney through the talk.html harness) and
+// the server guard (mentionsInventedAmount) must agree on EVERY string below.
+
+const sheetRow = (date: string, item: string, amount: string) => `| ${date} | ${item} | ${amount} |`;
+function creditSheet(rows: string[], total: string): string {
+  return ["| Date | Item | Amount |", "| --- | --- | --- |", ...rows, `| Total | | ${total} |`].join("\n");
+}
+function pageCheck(ownerWords: string, draft: string) {
+  const p = makePage();
+  p.sandbox.chatState.messages = [{ role: "user", content: ownerWords }];
+  p.sandbox.openDraftReview(draft);
+  return p.sandbox.currentMoneyCheck();
+}
+const saysRowSum = (c: unknown) =>
+  ((c as any)?.items || []).some((i: any) => i.tone === "match" && /is their sum/i.test(i.text));
+
+// 8a. The exact #1017 repro: owner 'Purchase $42.15; refund -$12.50', rows
+// $42.15 / -$12.50. Wrong total $54.65 blocks; the correct $29.65 is allowed
+// and reported as the sum of the rows.
+{
+  const owner = "Purchase $42.15; refund -$12.50";
+  const rows = [sheetRow("2026-11-20", "purchase", "$42.15"), sheetRow("2026-11-21", "refund", "-$12.50")];
+  const wrong = creditSheet(rows, "$54.65");
+  const right = creditSheet(rows, "$29.65");
+  const cWrong = pageCheck(owner, wrong);
+  check("8a page: -$12.50 credit row with wrong Total $54.65 blocks", cWrong?.blocksApproval === true, JSON.stringify(cWrong?.items));
+  check("8a page: wrong $54.65 is NOT reported as the row sum", !saysRowSum(cWrong), JSON.stringify(cWrong?.items));
+  check("8a server: mentionsInventedAmount TRUE for wrong $54.65 credit sheet", mentionsInventedAmount(wrong, owner) === true);
+  const cRight = pageCheck(owner, right);
+  check("8a page: correct Total $29.65 on the credit sheet is allowed", cRight?.blocksApproval === false, JSON.stringify(cRight?.items));
+  check("8a page: $29.65 is reported as the computed row sum", saysRowSum(cRight), JSON.stringify(cRight?.items));
+  check("8a server: mentionsInventedAmount FALSE for correct $29.65 credit sheet", mentionsInventedAmount(right, owner) === false);
+}
+
+// 8b. Every credit sign form counts as -12.50 in BOTH layers: $-12.50, the
+// Unicode minus −$12.50 (U+2212) and the accounting paren ($12.50).
+for (const v of [
+  { label: "$-12.50", credit: "$-12.50" },
+  { label: "U+2212 minus $12.50", credit: "\u2212$12.50" },
+  { label: "($12.50)", credit: "($12.50)" },
+]) {
+  const owner = `Purchase $42.15; refund ${v.credit}`;
+  const rows = [sheetRow("2026-11-20", "purchase", "$42.15"), sheetRow("2026-11-21", "refund", v.credit)];
+  const right = creditSheet(rows, "$29.65");
+  const wrong = creditSheet(rows, "$54.65");
+  const cRight = pageCheck(owner, right);
+  const cWrong = pageCheck(owner, wrong);
+  check(`8b page: ${v.label} credit allows Total $29.65`, cRight?.blocksApproval === false, JSON.stringify(cRight?.items));
+  check(`8b server: ${v.label} credit $29.65 agrees FALSE`, mentionsInventedAmount(right, owner) === false);
+  check(`8b page: ${v.label} credit blocks wrong Total $54.65`, cWrong?.blocksApproval === true, JSON.stringify(cWrong?.items));
+  check(`8b server: ${v.label} credit $54.65 agrees TRUE`, mentionsInventedAmount(wrong, owner) === true);
+}
+
+// 8c. Duplicate-row abuse: ONE owner-stated $42.15 must not back TWO $42.15
+// rows summing to $84.30 — in either layer.
+{
+  const owner = "Paper $42.15";
+  const draft = creditSheet([sheetRow("2026-11-20", "paper", "$42.15"), sheetRow("2026-11-21", "paper", "$42.15")], "$84.30");
+  const c = pageCheck(owner, draft);
+  check("8c page: duplicated $42.15 rows with Total $84.30 block", c?.blocksApproval === true, JSON.stringify(c?.items));
+  check("8c page: $84.30 is NOT reported as the row sum", !saysRowSum(c), JSON.stringify(c?.items));
+  check("8c server: mentionsInventedAmount TRUE for duplicated-row $84.30", mentionsInventedAmount(draft, owner) === true);
+}
+
+// 8d. An owner table that states $42.15 TWICE still backs two $42.15 rows:
+// each computed row spends a DISTINCT owner-stated occurrence.
+{
+  const owner = "Paper $42.15; Card $42.15";
+  const draft = creditSheet([sheetRow("2026-11-20", "paper", "$42.15"), sheetRow("2026-11-21", "card", "$42.15")], "$84.30");
+  const c = pageCheck(owner, draft);
+  check("8d page: two owner-stated $42.15 rows with Total $84.30 allowed", c?.blocksApproval === false, JSON.stringify(c?.items));
+  check("8d server: mentionsInventedAmount FALSE for owner-table $84.30", mentionsInventedAmount(draft, owner) === false);
+}
+
+// 8e. An unclear sign approves NOTHING: a doubled sign or a word sign ("minus")
+// yields no computed total in either layer, so the total stays invented.
+{
+  const owner = "Purchase $42.15; refund --$12.50";
+  const draft = creditSheet([sheetRow("2026-11-20", "purchase", "$42.15"), sheetRow("2026-11-21", "refund", "--$12.50")], "$54.65");
+  const c = pageCheck(owner, draft);
+  check("8e page: unclear doubled sign (--$12.50) approves nothing; $54.65 blocks", c?.blocksApproval === true, JSON.stringify(c?.items));
+  check("8e server: unclear doubled sign agrees TRUE", mentionsInventedAmount(draft, owner) === true);
+
+  const ownerWord = "Purchase $42.15; refund minus $12.50";
+  const wordDraft = creditSheet([sheetRow("2026-11-20", "purchase", "$42.15"), sheetRow("2026-11-21", "refund", "-$12.50")], "$29.65");
+  const cWord = pageCheck(ownerWord, wordDraft);
+  check("8e page: word sign 'minus' in owner words approves nothing; even $29.65 blocks", cWord?.blocksApproval === true, JSON.stringify(cWord?.items));
+  check("8e server: word sign 'minus' in owner words agrees TRUE", mentionsInventedAmount(wordDraft, ownerWord) === true);
+}
+
+// 8f. #21140 item 2 (buzzygrok #1017): a hyphen LIST MARKER at the START of
+// a line ("- $42.15 paper") is a bullet, not a credit sign — the amount reads
+// positive and the computed total accepts. A detached minus AFTER an item
+// name ("paper - $42.15") is NOT a bullet: it stays ambiguous, approving
+// nothing. Both layers must agree on every string below.
+{
+  const bulletOwner = "- $42.15 paper\n- $10.00 courier";
+  const bulletDraft = "- $42.15 paper\n- $10.00 courier\nTotal: $52.15";
+  const cBoth = pageCheck(bulletOwner, bulletDraft);
+  check("8f page: owner bullets + draft bullets accept Total $52.15", cBoth?.blocksApproval === false, JSON.stringify(cBoth?.items));
+  check("8f page: bullet total is reported as the row sum", saysRowSum(cBoth), JSON.stringify(cBoth?.items));
+  check("8f server: owner bullets + draft bullets agree FALSE", mentionsInventedAmount(bulletDraft, bulletOwner) === false);
+
+  const plainOwner = "Paper $42.15\nCourier $10.00";
+  const cOwnerPlain = pageCheck(plainOwner, bulletDraft);
+  check("8f page: owner plain + draft bullets accept Total $52.15", cOwnerPlain?.blocksApproval === false, JSON.stringify(cOwnerPlain?.items));
+  check("8f server: owner plain + draft bullets agree FALSE", mentionsInventedAmount(bulletDraft, plainOwner) === false);
+
+  const plainDraft = "Paper $42.15\nCourier $10.00\nTotal: $52.15";
+  const cDraftPlain = pageCheck(bulletOwner, plainDraft);
+  check("8f page: owner bullets + draft plain accept Total $52.15", cDraftPlain?.blocksApproval === false, JSON.stringify(cDraftPlain?.items));
+  check("8f server: owner bullets + draft plain agree FALSE", mentionsInventedAmount(plainDraft, bulletOwner) === false);
+
+  // A wrong total on a bullet sheet still blocks in both layers.
+  const wrongBullet = bulletDraft.replace("$52.15", "$52.16");
+  check("8f page: bullet sheet wrong Total $52.16 still blocks", pageCheck(bulletOwner, wrongBullet)?.blocksApproval === true);
+  check("8f server: bullet sheet wrong $52.16 agrees TRUE", mentionsInventedAmount(wrongBullet, bulletOwner) === true);
+
+  // A detached minus AFTER an item name is not a bullet marker: it stays an
+  // unclear sign, so the sheet total is never computed and $29.65 blocks.
+  const detachedOwner = "purchase $42.15; refund paper - $12.50";
+  const detachedDraft = creditSheet([sheetRow("2026-11-20", "purchase", "$42.15"), sheetRow("2026-11-21", "refund", "-$12.50")], "$29.65");
+  check("8f page: detached minus after item name stays ambiguous; $29.65 blocks", pageCheck(detachedOwner, detachedDraft)?.blocksApproval === true);
+  check("8f server: detached minus after item name agrees TRUE", mentionsInventedAmount(detachedDraft, detachedOwner) === true);
+}
+
+console.log(failures ? `\nFAIL: ${failures} check(s) failed` : "\nall money-check sheet-total sweep checks passed");
+if (failures) process.exit(1);
