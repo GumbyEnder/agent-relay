@@ -458,5 +458,43 @@ for (const wrong of ["Total: $2,500.50", "Total: $2,499.99"]) {
   check("9f page: the meta sentence alone blocks nothing", bareMeta.blocksApproval === false, JSON.stringify(bareMeta.items));
 }
 
+// ── 10. #21194 item 3: charge-negation governance is CLAUSE-scoped ───────────
+// A negation exempts a charge mention only when it directly governs THAT
+// mention inside the SAME clause. Commas, semicolons and separate clauses stop
+// governance, "not only" is emphasis rather than a negation, and an adversative
+// resets it. The page check (money-check.js) and the server wrapper
+// (src/lib/buzzy/money.ts checkMoney, which VM-runs the same file) must agree.
+{
+  // 10a. Direct negations still exempt, in both layers.
+  for (const line of [
+    "No tax or category columns, since you didn't mention any.",
+    "No tax was added.",
+  ]) {
+    const draft = `Total: $2,500.49\n${line}`;
+    const c = pageCheck(PROSE_OWNER, draft);
+    check(`10a page: "${line}" does not trip the charge guard`, c?.blocksApproval === false && !(c?.items || []).some((i: any) => i.tone === "wrong"), JSON.stringify(c?.items));
+    check(`10a server checkMoney: "${line}" agrees FALSE`, checkMoney({ draft, facts: [], brief: [], kind: "", ownerWords: PROSE_OWNER }).blocksApproval === false);
+    check(`10a server mentionsInventedAmount: "${line}" agrees FALSE`, mentionsInventedAmount(draft, PROSE_OWNER) === false);
+  }
+
+  // 10b. A charge mention isolated by a comma/semicolon, or carried by a
+  // non-negation ("not only", "if no payment"), is UNGOVERNED: the guard must
+  // still warn and block, page AND server.
+  for (const line of [
+    "No tax, added late fee.",
+    "No tax; late fee applies.",
+    "Not only that, I added a surcharge.",
+    "If no payment, interest applies.",
+  ]) {
+    const draft = `Total: $2,500.49\n${line}`;
+    const c = pageCheck(PROSE_OWNER, draft);
+    const txt = (c?.items || []).filter((i: any) => i.tone === "wrong").map((i: any) => i.text).join(" ");
+    check(`10b page: "${line}" blocks with the charge warning`, c?.blocksApproval === true && /tax, penalty, or fee/i.test(txt), txt);
+    const s = checkMoney({ draft, facts: [], brief: [], kind: "", ownerWords: PROSE_OWNER });
+    const stxt = s.items.filter((i) => i.tone === "wrong").map((i) => i.text).join(" ");
+    check(`10b server checkMoney: "${line}" blocks with the charge warning`, s.blocksApproval === true && /tax, penalty, or fee/i.test(stxt), stxt);
+  }
+}
+
 console.log(failures ? `\nFAIL: ${failures} check(s) failed` : "\nall money-check sheet-total sweep checks passed");
 if (failures) process.exit(1);

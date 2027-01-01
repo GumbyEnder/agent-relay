@@ -29,32 +29,40 @@
     return /\b(?:but|however|yet|although|though|still|instead|rather|nevertheless|nonetheless|except|plus|alongside)\b/i;
   }
 
-  // Is the charge word ending at the text's end governed by a negation? The
-  // governing negation is the LAST one before it; it governs only while no
-  // adversative sits between it and the word, and only within 6 words (a
-  // sentence-start "No tax ..." governs; a stray "not" seven words back does
-  // not). Mirrors nothing on the server: the charge guard is page-only.
-  function chargeMentionNegated(text, matchIndex) {
-    var before = String(text).slice(0, matchIndex);
-    var sentStart = Math.max(
-      before.lastIndexOf("."),
-      before.lastIndexOf("!"),
-      before.lastIndexOf("?"),
-      before.lastIndexOf("\n")
-    );
-    var sentence = before.slice(sentStart + 1);
+  // #21194 item 3 (buzzygrok #1017): a charge mention is negated ONLY when a
+  // negation directly governs THAT mention within the SAME clause. Governance
+  // stops at commas, semicolons, colons, sentence end, newlines and dashes; an
+  // adversative ("but", "however", "yet") resets it; and "not only" is
+  // emphasis, not a negation. So "No tax was added." and "No tax or category
+  // columns..." are exempt, while "No tax, added late fee.", "No tax; late fee
+  // applies.", "Not only that, I added a surcharge." and "If no payment,
+  // interest applies." are NOT — the clause break isolates the charge from the
+  // negation. The server money.ts wrapper VM-runs this same file, so both
+  // layers share this rule.
+  function chargeMentionNegated(text, matchStart) {
+    var before = String(text).slice(0, matchStart);
+    var clauseStart = 0;
+    for (var i = 0; i < before.length; i++) {
+      if (",;:.!?\n\u2014\u2013".indexOf(before.charAt(i)) !== -1) clauseStart = i + 1;
+    }
+    var clause = before.slice(clauseStart);
     var negRe = new RegExp(chargeNegationRe().source, "gi");
     var last = null;
-    var m = negRe.exec(sentence);
+    var m = negRe.exec(clause);
     while (m) {
-      last = { end: m.index + m[0].length };
-      m = negRe.exec(sentence);
+      last = { end: m.index + m[0].length, word: m[0] };
+      m = negRe.exec(clause);
     }
     if (!last) return false;
-    var between = sentence.slice(last.end);
+    var between = clause.slice(last.end);
+    // "not only ..." emphasizes; it does not deny the charge.
+    if (/^not$/i.test(last.word) && /^\s*only\b/i.test(between)) return false;
     if (chargeAdversativeRe().test(between)) return false;
+    // The negation must sit close to the charge word: a short run of
+    // modifiers ("no ... tax", "no interest or penalties") governs; a longer
+    // run inside one clause does not.
     var words = between.trim().split(/\s+/).filter(function (w) { return w; });
-    return words.length <= 6;
+    return words.length <= 3;
   }
 
   // True when the text carries at least one charge mention a negation does
@@ -64,7 +72,7 @@
     var src = String(text || "");
     var m = re.exec(src);
     while (m) {
-      if (!chargeMentionNegated(src, m.index + m[0].length)) return true;
+      if (!chargeMentionNegated(src, m.index)) return true;
       m = re.exec(src);
     }
     return false;
