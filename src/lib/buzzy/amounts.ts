@@ -131,7 +131,37 @@ function computedOwnerRowTotalCents(draft: string, ownerText: string): number | 
     sum += Math.round(Number(scan.values[scan.values.length - 1]) * 100);
     count++;
   }
-  return count >= 2 ? sum : 0;
+  if (count >= 2) return sum;
+  // #21180 item 1 (buzzygrok) — exact mirror of money-check.js: a PROSE-ONLY
+  // total. The draft names a total but carries no row lines of its own, so
+  // the draft-row sum above stays 0 and the stated total reads as invented
+  // even when it is the exact sum of the owner's own rows. Vouch it with the
+  // OWNER's rows instead: the same row logic applied to the owner's words — a
+  // newline OR a semicolon separates rows, each owner row spends a DISTINCT
+  // owner-stated occurrence, total-cue lines and unclear signs are excluded
+  // exactly as in the draft rows. Arithmetic on the owner's numbers, never a
+  // blanket allow for any figure.
+  const oRemaining = new Map<string, number>();
+  for (const value of owner.values) oRemaining.set(value, (oRemaining.get(value) ?? 0) + 1);
+  let oSum = 0;
+  let oCount = 0;
+  for (const oLine of ownerText.split(/[\n;]+/)) {
+    if (!oLine.trim() || /\btotals?\b/i.test(oLine)) continue;
+    const oScan = scanSignedMoney(oLine);
+    if (oScan.ambiguous) return null;
+    if (!oScan.values.length) continue;
+    const oNeed = new Map<string, number>();
+    for (const value of oScan.values) oNeed.set(value, (oNeed.get(value) ?? 0) + 1);
+    let oBacked = true;
+    for (const [value, n] of oNeed) {
+      if ((oRemaining.get(value) ?? 0) < n) { oBacked = false; break; }
+    }
+    if (!oBacked) continue;
+    for (const [value, n] of oNeed) oRemaining.set(value, (oRemaining.get(value) ?? 0) - n);
+    oSum += Math.round(Number(oScan.values[oScan.values.length - 1]) * 100);
+    oCount++;
+  }
+  return oCount >= 2 ? oSum : 0;
 }
 
 /**

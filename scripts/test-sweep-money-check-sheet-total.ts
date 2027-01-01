@@ -17,6 +17,7 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { mentionsInventedAmount, moneyTokenValues } from "../src/lib/buzzy/amounts";
+import { checkMoney } from "../src/lib/buzzy/money";
 
 let failures = 0;
 function check(name: string, cond: unknown, detail = "") {
@@ -157,7 +158,12 @@ check("bare integers without decimals still not money", moneyTokenValues("invoic
   check("fresh: no 'nobody supplied that number' warning", !(c?.items || []).some((i: any) => i.tone === "wrong"), JSON.stringify(c?.items));
   check("fresh: chatState.moneyBlocks false and Approve button enabled", p.sandbox.chatState.moneyBlocks === false && p.getEl("approveDraft").disabled === false);
   check("server mentionsInventedAmount agrees FALSE on banner body + owner words", mentionsInventedAmount(DRAFT, p.sandbox.ownerWordsForCheck()) === false);
-  check("slot guard not loosened: bare Total $2,500.49 line without sheet rows still flags on server", mentionsInventedAmount("Total $2,500.49", PROMPT) === true);
+  // #21180 item 1: the prose-only total is no longer the pin — the exact sum
+  // of the owner's own rows is vouched on the server too. The slot guard
+  // stays tight for BARE amounts with no total cue (slot values are amounts,
+  // never sentences): a bare $2,500.49 with no cue still flags.
+  check("slot guard not loosened: bare $2,500.49 amount with no total cue still flags on server", mentionsInventedAmount("$2,500.49", PROMPT) === true);
+  check("#21180: prose Total $2,500.49 (exact owner row sum) no longer flags on server", mentionsInventedAmount("Total: $2,500.49", PROMPT) === false);
 }
 
 // ── 2. Reload path: fresh page instance + transcript + bzApplyMoneyCheck ──────
@@ -357,6 +363,99 @@ for (const v of [
   const detachedDraft = creditSheet([sheetRow("2026-11-20", "purchase", "$42.15"), sheetRow("2026-11-21", "refund", "-$12.50")], "$29.65");
   check("8f page: detached minus after item name stays ambiguous; $29.65 blocks", pageCheck(detachedOwner, detachedDraft)?.blocksApproval === true);
   check("8f server: detached minus after item name agrees TRUE", mentionsInventedAmount(detachedDraft, detachedOwner) === true);
+}
+
+// ── 9. #21180 item 1: prose-only totals + negated tax meta sentences ────────
+// The live repro: the owner's bullets state three rows; the reply states the
+// total in PROSE with no table of its own. Both layers must accept the exact
+// sum, keep blocking wrong totals and sign errors, and stay quiet on "No tax
+// or category columns, since you didn't mention any." — a meta sentence about
+// the ABSENCE of a charge, not a charge the draft adds.
+
+const PROSE_OWNER = [
+  "Put these into a clean data sheet I can send, with a total row, and state the total in your reply:",
+  "- 2026-11-03, printer paper, 1240.00",
+  "- 2026-11-07, courier, 860.50",
+  "- 2026-11-12, envelopes, 399.99",
+].join("\n");
+const PROSE_OWNER_NO_DASH = PROSE_OWNER.replace(/^- /gm, "");
+const META = "No tax or category columns, since you didn't mention any.";
+
+// 9a. The exact prose totals, with and without the meta sentence, in BOTH
+// layers — and the no-dash variant of the owner input behaves the same.
+for (const owner of [PROSE_OWNER, PROSE_OWNER_NO_DASH]) {
+  const totals = [
+    "Total: $2,500.49",
+    "Total: **$2,500.49**",
+    "Total: **$2,500.49** (verified by calculator: 1,240.00 + 860.50 + 399.99).",
+  ];
+  for (const total of totals) {
+    const draft = `${total}\n\n${META}`;
+    const c = pageCheck(owner, draft);
+    check(`9a page: prose total ${JSON.stringify(total)} accepted`, c?.blocksApproval === false, JSON.stringify(c?.items));
+    check(`9a page: prose total carries no wrong item at all`, !(c?.items || []).some((i: any) => i.tone === "wrong"), JSON.stringify(c?.items));
+    check(`9a server: prose total ${JSON.stringify(total)} agrees FALSE`, mentionsInventedAmount(draft, owner) === false);
+  }
+}
+
+// 9b. Wrong prose totals still block in both layers.
+for (const wrong of ["Total: $2,500.50", "Total: $2,499.99"]) {
+  const draft = `${wrong}\n\n${META}`;
+  check(`9b page: wrong prose total ${wrong} blocks`, pageCheck(PROSE_OWNER, draft)?.blocksApproval === true);
+  check(`9b server: wrong prose total ${wrong} agrees TRUE`, mentionsInventedAmount(draft, PROSE_OWNER) === true);
+}
+
+// 9c. Refund sign errors in prose form: the owner's signed rows sum with the
+// credit, so $29.65 is vouched and the positive-vs-negative error $54.65 is
+// not. (8a–8f pin the table form; this pins the prose form of the same math.)
+{
+  const owner = "Purchase $42.15; refund -$12.50";
+  const cRight = pageCheck(owner, `Total: $29.65\n\n${META}`);
+  check("9c page: prose Total $29.65 (signed owner-row sum) accepted", cRight?.blocksApproval === false, JSON.stringify(cRight?.items));
+  check("9c server: prose $29.65 agrees FALSE", mentionsInventedAmount(`Total: $29.65\n\n${META}`, owner) === false);
+  const cWrong = pageCheck(owner, `Total: $54.65\n\n${META}`);
+  check("9c page: prose sign error Total $54.65 blocks", cWrong?.blocksApproval === true, JSON.stringify(cWrong?.items));
+  check("9c server: prose $54.65 agrees TRUE", mentionsInventedAmount(`Total: $54.65\n\n${META}`, owner) === true);
+}
+
+// 9d. Duplicate rows in prose form: ONE owner-stated $42.15 backs ONE row,
+// so the duplicated-total $84.30 is not vouched; two owner-stated $42.15 are.
+{
+  const cDup = pageCheck("Paper $42.15", `Total: $84.30\n\n${META}`);
+  check("9d page: duplicated-row prose Total $84.30 blocks", cDup?.blocksApproval === true, JSON.stringify(cDup?.items));
+  check("9d server: duplicated-row $84.30 agrees TRUE", mentionsInventedAmount(`Total: $84.30\n\n${META}`, "Paper $42.15") === true);
+  const cTwo = pageCheck("Paper $42.15\nCard $42.15", `Total: $84.30\n\n${META}`);
+  check("9d page: two owner-stated $42.15 rows accept prose Total $84.30", cTwo?.blocksApproval === false, JSON.stringify(cTwo?.items));
+  check("9d server: two-stated-rows $84.30 agrees FALSE", mentionsInventedAmount(`Total: $84.30\n\n${META}`, "Paper $42.15\nCard $42.15") === false);
+}
+
+// 9e. Real invented tax/fee claims STILL block and are still named — the
+// negation escape is for meta sentences only, and an adversative ("but")
+// after the negation resets its governance.
+{
+  const realTax = pageCheck(PROSE_OWNER, `Total: $2,500.49\n\n${META}\nTax: $50.00`);
+  const taxTxt = (realTax?.items || []).filter((i: any) => i.tone === "wrong").map((i: any) => i.text).join(" ");
+  check("9e page: real Tax: $50.00 line still triggers the charge warning", realTax?.blocksApproval === true && /tax, penalty, or fee/i.test(taxTxt), taxTxt);
+  check("9e server: real $50.00 tax still agrees TRUE", mentionsInventedAmount(`Total: $2,500.49\n\n${META}\nTax: $50.00`, PROSE_OWNER) === true);
+
+  const realFee = pageCheck(PROSE_OWNER, `Total: $2,500.49\n\n${META}\nLate fee: $25.00`);
+  const feeTxt = (realFee?.items || []).filter((i: any) => i.tone === "wrong").map((i: any) => i.text).join(" ");
+  check("9e page: real Late fee: $25.00 line still triggers the charge warning", realFee?.blocksApproval === true && /tax, penalty, or fee/i.test(feeTxt), feeTxt);
+
+  const butFee = pageCheck(PROSE_OWNER, `Total: $2,500.49\n\nNo tax was added, but a late fee of $25.00 applies.`);
+  const butTxt = (butFee?.items || []).filter((i: any) => i.tone === "wrong").map((i: any) => i.text).join(" ");
+  check("9e page: negation + adversative 'but late fee' still blocks", butFee?.blocksApproval === true && /tax, penalty, or fee/i.test(butTxt), butTxt);
+}
+
+// 9f. Honest negations alone do NOT trip the charge guard (no amounts, no
+// block): the meta sentence, "No tax was added", "No tax included".
+{
+  const metaOnly = pageCheck(PROSE_OWNER, `Total: $2,500.49\n\nNo tax was added.`);
+  check("9f page: 'No tax was added' does not trip the charge guard", metaOnly?.blocksApproval === false, JSON.stringify(metaOnly?.items));
+  const inclOnly = pageCheck(PROSE_OWNER, `Total: $2,500.49\n\nNo tax included.`);
+  check("9f page: 'No tax included' does not trip the charge guard", inclOnly?.blocksApproval === false, JSON.stringify(inclOnly?.items));
+  const bareMeta = checkMoney({ draft: META, facts: [], brief: [], kind: "", ownerWords: PROSE_OWNER });
+  check("9f page: the meta sentence alone blocks nothing", bareMeta.blocksApproval === false, JSON.stringify(bareMeta.items));
 }
 
 console.log(failures ? `\nFAIL: ${failures} check(s) failed` : "\nall money-check sheet-total sweep checks passed");

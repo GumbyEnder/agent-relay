@@ -17,6 +17,59 @@
     return /(?:sales\s+tax|\btax\b|penalt(?:y|ies)|late\s+fee|\binterest\b|surcharge|finance\s+charge)/i;
   }
 
+  // #21180 item 1 (buzzygrok): a NEGATION cue that can govern a charge word.
+  function chargeNegationRe() {
+    return /\b(?:no|not|none|nor|neither|never|without|zero|didn'?t|did\s+not|doesn'?t|does\s+not|wasn'?t|weren'?t|isn'?t|aren'?t|hasn'?t|haven'?t|had\s+not)\b/i;
+  }
+
+  // An ADVERSATIVE resets a negation's governance: after "but", the next
+  // charge word is a new claim, not part of the denial ("No tax was added,
+  // but a $12.00 late fee applies." still blocks on the late fee).
+  function chargeAdversativeRe() {
+    return /\b(?:but|however|yet|although|though|still|instead|rather|nevertheless|nonetheless|except|plus|alongside)\b/i;
+  }
+
+  // Is the charge word ending at the text's end governed by a negation? The
+  // governing negation is the LAST one before it; it governs only while no
+  // adversative sits between it and the word, and only within 6 words (a
+  // sentence-start "No tax ..." governs; a stray "not" seven words back does
+  // not). Mirrors nothing on the server: the charge guard is page-only.
+  function chargeMentionNegated(text, matchIndex) {
+    var before = String(text).slice(0, matchIndex);
+    var sentStart = Math.max(
+      before.lastIndexOf("."),
+      before.lastIndexOf("!"),
+      before.lastIndexOf("?"),
+      before.lastIndexOf("\n")
+    );
+    var sentence = before.slice(sentStart + 1);
+    var negRe = new RegExp(chargeNegationRe().source, "gi");
+    var last = null;
+    var m = negRe.exec(sentence);
+    while (m) {
+      last = { end: m.index + m[0].length };
+      m = negRe.exec(sentence);
+    }
+    if (!last) return false;
+    var between = sentence.slice(last.end);
+    if (chargeAdversativeRe().test(between)) return false;
+    var words = between.trim().split(/\s+/).filter(function (w) { return w; });
+    return words.length <= 6;
+  }
+
+  // True when the text carries at least one charge mention a negation does
+  // NOT govern — the only kind the invented-charge guard may block on.
+  function hasUngovernedChargeMention(text) {
+    var re = new RegExp(chargeRe().source, "gi");
+    var src = String(text || "");
+    var m = re.exec(src);
+    while (m) {
+      if (!chargeMentionNegated(src, m.index + m[0].length)) return true;
+      m = re.exec(src);
+    }
+    return false;
+  }
+
   function moneyNumber(token) {
     var n = Number(String(token).replace(/[$,\s]/g, ""));
     return Number.isFinite(n) ? n.toFixed(2) : "";
@@ -173,7 +226,46 @@
       sum += Math.round(Number(scan.values[scan.values.length - 1]) * 100);
       count++;
     }
-    return count >= 2 ? sum : 0;
+    if (count >= 2) return sum;
+    // #21180 item 1 (buzzygrok): a PROSE-ONLY total. The draft names a total
+    // but carries no row lines of its own, so the draft-row sum above stays 0
+    // and the stated total reads as invented even when it is the exact sum of
+    // the owner's own rows ("Total: $2,500.49" over three owner bullets).
+    // Vouch it with the OWNER's rows instead: the same row logic applied to
+    // the owner's words — a newline OR a semicolon separates rows, each owner
+    // row spends a DISTINCT owner-stated occurrence, total-cue lines and
+    // unclear signs are excluded exactly as in the draft rows. Arithmetic on
+    // the owner's numbers, never a blanket allow for any figure.
+    var oRemaining = {};
+    for (i = 0; i < owner.values.length; i++) {
+      oRemaining[owner.values[i]] = (oRemaining[owner.values[i]] || 0) + 1;
+    }
+    var ownerLines = String(ownerWords).split(/[\n;]+/);
+    var oSum = 0;
+    var oCount = 0;
+    for (var ol = 0; ol < ownerLines.length; ol++) {
+      var oLine = ownerLines[ol];
+      if (!oLine.trim()) continue;
+      if (/\btotals?\b/i.test(oLine)) continue;
+      var oScan = scanSignedMoney(oLine);
+      if (oScan.ambiguous) return null;
+      if (!oScan.values.length) continue;
+      var oNeed = {};
+      for (i = 0; i < oScan.values.length; i++) {
+        oNeed[oScan.values[i]] = (oNeed[oScan.values[i]] || 0) + 1;
+      }
+      var oBacked = true;
+      for (i = 0; i < oScan.values.length; i++) {
+        if ((oRemaining[oScan.values[i]] || 0) < oNeed[oScan.values[i]]) { oBacked = false; break; }
+      }
+      if (!oBacked) continue;
+      for (i = 0; i < oScan.values.length; i++) {
+        oRemaining[oScan.values[i]] -= 1;
+      }
+      oSum += Math.round(Number(oScan.values[oScan.values.length - 1]) * 100);
+      oCount++;
+    }
+    return oCount >= 2 ? oSum : 0;
   }
 
   function displayMoney(num) {
@@ -468,6 +560,13 @@
       }
       if (chargeRe().test(paperText.join("\n"))) return;
       if (chargeRe().test(briefInfo.lines.join("\n"))) return;
+      // #21180 item 1: a charge word inside a NEGATED or meta sentence ("No
+      // tax or category columns, since you didn't mention any.", "No tax was
+      // added") describes the ABSENCE of a charge — it is not a charge the
+      // draft adds and must not block. A real line item or claim ("Tax:
+      // $50.00", "Late fee: $25", "plus tax") is still caught, and an
+      // adversative after the negation resets its governance.
+      if (!hasUngovernedChargeMention(draft)) return;
       items.push({
         tone: "wrong",
         text: "No tax, penalty, or fee was on the " + noun + ", so none was written. Approval stays closed while this draft adds one.",
