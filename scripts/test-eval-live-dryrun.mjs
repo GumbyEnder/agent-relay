@@ -10,7 +10,7 @@
 //      selection, sessions, turns, judging, gate, history write, summary —
 //      against the in-process mock transport:
 //        - the nightly set (evals/nightly.json) passes 100% by construction;
-//        - the whole 13-case directory passes too;
+//        - the whole 17-case directory passes too;
 //        - --dry-run-fail <id> makes exactly that case fail and the gate HOLD
 //          the deploy (exit 2) with the case named in the reasons;
 //        - the run document is marked dryRun:true and lands OUTSIDE
@@ -142,8 +142,8 @@ const full = await run(RUNNER, [
   ".data/eval-dryrun-test/full.json",
 ]);
 const fullDoc = parseDoc(full.stdout);
-check("the whole 13-case directory dry-runs clean", full.code === 0 && fullDoc?.cases?.length === 13, `exit ${full.code}`);
-check("13/13 cases pass", (fullDoc?.cases ?? []).every((c) => c.rate === 1));
+check("the whole 17-case directory dry-runs clean", full.code === 0 && fullDoc?.cases?.length === 17, `exit ${full.code}`);
+check("17/17 cases pass", (fullDoc?.cases ?? []).length === 17 && (fullDoc?.cases ?? []).every((c) => c.rate === 1));
 
 const failed = await run(RUNNER, [
   "--dry-run",
