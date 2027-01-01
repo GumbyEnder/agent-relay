@@ -886,7 +886,7 @@ export function runBookkeepingReconcilePass(input: ReconcilePassInput): Reconcil
     // from before the last full-worksheet boundary are NOT replayed: they
     // belonged to an earlier worksheet.
     const replayed = replayOwnerConfirmations(base, scopedHistory);
-    let current = replayed.result;
+    const current = replayed.result;
     const confirmedNotes: string[] = replayed.notes;
     const idx = current.duplicateCandidates.findIndex(
       (c) =>
