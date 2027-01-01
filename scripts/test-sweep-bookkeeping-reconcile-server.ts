@@ -448,6 +448,56 @@ console.log("\n(h) #21194 item 2 — allowlist confirmations, worksheet isolatio
   check(externalAttempts.length === 0, "still zero external network attempts after the confirmed-replay turns");
 }
 
+// ── (i) REVIEWER #21212 ITEM 2 — a NEW full worksheet never replays the
+//        prior worksheet's confirmations; only DIRECT affirmatives confirm,
+//        through the real turn + real session history ────────────────────────
+console.log("\n(i) #21212 item 2 — new-worksheet boundary, no confirmation replay, direct affirmatives only (server)");
+{
+  // Defect A — through chatLoop with real session history: the NEW December
+  // worksheet holds the reused R1/R2/S1 group for fresh confirmation; the
+  // November worksheet's confirmation must NOT be replayed into it, and a
+  // confirmation given AFTER the new worksheet still applies on a later
+  // one-sided follow-up.
+  const userId = "u_bkr_i1";
+  const WS_NOV =
+    "use the bookkeeping-prep recipe: Receipts: R1 Nov 2 paper $25.00; R2 Nov 3 pen $25.00. " +
+    "Statement: S1 Nov 2 paper $25.00.";
+  const t1 = await server.chatLoop({ userId, jobId: null, sessionId: null, message: WS_NOV });
+  const sess = String((t1 as any).sessionId ?? "");
+  check(String((t1 as any).reply ?? "").includes(HELD_CHECK_MARKER), "#21212 fixture: the November worksheet holds the group");
+  const c1 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "confirm R1 S1" });
+  check(String((c1 as any).reply ?? "").includes("Confirmed by the owner: R1 ↔ S1"), "#21212 fixture: the November confirmation lands");
+  const WS_DEC =
+    "Use bookkeeping-prep. Start a new reconciliation for December. " +
+    "Receipts: R1 Dec 2 paper $25.00; R2 Dec 3 pen $25.00. Statement: S1 Dec 2 paper $25.00.";
+  const t2 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: WS_DEC });
+  const r2 = String((t2 as any).reply ?? "");
+  check(r2.includes(HELD_CHECK_MARKER), "#21212 defect A: the NEW December worksheet HOLDS the reused group for fresh confirmation");
+  check(!r2.includes("Confirmed by the owner"), `#21212 defect A: the November confirmation is NOT replayed into the new full worksheet (got ${JSON.stringify(r2.slice(0, 160))})`);
+  const c2 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "confirm R1 S1" });
+  check(String((c2 as any).reply ?? "").includes("Confirmed by the owner: R1 ↔ S1"), "#21212: the confirmation AFTER the new worksheet lands within it");
+  const t3 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "Statement: S3 bank fee $8.75" });
+  const r3 = String((t3 as any).reply ?? "");
+  check(r3.includes("Confirmed by the owner: R1 ↔ S1") && r3.includes("$8.75"), `#21212: the one-sided follow-up on the NEW worksheet keeps the post-boundary confirmation confirmed (got ${JSON.stringify(r3.slice(0, 160))})`);
+  check(externalAttempts.length === 0, "still zero external network attempts after the #21212 defect-A turns");
+}
+{
+  // Defect B — conditional/future statements never confirm through the real
+  // turn, while the direct present-tense "I confirm" still does.
+  const userId = "u_bkr_i2";
+  const t1 = await server.chatLoop({ userId, jobId: null, sessionId: null, message: REPRO1 });
+  const sess = String((t1 as any).sessionId ?? "");
+  for (const msg of ["I would confirm R2 S2", "I'd match R2 with S2", "I will confirm R2 S2", "I could confirm R2 S2"]) {
+    const r = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: msg });
+    const rr = String((r as any).reply ?? "");
+    check(!rr.includes("Confirmed by the owner"), `#21212 defect B: "${msg}" is never answered with "Confirmed by the owner"`);
+    check(!rr.includes("R2 ↔ S2"), `#21212 defect B: "${msg}" never pairs R2 with S2`);
+  }
+  const aff = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "I confirm R2 S2" });
+  check(String((aff as any).reply ?? "").includes("Confirmed by the owner: R2 ↔ S2"), `#21212 defect B: the direct present-tense "I confirm R2 S2" STILL confirms`);
+  check(externalAttempts.length === 0, "still zero external network attempts after the #21212 defect-B turns");
+}
+
 check(externalAttempts.length === 0, `FINAL: zero external (non-127.0.0.1) network attempts across all turns (got ${JSON.stringify(externalAttempts)})`);
 gateway.close();
 console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);

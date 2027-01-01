@@ -351,6 +351,14 @@ const RECIPE_NAMED_RE = /bookkeeping[\s-]?prep/i;
 const WORKSHEET_ASK_RE = /\b(?:draft|prepare|build|make|create)\b[^.!?]{0,160}\bworksheet\b/i;
 const MATCH_ASK_RE = /\bmatch(?:ing|ed)?\b[^.!?]{0,200}\breceipts?\b[^.!?]{0,200}\b(?:bank\s+)?statements?\b/i;
 const RECONCILE_ASK_RE = /\breconcil\w*\b[^.!?]{0,200}\b(?:receipts?|statements?)\b/i;
+/**
+ * #21212 item 2 defect A: an explicit NEW worksheet/reconciliation start —
+ * "Start a new reconciliation for December.", "new worksheet", "start over"
+ * — opens a fresh boundary even when the recipe is not named. A one-sided
+ * follow-up ("Statement: S3 bank fee $8.75") never matches, so it still
+ * combines with the earlier worksheet.
+ */
+const NEW_WORKSHEET_ASK_RE = /\b(?:new|fresh|another|start\s+over|restart|re-?start|begin)\b[^.!?]{0,80}\b(?:reconciliation|worksheet|bookkeeping|matching|match)\b/i;
 const SECTION_HEADER_RE = /\b(?:receipts?|statements?)\s*:/i;
 const CONFIRM_VERB_RE = /\b(?:confirm|confirmed|match|matched|pair|paired|accept|accepted|approve|approved|yes)\b/i;
 /**
@@ -409,9 +417,14 @@ function normalizeApostrophes(text: string): string {
  * contain confirmation words. Hesitation, refusal and description ("Wait
  * before you confirm R1 S1", "I refuse to confirm R1 S1", "I'm not sure
  * whether to match R1 with S1", "R1 and S1 don't match") fail closed.
+ * #21212 item 2 defect B: the optional conditional/future prefixes are gone —
+ * "I would confirm R1 S1", "I'd match R1 S1", "I'll confirm R1 S1", "I will
+ * confirm R1 S1", "I could confirm R1 S1" are NOT affirmations and fail
+ * closed; only the direct present-tense form (optionally "I confirm ...")
+ * passes.
  */
 const AFFIRMATIVE_FORM_RE = new RegExp(
-  String.raw`^\s*(?:(?:yes|yeah|yep|yup|ok|okay|please|sure)\b[\s,!]+)*(?:(?:i|i'll|i'd)\s+)?(?:(?:would|will)\s+)?(?:confirm|confirmed|match|matched|pair|paired)\b[\s,!]+(?:with|and|to)?[\s,!]*([RS]\d+)\b[\s,!]+(?:(?:with|and|to)\s+)?([RS]\d+)\b(?:\s+(?:thanks|thank you|please))?(?:\s*[.!?]+\s*)*$`,
+  String.raw`^\s*(?:(?:yes|yeah|yep|yup|ok|okay|please|sure)\b[\s,!]+)*(?:(?:i)\s+)?(?:confirm|confirmed|match|matched|pair|paired)\b[\s,!]+(?:with|and|to)?[\s,!]*([RS]\d+)\b[\s,!]+(?:(?:with|and|to)\s+)?([RS]\d+)\b(?:\s+(?:thanks|thank you|please))?(?:\s*[.!?]+\s*)*$`,
   "i",
 );
 
@@ -716,35 +729,43 @@ function renderMatchFailure(err: unknown): string {
 // ── current-worksheet scoping (#21194 item 2, defect 2) ─────────────────────
 
 /**
- * The index of the MOST RECENT owner history turn that supplies a FRESH FULL
- * worksheet — a worksheet/matching/reconcile/recipe ask WITH its own entry
- * content, or a message carrying BOTH sides of entries (a fresh worksheet
- * never mixes with an earlier one). Returns -1 when no such turn exists.
- *
- * Everything from that boundary onward (plus the current message) is the
- * CURRENT worksheet: only those turns may supply entries, prior
- * confirmations and state. Confirmations and entries from BEFORE the boundary
- * belong to an earlier worksheet and are never pulled into the current one —
- * a second full worksheet reusing refs R1/R2/S1 must not resurrect R9 from
- * the first worksheet's unmatched receipts, and a confirmation given under
- * the first worksheet must not carry into the second.
- *
- * A ONE-SIDED follow-up ("Statement: S1 Paper $42.15" with no worksheet ask
- * and no full receipt+statement batch) is NOT a boundary — it must still
- * combine with the earlier worksheet.
+ * #21212 item 2 defect A: TRUE when `text` opens a NEW FULL worksheet —
+ * R#/S# entries AND a worksheet/matching/reconcile/recipe ask, an explicit
+ * new-reconciliation/new-worksheet start, or a batch carrying BOTH sides.
+ * The SAME predicate drives the history boundary and the current-message
+ * gate, so a new worksheet never mixes with — or inherits confirmations
+ * from — an earlier one. A ONE-SIDED follow-up ("Statement: S3 bank fee
+ * $8.75") is NOT a new worksheet: it must still combine with the earlier
+ * worksheet.
  */
+function fullWorksheetTurnStarts(text: string): boolean {
+  const t = String(text ?? "");
+  if (!RS_REF_RE.test(t)) return false;
+  const parse = parseReconcileEntries(t);
+  if (!parse.entries.length) return false;
+  const asked =
+    WORKSHEET_ASK_RE.test(t) ||
+    MATCH_ASK_RE.test(t) ||
+    RECONCILE_ASK_RE.test(t) ||
+    RECIPE_NAMED_RE.test(t) ||
+    NEW_WORKSHEET_ASK_RE.test(t);
+  const bothSides =
+    parse.entries.some((e) => e.side === "receipt") && parse.entries.some((e) => e.side === "statement");
+  return asked || bothSides;
+}
+
 function fullWorksheetBoundaryIndex(historyUserTexts: string[]): number {
+  // The index of the MOST RECENT owner history turn that supplies a FRESH
+  // FULL worksheet (see fullWorksheetTurnStarts). Returns -1 when no such
+  // turn exists. Everything from that boundary onward (plus the current
+  // message) is the CURRENT worksheet: only those turns may supply entries,
+  // prior confirmations and state — a second full worksheet reusing refs
+  // R1/R2/S1 must not resurrect R9 from the first worksheet, and a
+  // confirmation given under the first worksheet must not carry into the
+  // second (#21194 item 2 defect 2, #21212 item 2 defect A).
   let boundary = -1;
   historyUserTexts.forEach((t, i) => {
-    const text = String(t ?? "");
-    if (!RS_REF_RE.test(text)) return;
-    const parse = parseReconcileEntries(text);
-    if (!parse.entries.length) return;
-    const asked =
-      WORKSHEET_ASK_RE.test(text) || MATCH_ASK_RE.test(text) || RECONCILE_ASK_RE.test(text) || RECIPE_NAMED_RE.test(text);
-    const bothSides =
-      parse.entries.some((e) => e.side === "receipt") && parse.entries.some((e) => e.side === "statement");
-    if (asked || bothSides) boundary = i;
+    if (fullWorksheetTurnStarts(t)) boundary = i;
   });
   return boundary;
 }
@@ -930,10 +951,20 @@ export function runBookkeepingReconcilePass(input: ReconcilePassInput): Reconcil
   //    pair confirmed instead of re-holding it — each delta is applied over the
   //    accumulated confirmed state, latest-wins per R/S ref, affirmative-only.
   const scopedHistory = currentWorksheetHistory(s.historyUserTexts);
+  // #21212 item 2 defect A: when THIS message is itself a full-worksheet
+  // entry ask (a new worksheet/reconciliation start with its own entries, or
+  // a both-sides batch), the current worksheet starts HERE — no history turn
+  // belongs to it, so NO earlier confirmation may be replayed into it. Only
+  // confirmations stated AFTER this worksheet's boundary (on later
+  // non-worksheet turns) replay onto it.
+  const currentIsNewWorksheet = fullWorksheetTurnStarts(s.message);
+  const replayHistory = currentIsNewWorksheet ? [] : scopedHistory;
   const currentHasReceipts = s.parse.entries.some((e) => e.side === "receipt");
   const currentHasStatements = s.parse.entries.some((e) => e.side === "statement");
   const oneSided = currentHasReceipts !== currentHasStatements;
-  const collected = oneSided
+  // A NEW worksheet never mixes with the earlier one either: its entries are
+  // its own, so a one-sided new-worksheet ask combines with NOTHING earlier.
+  const collected = oneSided && !currentIsNewWorksheet
     ? collectEntryItems(scopedHistory, s.parse)
     : { entries: s.parse.entries, problems: s.parse.problems };
   if (collected.problems.length) {
@@ -952,8 +983,10 @@ export function runBookkeepingReconcilePass(input: ReconcilePassInput): Reconcil
   }
   // Replay the current worksheet's existing owner confirmations over the fresh
   // match (no-op when none were given). A confirmation whose pair is no longer
-  // held is skipped.
-  const replayed = replayOwnerConfirmations(result, scopedHistory);
+  // held is skipped. A NEW full worksheet replays NOTHING: its boundary is
+  // this very message, so earlier confirmations belonged to an earlier
+  // worksheet (#21212 item 2 defect A).
+  const replayed = replayOwnerConfirmations(result, replayHistory);
   result = replayed.result;
   const reply = renderReconciliation(result, replayed.notes.length ? { confirmedNote: `Confirmed by the owner: ${replayed.notes.join(", ")}.` } : undefined);
   return {

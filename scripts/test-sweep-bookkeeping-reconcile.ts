@@ -422,6 +422,10 @@ for (const msg of ["confirm R1 S1", "confirm R1 with S1", "confirmed R1 S1", "ye
     "Receipts: R1 Dec 5 hotel $120.00; R2 Dec 6 hotel $120.00. Statement: S1 Dec 5 hotel $120.00.";
   const w2 = runBookkeepingReconcilePass({ message: WS2, historyUserTexts: [WS1, "confirm R2 S1"], historyAssistantTexts: [w1.reply ?? "", c1.reply ?? ""] });
   check(w2.armed && w2.kind === "worksheet" && !(w2.reply ?? "").includes("$900.00") && !(w2.reply ?? "").includes("R9"), `#21194 defect 2: worksheet 2 shows ONLY December — R9/$900.00 never returns (got ${JSON.stringify((w2.reply ?? "").slice(0, 120))})`);
+  // #21212 item 2 boundary case: worksheet 2 is a NEW full worksheet — it
+  // holds its group FRESH; worksheet 1's confirmation must NOT be replayed
+  // into it ("Confirmed by the owner" must not appear on the new worksheet).
+  check((w2.reply ?? "").includes(HELD_HEADER_HOLDS) && !(w2.reply ?? "").includes("Confirmed by the owner"), `#21194 defect 2 (#21212 boundary): worksheet 2 holds the reused group fresh — worksheet 1's confirmation is not replayed into it (got ${JSON.stringify((w2.reply ?? "").slice(0, 160))})`);
   const c2 = runBookkeepingReconcilePass({ message: "confirm R1 S1", historyUserTexts: [WS1, "confirm R2 S1", WS2], historyAssistantTexts: [w1.reply ?? "", c1.reply ?? "", w2.reply ?? ""] });
   const reply = c2.reply ?? "";
   check(c2.armed && c2.kind === "confirmation", `#21194 defect 2: the confirmation after worksheet 2 runs the confirmation pass (got ${c2.armed}/${c2.kind})`);
@@ -442,6 +446,63 @@ for (const msg of ["confirm R1 S1", "confirm R1 with S1", "confirmed R1 S1", "ye
   check(reply.includes("R1 ↔ S1") && reply.includes("Confirmed by the owner: R1 ↔ S1"), `#21194 defect 3: the confirmed pair STAYS confirmed after adding S3 (got ${JSON.stringify(reply.slice(0, 160))})`);
   check(!reply.includes(HELD_HEADER_HOLDS), `#21194 defect 3: the pair is NOT shown as held again`);
   check(reply.includes("$8.75"), `#21194 defect 3: S3 $8.75 joins the worksheet`);
+}
+
+// ── 6d. REVIEWER #21212 ITEM 2 — a NEW full worksheet never replays the
+//        prior worksheet's confirmations; only DIRECT affirmative forms
+//        confirm (pure) ──────────────────────────────────────────────────────
+console.log("\nreviewer #21212 item 2 — new-worksheet boundary, no confirmation replay, direct affirmatives only (pure)");
+{
+  // Defect A — the entry pass must NOT replay a PRIOR worksheet's
+  // confirmation into a NEW full worksheet. The new worksheet holds the
+  // reused R1/R2/S1 group for fresh confirmation; a confirmation given
+  // AFTER the new worksheet still applies on later one-sided follow-ups.
+  const WS_NOV =
+    "use the bookkeeping-prep recipe: Receipts: R1 Nov 2 paper $25.00; R2 Nov 3 pen $25.00. " +
+    "Statement: S1 Nov 2 paper $25.00.";
+  const w1 = runBookkeepingReconcilePass({ message: WS_NOV });
+  check(w1.armed && w1.kind === "worksheet" && (w1.reply ?? "").includes(HELD_HEADER_HOLDS), `#21212 fixture: the November worksheet holds the R1/R2 vs S1 group`);
+  const c1 = runBookkeepingReconcilePass({ message: "confirm R1 S1", historyUserTexts: [WS_NOV], historyAssistantTexts: [w1.reply ?? ""] });
+  check((c1.reply ?? "").includes("Confirmed by the owner: R1 ↔ S1"), `#21212 fixture: the November confirmation lands`);
+  const WS_DEC =
+    "Use bookkeeping-prep. Start a new reconciliation for December. " +
+    "Receipts: R1 Dec 2 paper $25.00; R2 Dec 3 pen $25.00. Statement: S1 Dec 2 paper $25.00.";
+  const w2 = runBookkeepingReconcilePass({ message: WS_DEC, historyUserTexts: [WS_NOV, "confirm R1 S1"], historyAssistantTexts: [w1.reply ?? "", c1.reply ?? ""] });
+  const reply2 = w2.reply ?? "";
+  check(w2.armed && w2.kind === "worksheet", `#21212 defect A: the new December worksheet arms as a worksheet (got ${w2.armed}/${w2.kind})`);
+  check(reply2.includes(HELD_HEADER_HOLDS), `#21212 defect A: the NEW worksheet HOLDS the reused group for fresh confirmation`);
+  check(!reply2.includes("Confirmed by the owner"), `#21212 defect A: the prior worksheet's confirmation is NOT replayed into the new full worksheet (got ${JSON.stringify(reply2.slice(0, 160))})`);
+  const c2 = runBookkeepingReconcilePass({ message: "confirm R1 S1", historyUserTexts: [WS_NOV, "confirm R1 S1", WS_DEC], historyAssistantTexts: [w1.reply ?? "", c1.reply ?? "", w2.reply ?? ""] });
+  check((c2.reply ?? "").includes("Confirmed by the owner: R1 ↔ S1"), `#21212: the confirmation AFTER the new worksheet lands within it`);
+  const w3 = runBookkeepingReconcilePass({ message: "Statement: S3 bank fee $8.75", historyUserTexts: [WS_NOV, "confirm R1 S1", WS_DEC, "confirm R1 S1"], historyAssistantTexts: [w1.reply ?? "", c1.reply ?? "", w2.reply ?? "", c2.reply ?? ""] });
+  const reply3 = w3.reply ?? "";
+  check(w3.armed && w3.kind === "worksheet" && reply3.includes("Confirmed by the owner: R1 ↔ S1") && reply3.includes("$8.75"), `#21212: the one-sided follow-up on the NEW worksheet keeps the post-boundary confirmation confirmed (got ${JSON.stringify(reply3.slice(0, 160))})`);
+}
+{
+  // Defect B — conditional/future statements are NOT affirmations; they fail
+  // closed, while every direct affirmative form still confirms.
+  for (const msg of [
+    "I would confirm R1 S1",
+    "I'd match R1 S1",
+    "I'll confirm R1 S1",
+    "I will confirm R1 S1",
+    "I would match R1 with S1",
+    "I could confirm R1 S1",
+  ]) {
+    check(parseOwnerConfirmation(msg) === null, `#21212 defect B: "${msg}" is conditional/future — NOT a confirmation (got ${JSON.stringify(parseOwnerConfirmation(msg))})`);
+  }
+  for (const msg of ["confirm R1 S1", "match R1 with S1", "yes, match R2 with S2", "please confirm R1 S1", "I confirm R1 S1"]) {
+    const c = parseOwnerConfirmation(msg);
+    check(c !== null, `#21212 defect B: the direct affirmative "${msg}" still confirms`);
+  }
+  // And through the pass: a conditional statement after a held worksheet
+  // never runs the confirmation pass and never says "Confirmed by the owner".
+  const held = runBookkeepingReconcilePass({ message: REPRO1 });
+  for (const msg of ["I would confirm R2 S2", "I'll match R2 with S2"]) {
+    const p = runBookkeepingReconcilePass({ message: msg, historyUserTexts: [REPRO1], historyAssistantTexts: [held.reply ?? ""] });
+    check(!p.armed || p.kind !== "confirmation", `#21212 defect B: "${msg}" never runs the confirmation pass (got ${p.armed}/${p.kind})`);
+    check(!(p.reply ?? "").includes("Confirmed by the owner"), `#21212 defect B: "${msg}" never says "Confirmed by the owner"`);
+  }
 }
 
 // ── 7. SOURCE PINS — server.ts wiring + module purity ───────────────────────
