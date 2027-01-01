@@ -505,6 +505,64 @@ console.log("\nreviewer #21212 item 2 — new-worksheet boundary, no confirmatio
   }
 }
 
+// ── 6f. REVIEWER #21228 ITEM 1 — ordinary worksheet additions and words
+//        inside entry lines are NEVER a new-worksheet boundary ───────────────
+console.log("\nreviewer #21228 item 1 — additions preserve the worksheet and its confirmations (pure)");
+{
+  const W =
+    "use the bookkeeping-prep recipe: Receipts: R1 Dec 2 paper $25.00; R2 Dec 3 pen $25.00. " +
+    "Statement: S1 Dec 2 paper $25.00.";
+  const w1 = runBookkeepingReconcilePass({ message: W });
+  const c1 = runBookkeepingReconcilePass({ message: "confirm R1 S1", historyUserTexts: [W], historyAssistantTexts: [w1.reply ?? ""] });
+  check((c1.reply ?? "").includes("Confirmed by the owner: R1 ↔ S1"), "#21228 fixture: R1 ↔ S1 is confirmed on the full worksheet");
+
+  // (1) "Add another entry to the worksheet." + a one-sided statement
+  //     addition, as ONE multi-line turn AND as a turn sequence: the
+  //     worksheet and the R1 ↔ S1 confirmation must SURVIVE, and the
+  //     addition turn must NOT become a boundary for later history.
+  const ADD_MULTILINE = "Add another entry to the worksheet.\nStatement:\nS3 bank fee $8.75";
+  const wAdd = runBookkeepingReconcilePass({ message: ADD_MULTILINE, historyUserTexts: [W, "confirm R1 S1"], historyAssistantTexts: [w1.reply ?? "", c1.reply ?? ""] });
+  const addReply = wAdd.reply ?? "";
+  check(wAdd.armed && wAdd.kind === "worksheet", `#21228 (1): the multi-line addition still arms as a worksheet (got ${wAdd.armed}/${wAdd.kind})`);
+  check(!addReply.includes("So far I have no receipts"), `#21228 (1): the addition is NOT answered with "So far I have no receipts..." (got ${JSON.stringify(addReply.slice(0, 160))})`);
+  check(addReply.includes("Confirmed by the owner: R1 ↔ S1") && addReply.includes("$8.75"), `#21228 (1): worksheet entries AND the R1 ↔ S1 confirmation are preserved (got ${JSON.stringify(addReply.slice(0, 200))})`);
+  // The addition turn did NOT become a boundary: a LATER follow-up still
+  // replays the confirmation over the combined worksheet.
+  const wLater = runBookkeepingReconcilePass({ message: "Statement: S4 new matching fee $9.00", historyUserTexts: [W, "confirm R1 S1", ADD_MULTILINE], historyAssistantTexts: [w1.reply ?? "", c1.reply ?? "", addReply] });
+  const laterReply = wLater.reply ?? "";
+  check(wLater.armed && laterReply.includes("Confirmed by the owner: R1 ↔ S1") && laterReply.includes("$9.00"), `#21228 (1): the addition turn is not a boundary — the later statement addition keeps R1 ↔ S1 confirmed and joins S4 (got ${JSON.stringify(laterReply.slice(0, 200))})`);
+
+  // Turn-sequence form: the ask alone, then the one-sided addition.
+  const wSeq = runBookkeepingReconcilePass({ message: "Statement:\nS3 bank fee $8.75", historyUserTexts: [W, "confirm R1 S1", "Add another entry to the worksheet."], historyAssistantTexts: [w1.reply ?? "", c1.reply ?? "", ""] });
+  const seqReply = wSeq.reply ?? "";
+  check(wSeq.armed && seqReply.includes("Confirmed by the owner: R1 ↔ S1") && seqReply.includes("$8.75"), `#21228 (1 seq): "Add another entry to the worksheet." followed by the statement addition preserves the worksheet and the confirmation (got ${JSON.stringify(seqReply.slice(0, 200))})`);
+
+  // (2) "I found another one for this reconciliation." is ordinary chat: it
+  //     is never armed as a worksheet, never a boundary, and a later
+  //     statement addition still keeps the confirmation.
+  const found = runBookkeepingReconcilePass({ message: "I found another one for this reconciliation.", historyUserTexts: [W, "confirm R1 S1"], historyAssistantTexts: [w1.reply ?? "", c1.reply ?? ""] });
+  check(!found.armed, `#21228 (2): "I found another one for this reconciliation." is NOT armed as a worksheet (got ${found.armed}/${found.kind})`);
+  const wFound = runBookkeepingReconcilePass({ message: "Statement: S4 new matching fee $9.00", historyUserTexts: [W, "confirm R1 S1", "I found another one for this reconciliation."], historyAssistantTexts: [w1.reply ?? "", c1.reply ?? "", ""] });
+  const foundReply = wFound.reply ?? "";
+  check(wFound.armed && foundReply.includes("Confirmed by the owner: R1 ↔ S1") && foundReply.includes("$9.00"), `#21228 (2): the follow-up after "another one for this reconciliation" keeps R1 ↔ S1 confirmed and joins S4 (got ${JSON.stringify(foundReply.slice(0, 200))})`);
+
+  // (3) A plain statement addition whose line contains "new matching" is
+  //     entry data, NEVER a new-worksheet ask.
+  for (const msg of ["Statement:\nS4 new matching fee $9.00", "Statement: S4 new matching fee $9.00"]) {
+    const wNew = runBookkeepingReconcilePass({ message: msg, historyUserTexts: [W, "confirm R1 S1"], historyAssistantTexts: [w1.reply ?? "", c1.reply ?? ""] });
+    const newReply = wNew.reply ?? "";
+    check(wNew.armed && wNew.kind === "worksheet" && !newReply.includes("So far I have no receipts") && newReply.includes("Confirmed by the owner: R1 ↔ S1") && newReply.includes("$9.00"), `#21228 (3): ${JSON.stringify(msg)} is a plain addition — worksheet preserved, R1 ↔ S1 stays confirmed, S4 joins (got ${JSON.stringify(newReply.slice(0, 200))})`);
+  }
+
+  // (4) The explicit new-reconciliation start IS still a boundary: the
+  //     "Use bookkeeping-prep. Start a new reconciliation for December."
+  //     worksheet clears the prior confirmations (#21212 preserved).
+  const WS_DEC = "Use bookkeeping-prep. Start a new reconciliation for December. Receipts: R1 Dec 2 paper $25.00; R2 Dec 3 pen $25.00. Statement: S1 Dec 2 paper $25.00.";
+  const wDec = runBookkeepingReconcilePass({ message: WS_DEC, historyUserTexts: [W, "confirm R1 S1"], historyAssistantTexts: [w1.reply ?? "", c1.reply ?? ""] });
+  const decReply = wDec.reply ?? "";
+  check(wDec.armed && wDec.kind === "worksheet" && decReply.includes(HELD_HEADER_HOLDS) && !decReply.includes("Confirmed by the owner"), `#21228 (4): the explicit "Start a new reconciliation" worksheet IS a boundary — the prior confirmation is not replayed into it (got ${JSON.stringify(decReply.slice(0, 160))})`);
+}
+
 // ── 7. SOURCE PINS — server.ts wiring + module purity ───────────────────────
 console.log("\nsource pins — server.ts wires the pass, both guard sites, module purity");
 {

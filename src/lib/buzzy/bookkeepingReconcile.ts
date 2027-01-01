@@ -357,8 +357,33 @@ const RECONCILE_ASK_RE = /\breconcil\w*\b[^.!?]{0,200}\b(?:receipts?|statements?
  * — opens a fresh boundary even when the recipe is not named. A one-sided
  * follow-up ("Statement: S3 bank fee $8.75") never matches, so it still
  * combines with the earlier worksheet.
+ * #21228 item 1: ONLY explicit start/reset instructions match — a start verb
+ * carrying new/fresh/another/clean, a bare "new|fresh reconciliation|
+ * worksheet|bookkeeping" header, "start over" or "restart the
+ * reconciliation|worksheet". The old form also matched a bare
+ * new|fresh|another|begin anywhere near worksheet|reconciliation|matching,
+ * so ordinary additions ("Add another entry to the worksheet.", "I found
+ * another one for this reconciliation.") and words inside entry lines
+ * ("S4 new matching fee $9.00") wrongly opened a boundary and dropped the
+ * worksheet's confirmations. Entry lines are excluded before this regex runs
+ * (see entryFreeText), and the match never crosses a line break.
  */
-const NEW_WORKSHEET_ASK_RE = /\b(?:new|fresh|another|start\s+over|restart|re-?start|begin)\b[^.!?]{0,80}\b(?:reconciliation|worksheet|bookkeeping|matching|match)\b/i;
+const NEW_WORKSHEET_ASK_RE =
+  /\b(?:start|begin|restart|re-?start)\b[^.!?\n]{0,40}\b(?:new|fresh|another|clean)\b[^.!?\n]{0,60}\b(?:reconciliation|worksheet|bookkeeping|matching|match)\b|\b(?:new|fresh)\s+(?:reconciliation|worksheet|bookkeeping)\b|\bstart\s+over\b|\b(?:restart|re-?start)\b[^.!?\n]{0,40}\b(?:reconciliation|worksheet|bookkeeping)\b/i;
+/**
+ * #21228 item 1: a line that CARRIES entry data — an R#/S# ref, a
+ * "Receipts:"/"Statement:" section header, a bullet or an amount — is entry
+ * data, never an instruction, so the words inside it can never open a
+ * new-worksheet boundary.
+ */
+const ENTRY_LINE_RE = /\b[RS]\d+\b|\b(?:receipts?|statements?)\s*:|^\s*[-*•]\s|\$\s?-?\d/;
+/** The message with its ENTRY lines removed — the prose NEW_WORKSHEET_ASK_RE sees. */
+function entryFreeText(text: string): string {
+  return String(text ?? "")
+    .split(/\r?\n/)
+    .filter((line) => !ENTRY_LINE_RE.test(line))
+    .join("\n");
+}
 const SECTION_HEADER_RE = /\b(?:receipts?|statements?)\s*:/i;
 const CONFIRM_VERB_RE = /\b(?:confirm|confirmed|match|matched|pair|paired|accept|accepted|approve|approved|yes)\b/i;
 /**
@@ -748,7 +773,10 @@ function fullWorksheetTurnStarts(text: string): boolean {
     MATCH_ASK_RE.test(t) ||
     RECONCILE_ASK_RE.test(t) ||
     RECIPE_NAMED_RE.test(t) ||
-    NEW_WORKSHEET_ASK_RE.test(t);
+    // #21228 item 1: only the PROSE of the message can ask for a new
+    // worksheet — entry lines ("S4 new matching fee $9.00", "Statement:")
+    // never carry a start/reset instruction.
+    NEW_WORKSHEET_ASK_RE.test(entryFreeText(t));
   const bothSides =
     parse.entries.some((e) => e.side === "receipt") && parse.entries.some((e) => e.side === "statement");
   return asked || bothSides;

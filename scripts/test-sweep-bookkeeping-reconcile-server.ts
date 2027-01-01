@@ -498,6 +498,95 @@ console.log("\n(i) #21212 item 2 — new-worksheet boundary, no confirmation rep
   check(externalAttempts.length === 0, "still zero external network attempts after the #21212 defect-B turns");
 }
 
+// ── (j) REVIEWER #21228 ITEM 1 — ordinary additions never reset the
+//        worksheet through the real turn + real session history ──────────────
+console.log("\n(j) #21228 item 1 — additions preserve the worksheet and confirmations (server)");
+{
+  const userId = "u_bkr_j1";
+  const W =
+    "use the bookkeeping-prep recipe: Receipts: R1 Dec 2 paper $25.00; R2 Dec 3 pen $25.00. " +
+    "Statement: S1 Dec 2 paper $25.00.";
+  const t1 = await server.chatLoop({ userId, jobId: null, sessionId: null, message: W });
+  const sess = String((t1 as any).sessionId ?? "");
+  const c1 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "confirm R1 S1" });
+  check(String((c1 as any).reply ?? "").includes("Confirmed by the owner: R1 ↔ S1"), "#21228 fixture: R1 ↔ S1 is confirmed through chatLoop");
+  // (1) "Add another entry to the worksheet." + a one-sided statement
+  //     addition in ONE multi-line turn: worksheet and confirmation survive,
+  //     and the turn is NOT a boundary for later history.
+  const t2 = await server.chatLoop({
+    userId,
+    jobId: null,
+    sessionId: sess,
+    message: "Add another entry to the worksheet.\nStatement:\nS3 bank fee $8.75",
+  });
+  const r2 = String((t2 as any).reply ?? "");
+  check(!r2.includes("So far I have no receipts"), `#21228 (1): the addition is NOT answered with "So far I have no receipts..." (got ${JSON.stringify(r2.slice(0, 160))})`);
+  check(r2.includes("Confirmed by the owner: R1 ↔ S1") && r2.includes("$8.75"), `#21228 (1): worksheet entries AND the R1 ↔ S1 confirmation are preserved (got ${JSON.stringify(r2.slice(0, 200))})`);
+  // The addition turn did not become a boundary: a LATER follow-up still
+  // replays the confirmation over the combined worksheet.
+  const t3 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "Statement: S4 new matching fee $9.00" });
+  const r3 = String((t3 as any).reply ?? "");
+  check(r3.includes("Confirmed by the owner: R1 ↔ S1") && r3.includes("$9.00"), `#21228 (1): the addition turn is not a boundary — the later statement addition keeps R1 ↔ S1 confirmed and joins S4 (got ${JSON.stringify(r3.slice(0, 200))})`);
+  check(externalAttempts.length === 0, "still zero external network attempts after the #21228 (1) turns");
+}
+{
+  // (2) "I found another one for this reconciliation." is ordinary chat —
+  //     never armed, never a boundary; a later statement addition keeps the
+  //     confirmation.
+  const userId = "u_bkr_j2";
+  const W =
+    "use the bookkeeping-prep recipe: Receipts: R1 Dec 2 paper $25.00; R2 Dec 3 pen $25.00. " +
+    "Statement: S1 Dec 2 paper $25.00.";
+  const t1 = await server.chatLoop({ userId, jobId: null, sessionId: null, message: W });
+  const sess = String((t1 as any).sessionId ?? "");
+  const c1 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "confirm R1 S1" });
+  check(String((c1 as any).reply ?? "").includes("Confirmed by the owner: R1 ↔ S1"), "#21228 fixture: the confirmation lands");
+  await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "I found another one for this reconciliation." });
+  const t2 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "Statement: S4 new matching fee $9.00" });
+  const r2 = String((t2 as any).reply ?? "");
+  check(r2.includes("Confirmed by the owner: R1 ↔ S1") && r2.includes("$9.00"), `#21228 (2): the follow-up after "another one for this reconciliation" keeps R1 ↔ S1 confirmed and joins S4 (got ${JSON.stringify(r2.slice(0, 200))})`);
+  check(externalAttempts.length === 0, "still zero external network attempts after the #21228 (2) turns");
+}
+{
+  // (3) A plain statement addition whose line contains "new matching" is
+  //     entry data, NEVER a new-worksheet ask.
+  const userId = "u_bkr_j3";
+  const W =
+    "use the bookkeeping-prep recipe: Receipts: R1 Dec 2 paper $25.00; R2 Dec 3 pen $25.00. " +
+    "Statement: S1 Dec 2 paper $25.00.";
+  const t1 = await server.chatLoop({ userId, jobId: null, sessionId: null, message: W });
+  const sess = String((t1 as any).sessionId ?? "");
+  const c1 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "confirm R1 S1" });
+  check(String((c1 as any).reply ?? "").includes("Confirmed by the owner: R1 ↔ S1"), "#21228 fixture: the confirmation lands");
+  const t2 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "Statement:\nS4 new matching fee $9.00" });
+  const r2 = String((t2 as any).reply ?? "");
+  check(!r2.includes("So far I have no receipts") && r2.includes("Confirmed by the owner: R1 ↔ S1") && r2.includes("$9.00"), `#21228 (3): the plain "new matching fee" addition keeps the worksheet, the confirmation and joins S4 (got ${JSON.stringify(r2.slice(0, 200))})`);
+  check(externalAttempts.length === 0, "still zero external network attempts after the #21228 (3) turns");
+}
+{
+  // (4) The EXPLICIT new-reconciliation start IS still a boundary through
+  //     the real turn: the prior confirmation is not replayed into it.
+  const userId = "u_bkr_j4";
+  const W =
+    "use the bookkeeping-prep recipe: Receipts: R1 Nov 2 paper $25.00; R2 Nov 3 pen $25.00. " +
+    "Statement: S1 Nov 2 paper $25.00.";
+  const t1 = await server.chatLoop({ userId, jobId: null, sessionId: null, message: W });
+  const sess = String((t1 as any).sessionId ?? "");
+  const c1 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "confirm R1 S1" });
+  check(String((c1 as any).reply ?? "").includes("Confirmed by the owner: R1 ↔ S1"), "#21228 fixture: the confirmation lands");
+  const t2 = await server.chatLoop({
+    userId,
+    jobId: null,
+    sessionId: sess,
+    message:
+      "Use bookkeeping-prep. Start a new reconciliation for December. " +
+      "Receipts: R1 Dec 2 paper $25.00; R2 Dec 3 pen $25.00. Statement: S1 Dec 2 paper $25.00.",
+  });
+  const r2 = String((t2 as any).reply ?? "");
+  check(r2.includes(HELD_CHECK_MARKER) && !r2.includes("Confirmed by the owner"), `#21228 (4): the explicit "Start a new reconciliation" worksheet IS a boundary — the prior confirmation is not replayed into it (got ${JSON.stringify(r2.slice(0, 160))})`);
+  check(externalAttempts.length === 0, "still zero external network attempts after the #21228 (4) turns");
+}
+
 check(externalAttempts.length === 0, `FINAL: zero external (non-127.0.0.1) network attempts across all turns (got ${JSON.stringify(externalAttempts)})`);
 gateway.close();
 console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);
