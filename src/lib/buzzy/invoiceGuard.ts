@@ -426,6 +426,12 @@ function namesClientIn(text: string): boolean {
   // a SPECIFIC word counts; invoice verbs and generic person placeholders do not.
   if (new RegExp(`\\bto\\s+(?!${CLIENT_NON_NAME_SRC})([a-z][\\w'.-]*)`, "i").test(t)) return true;
   if (new RegExp(`\\b(?:bill|invoice)\\s+to\\b\\s*:?\\s*(?!\\[|TBD\\b|${CLIENT_NON_NAME_SRC})([A-Za-z][\\w'.-]{2,})`, "i").test(t)) return true;
+  // #21048 item 3: the discovery answer states the party with a copula or a
+  // label — "The client is Acme Corp", "client: Acme Corp", "the customer is
+  // Northfield Homes". A capitalized name after is/: counts; a generic word,
+  // a placeholder or a description ("the client is unhappy") carries no
+  // identity.
+  if (/\b(?:[Cc]lient|[Cc]ustomer)(?:\s+is\s+|:)\s*(?!the\b|a\b|an\b|our\b|my\b|your\b|someone\b|somebody\b|anyone\b|TBD\b|TBC\b|\[)([A-Z][\w'.-]*)/.test(t)) return true;
   return false;
 }
 
@@ -603,7 +609,91 @@ export function underSpecifiedInvoiceMissing(message: string, context?: InvoiceA
 }
 
 /** Deterministic ask for the missing invoice facts; nothing is sent without approval. */
+const INVOICE_MISSING_ASK_PREFIX = "Before I write the invoice, tell me ";
+const INVOICE_MISSING_ASK_SUFFIX = "Nothing is sent until you approve it.";
+
 export function invoiceMissingQuestion(missing: string[]): string {
   const items = missing.length ? missing : ["which client it's for", "which job or work it bills for", "what amount to charge"];
-  return `Before I write the invoice, tell me ${joinList(items)}. Nothing is sent until you approve it.`;
+  return `${INVOICE_MISSING_ASK_PREFIX}${joinList(items)}. ${INVOICE_MISSING_ASK_SUFFIX}`;
+}
+
+/**
+ * #21048 item 3: is `text` THIS guard's own missing-facts ask? Matched on the
+ * invariant fragments the ask is built from (one definition — the constants
+ * above), so the server can recognise the ask in history and read the next
+ * owner turn as its answer instead of a cold new request.
+ */
+export function isInvoiceMissingFactsAsk(text: string): boolean {
+  const t = String(text ?? "").trim();
+  return t.startsWith(INVOICE_MISSING_ASK_PREFIX.trimEnd()) && t.endsWith(INVOICE_MISSING_ASK_SUFFIX);
+}
+
+/** The negated-verb phrase, global — for stripping negations before an affirmative check. */
+const INVOICE_NEGATED_VERB_G = new RegExp(INVOICE_NEGATED_RE.source, "gi");
+
+/**
+ * #21048 item 3 (live #1003 follow-up bug): the follow-up ANSWER to the
+ * missing-facts ask. Read cold by the ask-or-go ladder, an answer that
+ * supplies every fact and states a delivery prohibition ("draft only; send
+ * nothing") sizes as large multi-part work and stops for the generic
+ * interview opener — the exact question this guard exists to keep off invoice
+ * turns.
+ *
+ * Returns the facts STILL missing ([] when the answer completed the invoice —
+ * the caller then lets the turn go and the draft is written), or null when
+ * the turn is not an answer to the ask at all (a topic change, a how-to, a
+ * retrieval turn, a negation with no affirmative clause left) and the ordinary
+ * ladder keeps it. The fresh-ask exclusions that are also wrong in answer
+ * position are reused here; the plain negation exclusion is NOT — a delivery
+ * prohibition scopes sending, not the writing, and the live repro is exactly
+ * that shape. It only excludes a turn whose ONLY invoice verb is negated,
+ * with no affirmative creation clause left.
+ */
+export function invoiceFollowUpMissing(message: string, context?: InvoiceAskContext): string[] | null {
+  const m = String(message || "").trim();
+  if (!m || m.length > 800) return null;
+  // A leading information question is not an answer.
+  if (/^\s*(?:how|what|what's|when|where|why|which)\b/i.test(m) && !/^\s*(?:can|could|would)\s+you\b/i.test(m)) return null;
+  // The exclusions that are wrong in answer position too: a how-to, a
+  // show-only or a retrieval turn, a template ask.
+  if (INVOICE_HOWTO_RE.test(m) || INVOICE_SHOW_ONLY_RE.test(m) || INVOICE_QUERY_RE.test(m) || INVOICE_TEMPLATE_RE.test(m)) return null;
+  // A negated turn with no affirmative clause left ("don't send the invoice, I
+  // changed my mind") is a topic change. An affirmative clause alongside a
+  // prohibition ("write a draft invoice … do not send anything", or "just draft
+  // it … do not send or email anything") IS the answer — the prohibition scopes
+  // sending, not the writing. The affirmative check runs on the message with
+  // the negated verb phrases stripped, and counts a creation ask, a bare
+  // continuation ("draft it"), or any supplied fact.
+  if (INVOICE_NEGATED_RE.test(m)) {
+    const rest = m.replace(INVOICE_NEGATED_VERB_G, " ");
+    const affirmative =
+      INVOICE_WRITE_ASK_RE.test(rest) ||
+      /\b(?:write|draft|create|make|prepare|generate|issue)\s+(?:it|that|them|up|out|one)\b/i.test(rest) ||
+      namesClientIn(rest) ||
+      namesWorkIn(rest) ||
+      hasAmountIn(rest);
+    if (!affirmative) return null;
+  }
+  // An answer speaks to the invoice: it names a fact the ask wanted, it asks
+  // for the invoice, or it is a bare continuation ("go ahead", "write it").
+  // Anything else is a topic change — the ordinary ladder keeps it. The
+  // continuation gate is deliberately narrow: a bare verb with a different
+  // object ("write me a poem") is NOT a continuation.
+  const suppliesFact = namesClientIn(m) || namesWorkIn(m) || hasAmountIn(m);
+  const asksForIt = INVOICE_WRITE_ASK_RE.test(m);
+  const bareContinuation =
+    m.split(/\s+/).length <= 6 &&
+    (/\b(?:yes|yeah|yep|yup|ok|okay|sure|right|correct|exactly|go\s+ahead|do\s+it|continue|proceed)\b/i.test(m) ||
+      /\b(?:write|draft|create|make|send|issue|generate|prepare)\s+(?:it|that|them|up|out)\b/i.test(m));
+  if (!suppliesFact && !asksForIt && !bareContinuation) return null;
+  // Facts still missing — read against the message AND the prior conversation,
+  // exactly like the fresh-ask predicate (#20949 item 5: prior text fills a
+  // fact only when it is billing context).
+  const prior = String(context?.priorText ?? "");
+  const priorIsBilling = BILLING_CONTEXT_RE.test(prior);
+  const missing: string[] = [];
+  if (!namesClientIn(m) && !(priorIsBilling && namesClientIn(prior))) missing.push("which client it's for");
+  if (!namesWorkIn(m) && !(priorIsBilling && namesWorkIn(prior))) missing.push("which job or work it bills for");
+  if (!hasAmountIn(m) && !(priorIsBilling && hasAmountIn(prior))) missing.push("what amount to charge");
+  return missing;
 }
