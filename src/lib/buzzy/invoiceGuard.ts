@@ -487,9 +487,12 @@ function namesClientIn(text: string): boolean {
   // Capitalized name right after to/for; generic capitalized words like
   // "to Client" still carry no identity. The preposition is matched
   // case-insensitively (a sentence-initial "For Acme Corp." counts exactly
-  // like a mid-sentence "for Acme Corp"), but the captured NAME must still be
-  // capitalized, and the generic-word exclusions are unchanged.
-  if (/\b(?i:to|for)\s+(?i:(?!the\b|a\b|an\b|our\b|my\b|your\b))([A-Z][\w'.-]*(?:\s+[A-Z][\w'.-]*){0,3})\b/.test(t) &&
+  // like a mid-sentence "for Acme Corp"), but the captured NAME must still
+  // start capitalized, and the generic-word exclusions are unchanged.
+  // (JS has no inline `(?i:…)` groups, so the name's first letter is checked
+  // programmatically instead of inside one regex.)
+  const prepName = /\b(?:to|for)\s+(?!the\b|a\b|an\b|our\b|my\b|your\b)([\w'.-]+)/i.exec(t);
+  if (prepName && /^[A-Z]/.test(prepName[1]) &&
       !/\b(?:to|for)\s+(?:Client|Customer|Boss|Someone|Somebody|Anyone|Everybody)\b/i.test(t)) return true;
   // Lowercase bill-to party ("invoice to acme corp" — #20926 item 4 case 7):
   // a SPECIFIC word counts; invoice verbs and generic person placeholders do not.
