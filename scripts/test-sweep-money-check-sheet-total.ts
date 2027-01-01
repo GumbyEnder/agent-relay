@@ -496,5 +496,106 @@ for (const wrong of ["Total: $2,500.50", "Total: $2,499.99"]) {
   }
 }
 
+// ── 11. #21212 item 3 defect 1: charge-negation exemption is an explicit
+// allowlist anchored to the negated charge, never a word count. These five
+// drafts add an UNREQUESTED charge behind a negation word — every one must
+// block with the charge warning, page AND server.
+{
+  for (const line of [
+    "No refund and late fee applies.",
+    "I didn't forget the late fee.",
+    "If no payment then surcharge applies.",
+    "Without discount I added surcharge.",
+    "No payment means interest applies.",
+  ]) {
+    const draft = `Total: $2,500.49\n${line}`;
+    const c = pageCheck(PROSE_OWNER, draft);
+    const txt = (c?.items || []).filter((i: any) => i.tone === "wrong").map((i: any) => i.text).join(" ");
+    check(`11 page: "${line}" blocks with the charge warning`, c?.blocksApproval === true && /tax, penalty, or fee/i.test(txt), txt);
+    const s = checkMoney({ draft, facts: [], brief: [], kind: "", ownerWords: PROSE_OWNER });
+    const stxt = s.items.filter((i) => i.tone === "wrong").map((i) => i.text).join(" ");
+    check(`11 server checkMoney: "${line}" blocks with the charge warning`, s.blocksApproval === true && /tax, penalty, or fee/i.test(stxt), stxt);
+  }
+
+  // The allowlist still exempts the explicit direct-denial forms, and a
+  // zero-dollar tax line is untouched by the negation rule.
+  for (const line of [
+    "No tax or category columns, since you didn't mention any.",
+    "No tax was added.",
+    "No tax included.",
+    "No extra tax was added.",
+  ]) {
+    const draft = `Total: $2,500.49\n${line}`;
+    const c = pageCheck(PROSE_OWNER, draft);
+    check(`11 page: "${line}" does not trip the charge guard`, c?.blocksApproval === false && !(c?.items || []).some((i: any) => i.tone === "wrong"), JSON.stringify(c?.items));
+    check(`11 server checkMoney: "${line}" agrees FALSE`, checkMoney({ draft, facts: [], brief: [], kind: "", ownerWords: PROSE_OWNER }).blocksApproval === false);
+  }
+  const zeroTax = pageCheck(PROSE_OWNER, "Total: $2,500.49\nTax: $0.00");
+  check("11 page: Tax: $0.00 handling is untouched (still the charge guard's business)", zeroTax?.blocksApproval === true, JSON.stringify(zeroTax?.items));
+}
+
+// ── 12. #21212 item 3 defect 2: the prose-only owner fallback accepts a
+// computed total ONLY when every contributing owner row is unambiguous.
+// Refund-like labels with unsigned amounts, correction cues, multi-amount
+// rows and exclusion cues all refuse the fallback, so the stated total stays
+// invented and blocks — page AND server (mentionsInventedAmount mirrors it).
+{
+  const ambiguous: Array<[string, string, string]> = [
+    [
+      "refund row with an unsigned amount is sign-ambiguous",
+      "- item A, $100.00\n- item B, $200.00\n- refund, $50.00",
+      "Total: $350.00",
+    ],
+    [
+      "a correction cue makes the row set ambiguous",
+      "- lunch, $100.00\n- parking, $200.00\nCorrection: lunch was $110.00",
+      "Total: $410.00",
+    ],
+    [
+      "a counted row carrying TWO money amounts is not single-amount",
+      "2026-11-03, printer paper, $120.00, shipping $30.00\n2026-11-07, courier, $80.00\n2026-11-12, envelopes, $40.00",
+      "Total: $150.00",
+    ],
+    [
+      "an exclusion cue makes the row set ambiguous",
+      "- lunch, $100.00\n- parking, $200.00\n- ignore this cancelled item, $50.00",
+      "Total: $350.00",
+    ],
+  ];
+  for (const [label, owner, draft] of ambiguous) {
+    const c = pageCheck(owner, draft);
+    check(`12 page: ${label} blocks the stated total`, c?.blocksApproval === true, JSON.stringify(c?.items));
+    check(`12 server checkMoney: ${label} agrees`, checkMoney({ draft, facts: [], brief: [], kind: "", ownerWords: owner }).blocksApproval === true);
+    check(`12 server mentionsInventedAmount: ${label} agrees TRUE`, mentionsInventedAmount(draft, owner) === true);
+  }
+
+  // The stale pre-correction total is not vouched either.
+  const staleOwner = "- lunch, $100.00\n- parking, $200.00\nCorrection: lunch was $110.00";
+  check("12 page: stale Total $300.00 over a corrected owner set blocks", pageCheck(staleOwner, "Total: $300.00")?.blocksApproval === true);
+  check("12 server mentionsInventedAmount: stale $300.00 agrees TRUE", mentionsInventedAmount("Total: $300.00", staleOwner) === true);
+
+  // A refund row with an EXPLICIT sign stays unambiguous: the signed owner-row
+  // sum is still vouched in the prose form (pins the 9c math through the guard).
+  const signedOwner = "Purchase $42.15; refund -$12.50";
+  check("12 page: signed refund row still vouches Total $29.65", pageCheck(signedOwner, `Total: $29.65\n\n${META}`)?.blocksApproval === false);
+  check("12 server mentionsInventedAmount: signed refund row agrees FALSE", mentionsInventedAmount(`Total: $29.65\n\n${META}`, signedOwner) === false);
+
+  // HAPPY PATH: the live owner rows with the exact prose total still pass, and
+  // wrong totals over clean owner rows still block.
+  for (const total of [
+    "Total: $2,500.49",
+    "Total: **$2,500.49** (verified by calculator: 1,240.00 + 860.50 + 399.99).",
+  ]) {
+    const draft = `${total}\n\n${META}`;
+    check(`12 page: happy-path prose total ${JSON.stringify(total)} accepted`, pageCheck(PROSE_OWNER, draft)?.blocksApproval === false);
+    check(`12 server mentionsInventedAmount: happy-path total agrees FALSE`, mentionsInventedAmount(draft, PROSE_OWNER) === false);
+  }
+  for (const wrong of ["Total: $52.16", "Total: $2,500.50"]) {
+    const owner = wrong === "Total: $52.16" ? "- paper, $42.15\n- courier, $10.00" : PROSE_OWNER;
+    check(`12 page: wrong total ${wrong} over clean owner rows blocks`, pageCheck(owner, `${wrong}\n\n${META}`)?.blocksApproval === true);
+    check(`12 server mentionsInventedAmount: wrong total ${wrong} agrees TRUE`, mentionsInventedAmount(`${wrong}\n\n${META}`, owner) === true);
+  }
+}
+
 console.log(failures ? `\nFAIL: ${failures} check(s) failed` : "\nall money-check sheet-total sweep checks passed");
 if (failures) process.exit(1);

@@ -17,52 +17,28 @@
     return /(?:sales\s+tax|\btax\b|penalt(?:y|ies)|late\s+fee|\binterest\b|surcharge|finance\s+charge)/i;
   }
 
-  // #21180 item 1 (buzzygrok): a NEGATION cue that can govern a charge word.
-  function chargeNegationRe() {
-    return /\b(?:no|not|none|nor|neither|never|without|zero|didn'?t|did\s+not|doesn'?t|does\s+not|wasn'?t|weren'?t|isn'?t|aren'?t|hasn'?t|haven'?t|had\s+not)\b/i;
-  }
-
-  // An ADVERSATIVE resets a negation's governance: after "but", the next
-  // charge word is a new claim, not part of the denial ("No tax was added,
-  // but a $12.00 late fee applies." still blocks on the late fee).
-  function chargeAdversativeRe() {
-    return /\b(?:but|however|yet|although|though|still|instead|rather|nevertheless|nonetheless|except|plus|alongside)\b/i;
-  }
-
-  // #21194 item 3 (buzzygrok #1017): a charge mention is negated ONLY when a
-  // negation directly governs THAT mention within the SAME clause. Governance
-  // stops at commas, semicolons, colons, sentence end, newlines and dashes; an
-  // adversative ("but", "however", "yet") resets it; and "not only" is
-  // emphasis, not a negation. So "No tax was added." and "No tax or category
-  // columns..." are exempt, while "No tax, added late fee.", "No tax; late fee
-  // applies.", "Not only that, I added a surcharge." and "If no payment,
-  // interest applies." are NOT — the clause break isolates the charge from the
-  // negation. The server money.ts wrapper VM-runs this same file, so both
-  // layers share this rule.
+  // #21194 item 3 (buzzygrok #1017) + #21212 item 3 (buzzygrok): a charge
+  // mention is negated ONLY by an explicit direct-denial form anchored to the
+  // charge itself — the clause immediately before the charge noun is exactly a
+  // bare denial ("No tax ...", "No extra tax ..."). Governance still stops at
+  // commas, semicolons, colons, sentence end, newlines and dashes, so "No
+  // tax, added late fee.", "No tax; late fee applies.", "Not only that, I
+  // added a surcharge." and "If no payment, interest applies." are NOT
+  // exempt. There is NO word-count gap: "No refund and late fee applies.",
+  // "I didn't forget the late fee.", "If no payment then surcharge applies.",
+  // "Without discount I added surcharge." and "No payment means interest
+  // applies." all add an unrequested charge and all block. The server
+  // money.ts wrapper VM-runs this same file, so both layers share this rule.
   function chargeMentionNegated(text, matchStart) {
     var before = String(text).slice(0, matchStart);
     var clauseStart = 0;
     for (var i = 0; i < before.length; i++) {
       if (",;:.!?\n\u2014\u2013".indexOf(before.charAt(i)) !== -1) clauseStart = i + 1;
     }
-    var clause = before.slice(clauseStart);
-    var negRe = new RegExp(chargeNegationRe().source, "gi");
-    var last = null;
-    var m = negRe.exec(clause);
-    while (m) {
-      last = { end: m.index + m[0].length, word: m[0] };
-      m = negRe.exec(clause);
-    }
-    if (!last) return false;
-    var between = clause.slice(last.end);
-    // "not only ..." emphasizes; it does not deny the charge.
-    if (/^not$/i.test(last.word) && /^\s*only\b/i.test(between)) return false;
-    if (chargeAdversativeRe().test(between)) return false;
-    // The negation must sit close to the charge word: a short run of
-    // modifiers ("no ... tax", "no interest or penalties") governs; a longer
-    // run inside one clause does not.
-    var words = between.trim().split(/\s+/).filter(function (w) { return w; });
-    return words.length <= 3;
+    var clause = before.slice(clauseStart).trim().toLowerCase();
+    // POSITIVE ALLOWLIST of explicit denial prefixes: the charge noun sits
+    // IMMEDIATELY after the denial. Anything else is ungoverned and blocks.
+    return clause === "no" || clause === "no extra";
   }
 
   // True when the text carries at least one charge mention a negation does
@@ -190,6 +166,34 @@
     return { values: values, ambiguous: ambiguous };
   }
 
+  // #21212 item 3 (buzzygrok): the prose-only owner fallback may vouch a
+  // stated total ONLY when every contributing owner row is unambiguous.
+  // Correction/revision cues, exclusion cues, a row carrying TWO money
+  // amounts, an unclear sign, or a refund-like label with an unsigned amount
+  // all make the row set ambiguous: the fallback computes NOTHING (null), so
+  // the stated total stays invented and blocks. Mirrored in
+  // src/lib/buzzy/amounts.ts ownerRowsAmbiguous().
+  function ownerRowsAmbiguous(ownerWords) {
+    var lines = String(ownerWords || "").split(/[\n;]+/);
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (!line.trim()) continue;
+      if (/\b(?:correction|corrected|revised|revision|actually|update|updated|instead)\b/i.test(line)) return true;
+      if (/\b(?:ignore|ignored|cancelled|canceled|exclude|excluded|void|skip|skipped)\b/i.test(line)) return true;
+      var scan = scanSignedMoney(line);
+      if (scan.ambiguous) return true;
+      if (scan.values.length > 1) return true;
+      if (/\b(?:refund|refunded|credit|credited|return|returned|rebate|reimbursed|reimbursement)\b/i.test(line)) {
+        var signed = false;
+        for (var v = 0; v < scan.values.length; v++) {
+          if (scan.values[v].charAt(0) === "-") signed = true;
+        }
+        if (!signed) return true;
+      }
+    }
+    return false;
+  }
+
   // Sum in exact integer cents of a sheet's own line-item rows, ONLY for rows
   // whose money figures were all supplied by the owner (never assistant-only
   // figures), read WITH their credit signs (#21120 item 2). Requires a total
@@ -235,6 +239,10 @@
       count++;
     }
     if (count >= 2) return sum;
+    // #21212 item 3 (buzzygrok): vouch a prose-only total ONLY when every
+    // contributing owner row is unambiguous — otherwise compute NOTHING (null)
+    // so the stated total stays invented and blocks.
+    if (ownerRowsAmbiguous(ownerWords)) return null;
     // #21180 item 1 (buzzygrok): a PROSE-ONLY total. The draft names a total
     // but carries no row lines of its own, so the draft-row sum above stays 0
     // and the stated total reads as invented even when it is the exact sum of

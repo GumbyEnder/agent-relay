@@ -100,6 +100,26 @@ function scanSignedMoney(text: string): { values: string[]; ambiguous: boolean }
   return { values, ambiguous };
 }
 
+// #21212 item 3 (buzzygrok): exact mirror of money-check.js ownerRowsAmbiguous()
+// — the prose-only owner fallback may vouch a stated total ONLY when every
+// contributing owner row is unambiguous. Correction/revision cues, exclusion
+// cues, a row carrying TWO money amounts, an unclear sign, or a refund-like
+// label with an unsigned amount all make the row set ambiguous.
+function ownerRowsAmbiguous(ownerText: string): boolean {
+  for (const line of String(ownerText ?? "").split(/[\n;]+/)) {
+    if (!line.trim()) continue;
+    if (/\b(?:correction|corrected|revised|revision|actually|update|updated|instead)\b/i.test(line)) return true;
+    if (/\b(?:ignore|ignored|cancelled|canceled|exclude|excluded|void|skip|skipped)\b/i.test(line)) return true;
+    const scan = scanSignedMoney(line);
+    if (scan.ambiguous) return true;
+    if (scan.values.length > 1) return true;
+    if (/\b(?:refund|refunded|credit|credited|return|returned|rebate|reimbursed|reimbursement)\b/i.test(line)) {
+      if (!scan.values.some((v) => v.startsWith("-"))) return true;
+    }
+  }
+  return false;
+}
+
 // Mirror of money-check.js computedOwnerRowTotalCents: exact integer-cents sum
 // of line-item rows whose money figures the owner supplied, only when the text
 // carries a total cue and at least two such rows. Pure and reload-independent.
@@ -132,6 +152,10 @@ function computedOwnerRowTotalCents(draft: string, ownerText: string): number | 
     count++;
   }
   if (count >= 2) return sum;
+  // #21212 item 3 (buzzygrok): vouch a prose-only total ONLY when every
+  // contributing owner row is unambiguous — otherwise compute NOTHING (null)
+  // so the stated total stays invented and blocks.
+  if (ownerRowsAmbiguous(ownerText)) return null;
   // #21180 item 1 (buzzygrok) — exact mirror of money-check.js: a PROSE-ONLY
   // total. The draft names a total but carries no row lines of its own, so
   // the draft-row sum above stays 0 and the stated total reads as invented
