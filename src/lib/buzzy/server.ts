@@ -121,6 +121,7 @@ import { turnStageFor } from "./turnStage";
 import { SLOT_IDS, STATEMENT_IDS, REQUIRED_SLOTS, DEEPENING_IDS, classifyJobType, TYPE_DRAFT_HINTS, EXPERT_SUGGESTIONS } from "./questions";
 import { getSql, type Sql } from "@/lib/db";
 import { getBrandKit, getProfile, brandForRender, type RenderBrand } from "./profile";
+import { settleDraftAddressee, settleDraftNegativeFacts } from "./draftPartyGuard";
 import { looksLikeInvoice, settleInvoiceDraft, underSpecifiedInvoiceMissing, invoiceMissingQuestion } from "./invoiceGuard";
 import { DbMemory } from "./memory";
 import {
@@ -6844,6 +6845,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   cleanReply = researchOpenerSettled(cleanReply, researchOpenerAsk, researchOpenerLine);
   // #20753: complaint replies never re-ask an answered discovery question.
   cleanReply = settleComplaintReply(cleanReply);
+  // H-51 / H-42 (#20887): a message for a role-named recipient never greets the
+  // customer from its notes, and explicit negative notes (hasn't shipped / no
+  // discount approved / delivery date unknown) are stated, not hedged over.
+  {
+    const beforeDraftParty = cleanReply;
+    cleanReply = settleDraftNegativeFacts(settleDraftAddressee(cleanReply, message).text, message).text;
+    noteGuardIfChanged(trace, "draft_party_facts", beforeDraftParty, cleanReply);
+    if (renderedDocText) renderedDocText = settleDraftNegativeFacts(settleDraftAddressee(renderedDocText, message).text, message).text;
+  }
   // Two guarantees about what the bubble can contain, applied to the settled text:
   //  1. no internal marker ("CITE:") the model copied out of its instructions;
   //  2. no assumptions list on a turn that decided nothing for them.
@@ -7391,6 +7401,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     // #20753: the same complaint settle runs on the late body — a retry may
     // not smuggle a re-asked discovery question past the initial guard.
     cleanReply = settleComplaintReply(cleanReply);
+    cleanReply = settleDraftNegativeFacts(settleDraftAddressee(cleanReply, message).text, message).text;
     const beforeCitations = cleanReply;
     cleanReply = stripCitationMarkers(cleanReply);
     noteGuardIfChanged(trace, "citation_markers", beforeCitations, cleanReply);
