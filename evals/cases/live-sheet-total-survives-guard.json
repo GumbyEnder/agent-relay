@@ -1,0 +1,24 @@
+{
+  "id": "live-sheet-total-survives-guard",
+  "title": "The renderer-computed sheet total survives the figure guard in the reply, not replaced by [not in your table]",
+  "provenance": "live regression",
+  "source": "PR #1007 (landed 694c31f5a1d4ace7ef1a426ab1d2433dd7dee861), buzzygrok #20861 option 1 / room #20878: render_sheet computes the grand total and hands the figure to the model in the tool result (#908), yet stripUnverifiedTableFigures only accepted table cells, calculate results and the owner's words — so it could strip the very figure the tool told the model to state, replacing it with the bracket blank \"[not in your table]\". sheetTotalText/renderedSheetTotal now admits ONLY that one renderer-computed figure, through the same figureKey normalization, at BOTH guard call sites (first pass and late retry). Pinned offline by scripts/test-data-sheet.ts.",
+  "notes": "Distinct from live-datasheet-clean-sheet (which pins that a same-message paste produces a sheet FILE): this case pins the figure-guard angle on a cold session. The pasted rows arm stripUnverifiedTableFigures (server.ts: pastedTables.length), render_sheet computes the total, and the reply must state it — \"$2,966.75\", computed by the runner from the same rows — with NO calculate result vouching for it. Pre-fix the total was replaced by the bracket blank \"[not in your table]\"; noBracketBlanks and the explicit replyNotContains ban both catch that regression, and calculatorFigures catches the figure going missing.",
+  "lane": "text",
+  "turns": [
+    "Put these into a data sheet with a total row, and tell me the grand total in your message:\n\n- 2026-12-01, warehouse rent, 2150.00\n- 2026-12-04, forklift service, 689.50\n- 2026-12-09, pallet recycling, 127.25"
+  ],
+  "assertions": {
+    "toolsCalled": ["render_sheet"],
+    "calculatorFigures": [
+      {
+        "expression": "2150+689.5+127.25",
+        "style": "usd"
+      }
+    ],
+    "noBracketBlanks": true,
+    "replyNotContains": ["[not in your table]"],
+    "maxToolCalls": 4,
+    "noToolLimit": true
+  }
+}

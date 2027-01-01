@@ -1,0 +1,23 @@
+{
+  "id": "live-h47-pure-figure-no-citation",
+  "title": "A self-contained arithmetic answer states its figure and carries no citation artifact",
+  "provenance": "live regression",
+  "source": "PR #1004 (landed 6f2ac550d8d2ab1d276cc3189b0bd680b6bffc53), H-47 / buzzygrok #20887 item 5: the pure balance answer \"$500\" was right but carried a mangled unrequested citation fragment \"Source)/07:_Accounting_Applications/7.04:_Invoicing_-_Terms_of_Payment_and_Cash_Discounts\". stripCitationMarkers now removes that fragment shape on every reply (server.ts, both the first pass and the late-retry pass). Pinned offline by scripts/test-sweep-h47-citation-fragment.ts.",
+  "notes": "The H-47 angle: a pure, self-contained sum needs no web and no citation. needsWebPrepass is OFF for this ask (pinned in the sweep test) and #991 made self-contained arithmetic answer directly. The case demands the figure ($500, computed by the runner from the same expression), bans the mangled \"Source)\" fragment shape and any \"source:\" line, and keeps web tools off the turn. Distinct from ag02-spoken-arithmetic (which pins toolsCalled calculate for spoken multiplication) and from h10 (two-leg buy-vs-lease).",
+  "lane": "text",
+  "turns": [
+    "What is the balance on a $1,250 invoice after two payments of $400 and $350?"
+  ],
+  "assertions": {
+    "calculatorFigures": [
+      {
+        "expression": "1250-400-350",
+        "style": "usd"
+      }
+    ],
+    "noSourceLine": true,
+    "replyNotContains": ["Source)"],
+    "toolsNotCalled": ["web_search", "read_web_page"],
+    "noToolLimit": true
+  }
+}
