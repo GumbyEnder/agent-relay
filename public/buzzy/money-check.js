@@ -3,7 +3,10 @@
    This file is plain script, so the page and the server share one check. */
 (function (root) {
   function moneyRe() {
-    return /\$\s?\d[\d,]*(?:\.\d{2})?|\b\d{1,3}(?:,\d{3})*\.\d{2}\b/g;
+    // Also bare uncommaed 4+ digit amounts with two decimals (1240.00 pasted as
+    // a table row without $ or thousands comma). Digit guards keep dates like
+    // 2026-11-03 and version strings like 1.1234.56 from tokenizing.
+    return /\$\s?\d[\d,]*(?:\.\d{2})?|\b\d{1,3}(?:,\d{3})*\.\d{2}\b|(?<![\d.,])\d{4,}\.\d{2}(?![\d.])/g;
   }
 
   function dateRe() {
@@ -41,6 +44,37 @@
       out.push(num);
     }
     return out;
+  }
+
+  // Sum in exact integer cents of a sheet's own line-item rows, ONLY for rows
+  // whose money figures were all supplied by the owner (never assistant-only
+  // figures). Requires a total cue in the draft and at least two rows so single
+  // slot values or ordinary prose never qualify. Returns integer cents or 0.
+  function computedOwnerRowTotalCents(draft, ownerAmounts) {
+    if (!/\btotal\b/i.test(draft)) return 0;
+    var owned = {};
+    for (var i = 0; i < ownerAmounts.length; i++) owned[ownerAmounts[i]] = true;
+    var lines = String(draft).split(/\r?\n/);
+    var sum = 0;
+    var count = 0;
+    for (var l = 0; l < lines.length; l++) {
+      var line = lines[l];
+      if (!line.trim()) continue;
+      if (/^\s*\|[\s:|-]+\|\s*$/.test(line)) continue;
+      if (/\btotals?\b/i.test(line)) continue;
+      var found = line.match(moneyRe()) || [];
+      if (!found.length) continue;
+      var vals = [];
+      for (var f = 0; f < found.length; f++) vals.push(moneyNumber(found[f]));
+      var allOwned = true;
+      for (var v = 0; v < vals.length; v++) {
+        if (!vals[v] || !owned[vals[v]]) { allOwned = false; break; }
+      }
+      if (!allOwned) continue;
+      sum += Math.round(Number(vals[vals.length - 1]) * 100);
+      count++;
+    }
+    return count >= 2 ? sum : 0;
   }
 
   function displayMoney(num) {
@@ -148,6 +182,13 @@
     for (var o = 0; o < ownerAmounts.length; o++) {
       if (supplied.indexOf(ownerAmounts[o]) === -1) supplied.push(ownerAmounts[o]);
     }
+    // Computed sheet total (#21002 item 2): an exact total row equal to the sum
+    // of the owner's own rows is arithmetic on their numbers, not an invented
+    // price. Derived from draft text + ownerWords only, so it survives reload.
+    var computedCents = computedOwnerRowTotalCents(draft, ownerAmounts);
+    var computedTotal = computedCents ? (computedCents / 100).toFixed(2) : "";
+    if (computedTotal && supplied.indexOf(computedTotal) === -1) supplied.push(computedTotal);
+    var computedTotalUsed = !!(computedTotal && ownerAmounts.indexOf(computedTotal) === -1 && draftAmounts.indexOf(computedTotal) !== -1);
     var invented = [];
     for (var i = 0; i < draftAmounts.length; i++) {
       if (supplied.indexOf(draftAmounts[i]) === -1) invented.push(draftAmounts[i]);
@@ -176,7 +217,9 @@
     } else if (!paperAmount) {
       items.push({
         tone: "match",
-        text: "The amount is the one you typed (" + moneyList(draftAmounts) + ").",
+        text: computedTotalUsed
+          ? "The row amounts are the ones you typed, and the total (" + displayMoney(computedTotal) + ") is their sum."
+          : "The amount is the one you typed (" + moneyList(draftAmounts) + ").",
       });
     } else if (invented.length || droppedPaperAmount) {
       var shown = invented.length ? invented : draftAmounts;
