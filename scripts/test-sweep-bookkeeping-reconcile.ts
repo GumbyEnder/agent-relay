@@ -299,6 +299,94 @@ check(formatMatchTotal(4215) === "$42.15", `positive format is $42.15 (got ${for
 check(formatMatchTotal(-600) === "-$6.00" && formatMatchTotal(600) === "$6.00", "-$6.00 and $6.00 are DIFFERENT strings — the R13/S12 case");
 check(formatMatchTotal(0) === "$0.00", "zero formats as $0.00");
 
+// ── 6b. REVIEWER DEFECTS (#21164 item 2, defects 1-5) ───────────────────────
+console.log("\nreviewer defects — #21164 item 2 (defects 1-5, pure)");
+// Defect 1 — negations and questions never confirm; affirmatives still do.
+check(parseOwnerConfirmation("Do not match R2 with S2") === null, `defect 1: "Do not match R2 with S2" is a NEGATION — never a confirmation (got ${JSON.stringify(parseOwnerConfirmation("Do not match R2 with S2"))})`);
+check(parseOwnerConfirmation("Don't confirm R2 S2") === null, `defect 1: "Don't confirm R2 S2" is a NEGATION — never a confirmation (got ${JSON.stringify(parseOwnerConfirmation("Don't confirm R2 S2"))})`);
+check(parseOwnerConfirmation("Does R2 match S2?") === null, `defect 1: "Does R2 match S2?" is a QUESTION — never a confirmation (got ${JSON.stringify(parseOwnerConfirmation("Does R2 match S2?"))})`);
+check(parseOwnerConfirmation("never pair R1 with S3") === null, `defect 1: "never pair R1 with S3" is a NEGATION — never a confirmation (got ${JSON.stringify(parseOwnerConfirmation("never pair R1 with S3"))})`);
+check(parseOwnerConfirmation("confirm R2 S2") !== null, `defect 1: the explicit affirmative "confirm R2 S2" still confirms`);
+check(parseOwnerConfirmation("yes, match R2 to S2") !== null, `defect 1: "yes, match R2 to S2" still confirms`);
+check(parseOwnerConfirmation("please confirm R2 and S2") !== null, `defect 1: "please confirm R2 and S2" still confirms`);
+{
+  // Defect 1 through the pass: a negation or question after a held worksheet
+  // never says "Confirmed by the owner" and never runs the confirmation pass.
+  const held = runBookkeepingReconcilePass({ message: REPRO1 });
+  for (const msg of ["Do not match R2 with S2", "Don't confirm R2 S2", "Does R2 match S2?"]) {
+    const p = runBookkeepingReconcilePass({ message: msg, historyUserTexts: [REPRO1], historyAssistantTexts: [held.reply ?? ""] });
+    check(!p.armed || p.kind !== "confirmation", `defect 1: "${msg}" never runs the confirmation pass (got ${p.armed}/${p.kind})`);
+    check(!(p.reply ?? "").includes("Confirmed by the owner"), `defect 1: "${msg}" never says "Confirmed by the owner"`);
+  }
+}
+{
+  // Defect 2 — confirming a SECOND held group keeps the FIRST confirmation.
+  const TWO_GROUPS =
+    "use the bookkeeping-prep recipe: Receipts: R1 Dec 2 paper $25.00; R2 Dec 3 pen $25.00; " +
+    "R3 Dec 4 ink $30.00; R4 Dec 5 toner $30.00. Statement: S1 Dec 2 paper $25.00; S2 Dec 4 ink $30.00.";
+  const w = runBookkeepingReconcilePass({ message: TWO_GROUPS });
+  check(w.armed && w.kind === "worksheet" && (w.reply ?? "").includes(HELD_HEADER_HOLDS), `defect 2 fixture: two held groups at $25.00 and $30.00 (got ${w.kind})`);
+  const c1 = runBookkeepingReconcilePass({ message: "confirm R1 S1", historyUserTexts: [TWO_GROUPS], historyAssistantTexts: [w.reply ?? ""] });
+  check((c1.reply ?? "").includes("R1 ↔ S1") && (c1.reply ?? "").includes("Confirmed by the owner: R1 ↔ S1"), `defect 2: the first confirmation lands (got ${JSON.stringify((c1.reply ?? "").slice(0, 80))})`);
+  const c2 = runBookkeepingReconcilePass({ message: "confirm R3 S2", historyUserTexts: [TWO_GROUPS, "confirm R1 S1"], historyAssistantTexts: [w.reply ?? "", c1.reply ?? ""] });
+  const reply = c2.reply ?? "";
+  check(c2.armed && c2.kind === "confirmation", `defect 2: the second confirmation turn runs the confirmation pass (got ${c2.armed}/${c2.kind})`);
+  check(reply.includes("R1 ↔ S1") && reply.includes("R3 ↔ S2"), `defect 2: BOTH confirmations survive — R1↔S1 was not dropped when R3↔S2 was confirmed (got ${JSON.stringify(reply.slice(0, 120))})`);
+  check(reply.includes("Confirmed by the owner: R1 ↔ S1, R3 ↔ S2"), `defect 2: the note lists both confirmed pairs in chronological order`);
+  check(!reply.includes(HELD_HEADER_HOLDS), `defect 2: nothing is left held after both confirmations`);
+  check(reply.includes("Matched total: $55.00"), `defect 2: matched total $55.00 = 25.00 + 30.00`);
+}
+{
+  // Defect 3 — the LATEST corrected entries win; the old R6 error is never repeated.
+  const BROKEN =
+    "use the bookkeeping-prep recipe: Receipts: R1 Dec 2 paper $42.15; R2 Dec 3 lunch $25.00; " +
+    "R3 Dec 4 parking $25.00; R6 Dec 6 hardware. Statement: S1 Dec 2 paper $42.15; S2 Dec 3 lunch $25.00.";
+  const b1 = runBookkeepingReconcilePass({ message: BROKEN });
+  check(b1.armed && b1.kind === "ask-to-correct" && (b1.reply ?? "").includes("R6"), `defect 3 fixture: the unreadable R6 amount asks to correct (got ${b1.kind})`);
+  const FIXED = BROKEN.replace("R6 Dec 6 hardware.", "R6 Dec 6 hardware $18.00.");
+  const b2 = runBookkeepingReconcilePass({ message: FIXED, historyUserTexts: [BROKEN], historyAssistantTexts: [b1.reply ?? ""] });
+  check(b2.armed && b2.kind === "worksheet" && !(b2.reply ?? "").includes("R6 has no readable amount"), `defect 3: the corrected full resend renders the worksheet — the old R6 error is gone (got ${b2.kind})`);
+  const b3 = runBookkeepingReconcilePass({ message: "confirm R2 S2", historyUserTexts: [BROKEN, FIXED], historyAssistantTexts: [b1.reply ?? "", b2.reply ?? ""] });
+  const reply = b3.reply ?? "";
+  check(b3.armed && b3.kind === "confirmation", `defect 3: the confirmation after the fix runs the confirmation pass (got ${b3.armed}/${b3.kind})`);
+  check(reply.includes("R2 ↔ S2") && reply.includes("Confirmed by the owner: R2 ↔ S2"), `defect 3: R2 ↔ S2 is confirmed from the corrected entries`);
+  check(!reply.includes("R6 has no readable amount") && !reply.includes("please correct them"), `defect 3: the reply NEVER repeats the old R6 amount error (got ${JSON.stringify(reply.slice(0, 120))})`);
+}
+{
+  // Defect 4 — a one-sided follow-up COMBINES with the earlier entries.
+  const ONLY_RECEIPTS = "use the bookkeeping-prep recipe for a draft worksheet. Receipts: R1 Dec 2 Office Depot paper $42.15; R2 Dec 3 client lunch $25.00";
+  const f1 = runBookkeepingReconcilePass({ message: ONLY_RECEIPTS });
+  check(f1.armed && f1.kind === "ask-for-entries" && /missing side/i.test(f1.reply ?? ""), `defect 4 fixture: receipts-only asks for the statement side (got ${f1.kind})`);
+  const f2 = runBookkeepingReconcilePass({ message: "Statement: S1 Dec 2 Office Depot $42.15", historyUserTexts: [ONLY_RECEIPTS], historyAssistantTexts: [f1.reply ?? ""] });
+  const reply = f2.reply ?? "";
+  check(f2.armed && f2.kind === "worksheet", `defect 4: the statement follow-up ARMS and COMBINES into a worksheet (got ${f2.armed}/${f2.kind})`);
+  check(reply.includes("R1 ↔ S1") && reply.includes("$42.15"), `defect 4: the combined worksheet matches R1 ↔ S1 at $42.15`);
+  check(reply.includes("- R2 — client lunch (Dec 3) — $25.00"), `defect 4: R2 from the earlier turn is carried into the worksheet`);
+  check(!/missing side/i.test(reply), `defect 4: the owner is NOT asked to resend both sides`);
+  // ... and the mirror direction: statements first, receipts after.
+  const STMT_FIRST = "use the bookkeeping-prep recipe for a draft worksheet. Statement: S1 Dec 2 Office Depot $42.15";
+  const g1 = runBookkeepingReconcilePass({ message: STMT_FIRST });
+  check(g1.armed && g1.kind === "ask-for-entries", `defect 4 fixture: statements-only asks for the receipt side (got ${g1.kind})`);
+  const g2 = runBookkeepingReconcilePass({ message: "Receipts: R1 Dec 2 Office Depot paper $42.15", historyUserTexts: [STMT_FIRST], historyAssistantTexts: [g1.reply ?? ""] });
+  check(g2.armed && g2.kind === "worksheet" && (g2.reply ?? "").includes("R1 ↔ S1"), `defect 4: the receipt follow-up combines the other way too (got ${g2.armed}/${g2.kind})`);
+}
+{
+  // Defect 5 — a pipe-table row that names a ref is an ENTRY row, never dropped.
+  const PIPE = "use the bookkeeping-prep recipe: R1 Paper $42.15\n| R2 | Lunch | $25.00 |\nStatement: S1 Paper $42.15";
+  const p = parseReconcileEntries(PIPE);
+  const r2 = p.entries.find((e) => e.ref === "R2");
+  check(!!r2 && r2.amountCents === 2500 && r2.label === "Lunch" && p.problems.length === 0, `defect 5: the pipe row "| R2 | Lunch | $25.00 |" parses as entry R2 at $25.00 (got ${JSON.stringify(p)})`);
+  const w = runBookkeepingReconcilePass({ message: PIPE });
+  check(w.armed && w.kind === "worksheet" && (w.reply ?? "").includes("- R2 — Lunch — $25.00"), `defect 5: R2 shows in the worksheet instead of being silently dropped (got ${w.kind})`);
+}
+{
+  // Defect 5 — a trailing-minus amount is flagged, never matched as positive.
+  const t = parseReconcileEntries("Receipts: R1 Dec 2 refund $12.50-. Statement: S1 Dec 2 purchase $12.50.");
+  check(t.entries.every((e) => e.ref !== "R1") && t.problems.some((x) => x.kind === "unparsable-amount" && x.ref === "R1" && /\$12\.50-/.test(x.detail)), `defect 5: "$12.50-" is flagged as an unsupported trailing-minus form and never parsed (got ${JSON.stringify(t)})`);
+  const w = runBookkeepingReconcilePass({ message: "use the bookkeeping-prep recipe: Receipts: R1 Dec 2 refund $12.50-. Statement: S1 Dec 2 purchase $12.50." });
+  check(w.armed && w.kind === "ask-to-correct" && (w.reply ?? "").includes("$12.50-") && !(w.reply ?? "").includes("R1 ↔ S1"), `defect 5: the trailing-minus entry asks to correct — it is NEVER matched as positive (got ${w.kind})`);
+}
+
 // ── 7. SOURCE PINS — server.ts wiring + module purity ───────────────────────
 console.log("\nsource pins — server.ts wires the pass, both guard sites, module purity");
 {
@@ -317,6 +405,16 @@ console.log("\nsource pins — server.ts wires the pass, both guard sites, modul
   check(!/create_document|send_email|sendEmail|render_sheet|schedule_job|book_job/.test(block), "the armed quick path never calls create_document / sends mail / renders / schedules");
   check(!/document:|artifacts:/.test(block), "the armed response sets no document and no artifacts");
   check(block.includes("req.onText?.(replyText)"), "the deterministic text reaches the streaming lane via req.onText");
+  // #21164 item 2 defect 6: the try wraps ONLY the pure pass computation — the
+  // DB writes, streaming, read-aloud and usage ledger all run AFTER it, so a
+  // throw after side effects began can never fall through to the ordinary turn.
+  const tryStart = serverSrc.indexOf("try {", serverSrc.indexOf("let bookkeepingPass:"));
+  const tryEnd = serverSrc.indexOf("} catch (err) {", tryStart);
+  const tryBody = serverSrc.slice(tryStart, tryEnd);
+  check(tryStart > 0 && tryEnd > tryStart && tryBody.includes("runBookkeepingReconcilePass({"), "defect 6: the try wraps the pure runBookkeepingReconcilePass computation");
+  check(!/INSERT INTO|touchSession|req\.onText|readAloud|priceReadout/.test(tryBody), `defect 6: the try body holds NO side effects — no DB writes, streaming, read-aloud or ledger inside it (got ${JSON.stringify(tryBody.slice(0, 160))})`);
+  const afterCatch = serverSrc.slice(tryEnd, blockEnd > tryEnd ? blockEnd : tryEnd + 6000);
+  check(afterCatch.includes("INSERT INTO buzzy_chat_messages") && afterCatch.includes("touchSession(sql, turnSessionId, userId)") && afterCatch.includes("req.onText?.(replyText)") && afterCatch.includes("priceReadout(read)"), "defect 6: the message rows, session touch, streaming and usage ledger all run OUTSIDE the try — a throw there surfaces from the turn and never re-runs the ordinary path");
   const modSrc = readFileSync(new URL("../src/lib/buzzy/bookkeepingReconcile.ts", import.meta.url), "utf8");
   check(!modSrc.includes("settleExpenseDedupReply"), "the module NEVER imports expenseDedup's reply-dedup settler");
   check(!/\bfetch\s*\(/.test(modSrc) && !modSrc.includes("Date.now") && !modSrc.includes("new Date(") && !modSrc.includes("getSql") && !modSrc.includes("Math.random"), "the module is pure — no network, no clock, no DB, no randomness");

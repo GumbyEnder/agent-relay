@@ -25,9 +25,24 @@
 //    a duplicated ref, or an amount that cannot be read asks the owner to
 //    correct it — nothing is silently dropped, and an armed turn never falls
 //    back to model arithmetic;
-//  - a candidate is confirmed ONLY on an explicit owner confirmation naming
-//    both refs ("confirm R2 S2", "yes, match R2 with S2") — never on a bare
-//    "yes": that asks the owner to name both refs instead.
+//  - a candidate is confirmed ONLY on an explicit AFFIRMATIVE owner
+//    confirmation naming both refs ("confirm R2 S2", "yes, match R2 with
+//    S2") — never on a bare "yes" (that asks the owner to name both refs
+//    instead), and never on a NEGATION ("do not match R2 with S2",
+//    "don't confirm R2 S2") or a QUESTION about matching ("Does R2 match
+//    S2?") — #21164 item 2 defect 1;
+//  - confirming one held group never drops an earlier confirmation: every
+//    explicit confirmation the owner already gave is replayed in order —
+//    #21164 item 2 defect 2;
+//  - entry data is taken from the LATEST message that supplies each ref, so
+//    a corrected resend replaces the stale copy and its old parse error is
+//    never repeated — #21164 item 2 defect 3;
+//  - a follow-up turn that supplies one side COMBINES with the earlier
+//    turn's entries instead of asking for a resend — #21164 item 2 defect 4;
+//  - a pipe-table row that names an R#/S# ref is an ENTRY row and is parsed,
+//    never silently dropped; a trailing-minus amount ("$12.50-") is an
+//    unsupported format that is flagged, never matched as positive —
+//    #21164 item 2 defect 5.
 //
 // Arming (buzzygrok #21120 item 3): a fresh no-job chat arms from the message
 // text ALONE — naming the bookkeeping-prep recipe (or asking to prepare a
@@ -63,6 +78,14 @@ const RS_REF_RE = /\b[RS]\d+\b/;
  * parentheses is NOT an amount — "Dec 12" must never read as 12.00.
  */
 const AMOUNT_TOKEN_RE = /\(?[-−]?\$?[-−]?\d[\d,]*(?:\.\d+)?\)?/g;
+/**
+ * A TRAILING minus ("$12.50-") — an unsupported negative format. The token
+ * parser reads the digits BEFORE the minus as a POSITIVE amount, so such an
+ * entry must be flagged and refused, never matched against a positive line
+ * (#21164 item 2 defect 5). The minus must sit directly against the amount
+ * and not precede another digit (a "$12.50-13.00" range is not this form).
+ */
+const TRAILING_MINUS_RE = /(\$\d[\d,]*(?:\.\d+)?)\s*[-−](?!\d)(?!\s*[A-Za-z])/;
 
 export interface ReconcileEntry {
   /** Source ref as written, e.g. "R1" / "S12". */
@@ -77,7 +100,12 @@ export interface ReconcileEntry {
 }
 
 export interface ReconcileParseProblem {
-  kind: "missing-ref" | "duplicate-ref" | "missing-amount" | "unparsable-amount" | "multiple-amounts";
+  kind:
+    | "missing-ref"
+    | "duplicate-ref"
+    | "missing-amount"
+    | "unparsable-amount"
+    | "multiple-amounts";
   ref?: string;
   /** Names the offending entry/ref so the owner knows what to correct. */
   detail: string;
@@ -146,10 +174,12 @@ export function parseReconcileEntries(text: string): ReconcileParse {
   let section: "receipt" | "statement" | null = null;
   for (const segment of normalized.split(/[;\n]+/)) {
     if (!segment.trim()) continue;
-    // A pipe-table row (an owner-pasted table) is table data for the figure
-    // guard, never an R#/S# entry line: skip it so it can never raise a
-    // false missing-ref problem against the entries in the same message.
-    if (segment.trim().startsWith("|")) continue;
+    // A pipe-table row with NO R#/S# ref is table data for the figure guard:
+    // skip it so it can never raise a false missing-ref problem against the
+    // entries in the same message. A row that DOES name a ref is an ENTRY row
+    // (#21164 item 2 defect 5) — it parses like any other entry and is never
+    // silently dropped.
+    if (segment.trim().startsWith("|") && !RS_REF_RE.test(segment)) continue;
     if (/\breceipts?\s*:/i.test(segment)) section = "receipt";
     else if (/\bstatements?\s*:/i.test(segment)) section = "statement";
     const refMatches = [...segment.matchAll(REF_RE)];
@@ -189,6 +219,22 @@ export function parseReconcileEntries(text: string): ReconcileParse {
         });
         continue;
       }
+      // #21164 item 2 defect 5: a TRAILING minus ("$12.50-") is an unsupported
+      // negative form — the token parser reads the digits BEFORE the minus as a
+      // POSITIVE amount. Flag it and refuse the entry: it is never matched
+      // against a positive line and never silently dropped.
+      const trailing = TRAILING_MINUS_RE.exec(entryText);
+      if (trailing && trailing[1] === amounts[0]) {
+        const paren = `(${trailing[1]})`;
+        problems.push({
+          kind: "unparsable-amount",
+          ref,
+          detail:
+            `${ref} amount "${trailing[1]}-" is an unsupported trailing-minus form — ` +
+            `write it as -${trailing[1]} or ${paren} so the sign is unambiguous; it was NOT matched as positive`,
+        });
+        continue;
+      }
       const cents = parseEntryAmount(amounts[0]);
       if (cents === null) {
         problems.push({
@@ -210,7 +256,7 @@ export function parseReconcileEntries(text: string): ReconcileParse {
       rest = rest.replace(amounts[0], " ");
       const label = rest
         .replace(/\b(?:receipts?|statements?)\s*:/gi, " ")
-        .replace(/[.,;:]+/g, " ")
+        .replace(/[.,;:|]+/g, " ")
         .replace(/\s+/g, " ")
         .trim();
       entries.push({ ref, side, label: label || undefined, date, amountCents: cents, raw: entryText.trim() });
@@ -228,6 +274,77 @@ export function parseReconcileEntries(text: string): ReconcileParse {
   return { entries, problems };
 }
 
+// ── conversation entry rebuild (#21164 item 2, defects 3 + 4) ──────────────
+
+interface RefState {
+  /** The LATEST clean entry supplied for this ref — a corrected resend
+   *  replaces the stale copy instead of piling onto it. */
+  entry?: ReconcileEntry;
+  /** Problems for this ref from the latest message that raised any. */
+  problems: ReconcileParseProblem[];
+}
+
+interface CollectedItems {
+  entries: ReconcileEntry[];
+  problems: ReconcileParseProblem[];
+}
+
+/**
+ * Rebuild the entry set from a conversation, LATEST-WINS per ref: when the
+ * owner resends corrected entries, the latest message that supplies a ref
+ * replaces the stale copy, and that ref's older parse problems are erased
+ * with it — #21164 item 2 defect 3: the old error is never repeated after the
+ * owner fixed it. A problem for a ref stands only while no later message
+ * supplies a clean entry for it; a ref-less problem stands only while the
+ * message that raised it is the latest one that raised any problem. Only
+ * texts that carry refs AND amounts are entry messages — confirmation turns
+ * ("confirm R2 S2") and ordinary chatter are skipped, never parsed as
+ * entries. `current` (when given) is always the latest layer, even when it
+ * carries no amounts yet — its parse problems must surface.
+ */
+function collectEntryItems(historyTexts: string[], current?: ReconcileParse): CollectedItems {
+  const layers: ReconcileParse[] = [];
+  for (const t of historyTexts) {
+    const text = String(t ?? "");
+    if (!RS_REF_RE.test(text) || !amountTokens(text).length) continue;
+    layers.push(parseReconcileEntries(text));
+  }
+  if (current) layers.push(current);
+  const state = new Map<string, RefState>();
+  const refless: Array<{ problem: ReconcileParseProblem; msg: number }> = [];
+  layers.forEach((parse, msg) => {
+    for (const e of parse.entries) {
+      const st = state.get(e.ref) ?? { problems: [] };
+      st.entry = e;
+      st.problems = [];
+      state.set(e.ref, st);
+    }
+    for (const pr of parse.problems) {
+      if (pr.ref) {
+        const st = state.get(pr.ref) ?? { problems: [] };
+        st.problems = [pr];
+        state.set(pr.ref, st);
+      } else {
+        refless.push({ problem: pr, msg });
+      }
+    }
+  });
+  const entries: ReconcileEntry[] = [];
+  const problems: ReconcileParseProblem[] = [];
+  for (const st of state.values()) {
+    if (st.problems.length) problems.push(...st.problems);
+    else if (st.entry) entries.push(st.entry);
+  }
+  // A ref-less problem ("an amount line with no R#/S# ref") cannot be keyed to
+  // a ref, so it stands only while the message that raised it is still the
+  // LATEST layer: a corrected resend retires it (#21164 item 2 defect 3).
+  const latest = layers.length - 1;
+  for (const r of refless) {
+    if (r.msg === latest) problems.push(r.problem);
+  }
+  return { entries, problems };
+}
+
 // ── arming ─────────────────────────────────────────────────────────────────
 
 const RECIPE_NAMED_RE = /bookkeeping[\s-]?prep/i;
@@ -236,6 +353,22 @@ const MATCH_ASK_RE = /\bmatch(?:ing|ed)?\b[^.!?]{0,200}\breceipts?\b[^.!?]{0,200
 const RECONCILE_ASK_RE = /\breconcil\w*\b[^.!?]{0,200}\b(?:receipts?|statements?)\b/i;
 const SECTION_HEADER_RE = /\b(?:receipts?|statements?)\s*:/i;
 const CONFIRM_VERB_RE = /\b(?:confirm|matched?|match|pair|accept|approve|yes)\b/i;
+/**
+ * #21164 item 2 defect 1: a NEGATION is not an affirmation. "Do not match
+ * R2 with S2", "Don't confirm R2 S2", "never pair R1 with S3" all refuse the
+ * pairing — treating them as a confirmation would confirm the exact pair the
+ * owner just vetoed. Fail closed: the owner restates the confirmation.
+ */
+const NEGATION_RE =
+  /\b(?:do|does|did)\s+not\b|\b(?:don'?t|doesn'?t|didn'?t|won'?t|wouldn'?t|shan'?t|can'?t|couldn'?t|shouldn'?t|never)\b|\bnot\s+\w*(?:match|confirm|pair|accept|approve)/i;
+/**
+ * #21164 item 2 defect 1: a QUESTION about the matching ("Does R2 match
+ * S2?", "what pairs with R1?", "is R2 matched to S2?") asks — it does not
+ * confirm. A "?" anywhere, an interrogative opener, or an interrogative
+ * word before the confirm verb disqualifies the message.
+ */
+const QUESTION_RE =
+  /\?|^\s*(?:does|do|can|could|should|would|is|are|was|were|what|which|who|whom|why|how)\b|\b(?:does|is|are|was|were|what|which|how)\b[^.!?]*\b(?:match|confirm|pair|accept|approve)\w*/i;
 /** A message that is NOTHING but an affirmation — never a confirmation of a specific pair. */
 const BARE_AFFIRM_RE = /^\s*(?:yes|yeah|yep|yup|ok|okay|sure|do it|go ahead|confirm it|confirmed)\b[.!?]*\s*$/i;
 /**
@@ -258,10 +391,16 @@ export interface OwnerConfirmation {
  * statement ref ("confirm R2 S2", "yes, match R2 with S2"). A bare "yes" —
  * or a message naming more than one ref on either side — is NOT a
  * confirmation: null, so nothing is ever confirmed on an ambiguous reply.
+ * #21164 item 2 defect 1: neither is a NEGATION ("do not match R2 with S2",
+ * "Don't confirm R2 S2") or a QUESTION about the matching ("Does R2 match
+ * S2?") — those refuse or ask; they never confirm. Explicit affirmatives
+ * ("confirm R2 S2", "yes, match R2 to S2", "please confirm R2 and S2")
+ * still confirm.
  */
 export function parseOwnerConfirmation(message: string): OwnerConfirmation | null {
   const text = String(message ?? "");
   if (!CONFIRM_VERB_RE.test(text)) return null;
+  if (NEGATION_RE.test(text) || QUESTION_RE.test(text)) return null;
   const refs = [...text.matchAll(REF_RE)].map((m) => `${m[1]}${m[2]}`);
   const rRefs = [...new Set(refs.filter((r) => r.startsWith("R")))];
   const sRefs = [...new Set(refs.filter((r) => r.startsWith("S")))];
@@ -297,6 +436,12 @@ function armingSignals(input: ReconcileArmingInput) {
   const lastAssistant = historyAssistantTexts.length ? historyAssistantTexts[historyAssistantTexts.length - 1] : "";
   const bareAffirmAfterHeld =
     confirmation === null && BARE_AFFIRM_RE.test(message) && historyHasEntryContent && lastAssistant.includes(HELD_HEADER_HOLDS);
+  // #21164 item 2 defect 4: a follow-up turn that supplies REAL entry data
+  // (parsed entries, not just refs or questions) in a conversation that
+  // already carried entries — e.g. "Statement: S1 Paper $42.15" after a
+  // receipts-only turn — arms as a CONTINUATION: the pass combines it with
+  // the earlier entries instead of asking the owner to resend both sides.
+  const followUpArmed = historyHasEntryContent && parse.entries.length > 0;
   return {
     message,
     historyUserTexts,
@@ -309,6 +454,7 @@ function armingSignals(input: ReconcileArmingInput) {
     recipeNamed,
     worksheetAsk,
     bareAffirmAfterHeld,
+    followUpArmed,
   };
 }
 
@@ -323,7 +469,11 @@ function armingSignals(input: ReconcileArmingInput) {
  *  (d) the message is an explicit confirmation AND either the job is active
  *      or the conversation already carried entries;
  *  (e) the message is a bare affirmation right after a worksheet that holds
- *      candidates — answered with "name both refs", never a confirmation.
+ *      candidates — answered with "name both refs", never a confirmation;
+ *  (f) the conversation already carried entries AND the message supplies
+ *      real entry data — a one-sided follow-up (e.g. the statement side sent
+ *      after a receipts-only turn) COMBINES with the earlier entries instead
+ *      of asking the owner to resend both sides — #21164 item 2 defect 4.
  * It does NOT arm on unrelated chats that merely mention a dollar amount.
  */
 export function armsBookkeepingReconcile(input: ReconcileArmingInput): boolean {
@@ -333,7 +483,8 @@ export function armsBookkeepingReconcile(input: ReconcileArmingInput): boolean {
     (s.worksheetAsk && s.hasEntryContent) ||
     (s.active && (s.hasEntryContent || s.hasRsRefs || s.confirmation !== null)) ||
     (s.confirmation !== null && (s.active || s.historyHasEntryContent)) ||
-    s.bareAffirmAfterHeld
+    s.bareAffirmAfterHeld ||
+    s.followUpArmed
   );
 }
 
@@ -554,7 +705,7 @@ export interface ReconcilePassInput {
 export interface ReconcilePassResult {
   armed: boolean;
   /** Why the turn armed (tests/pins); absent when not armed. */
-  reason?: "recipe" | "worksheet-ask" | "active-job" | "confirmation";
+  reason?: "recipe" | "worksheet-ask" | "active-job" | "confirmation" | "follow-up";
   kind?: "worksheet" | "confirmation" | "ask-to-correct" | "ask-for-entries" | "ask-for-refs";
   /** The deterministic reply. Present exactly when armed. */
   reply?: string;
@@ -576,7 +727,10 @@ export function runBookkeepingReconcilePass(input: ReconcilePassInput): Reconcil
   const askArmed = s.worksheetAsk && s.hasEntryContent;
   const jobArmed = s.active && (s.hasEntryContent || s.hasRsRefs || s.confirmation !== null);
   const confirmArmed = s.confirmation !== null && (s.active || s.historyHasEntryContent);
-  if (!recipeArmed && !askArmed && !jobArmed && !confirmArmed && !s.bareAffirmAfterHeld) return { armed: false };
+  // #21164 item 2 defect 4: a follow-up that supplies real entry data in a
+  // conversation that already carried entries arms as a CONTINUATION and
+  // combines with the earlier entries instead of asking for a resend.
+  if (!recipeArmed && !askArmed && !jobArmed && !confirmArmed && !s.bareAffirmAfterHeld && !s.followUpArmed) return { armed: false };
 
   const reason: ReconcilePassResult["reason"] = recipeArmed
     ? "recipe"
@@ -584,7 +738,9 @@ export function runBookkeepingReconcilePass(input: ReconcilePassInput): Reconcil
       ? "worksheet-ask"
       : jobArmed
         ? "active-job"
-        : "confirmation";
+        : s.followUpArmed && s.confirmation === null && !s.bareAffirmAfterHeld
+          ? "follow-up"
+          : "confirmation";
 
   // 0) A bare affirmation after a held-candidates worksheet: ask the owner to
   //    name both refs. Never a confirmation, never model arithmetic.
@@ -593,24 +749,23 @@ export function runBookkeepingReconcilePass(input: ReconcilePassInput): Reconcil
   }
 
   // 1) Explicit confirmation — rebuild the items from the conversation's own
-  //    entry messages, re-run the matcher, and confirm ONLY the named pair when
-  //    it is a held candidate. A confirmation never falls back to the model.
-  //    Only history texts that carry refs AND amounts are entry messages: the
-  //    confirmation reply itself ("confirm R2 S2") and ordinary chatter are
-  //    skipped, never parsed as entries.
+  //    entry messages (LATEST message that supplies each ref wins, so a
+  //    corrected resend replaces the stale copy and its old parse error is
+  //    never repeated — #21164 item 2 defect 3), replay every EARLIER explicit
+  //    confirmation the owner already gave in chronological order (so
+  //    confirming a second held group never drops the first — defect 2), then
+  //    confirm ONLY the named pair when it is a held candidate. A confirmation
+  //    never falls back to the model. Only history texts that carry refs AND
+  //    amounts are entry messages: the confirmation reply itself
+  //    ("confirm R2 S2") and ordinary chatter are skipped, never parsed as
+  //    entries.
   if (s.confirmation) {
-    const receipts: MatchItemInput[] = [];
-    const statements: MatchItemInput[] = [];
-    const historyProblems: ReconcileParseProblem[] = [];
-    for (const t of s.historyUserTexts) {
-      if (!RS_REF_RE.test(t) || !amountTokens(t).length) continue;
-      const p = parseReconcileEntries(t);
-      historyProblems.push(...p.problems);
-      for (const e of p.entries) (e.side === "receipt" ? receipts : statements).push(toInput(e));
+    const collected = collectEntryItems(s.historyUserTexts);
+    if (collected.problems.length) {
+      return { armed: true, reason, kind: "ask-to-correct", reply: renderAskToCorrect(collected.problems) };
     }
-    if (historyProblems.length) {
-      return { armed: true, reason, kind: "ask-to-correct", reply: renderAskToCorrect(historyProblems) };
-    }
+    const receipts = collected.entries.filter((e) => e.side === "receipt").map(toInput);
+    const statements = collected.entries.filter((e) => e.side === "statement").map(toInput);
     if (!receipts.length || !statements.length) {
       return { armed: true, reason, kind: "ask-for-entries", reply: renderAskForEntries(receipts.length, statements.length) };
     }
@@ -620,22 +775,45 @@ export function runBookkeepingReconcilePass(input: ReconcilePassInput): Reconcil
     } catch (err) {
       return { armed: true, reason, kind: "ask-to-correct", reply: renderMatchFailure(err) };
     }
-    const idx = base.duplicateCandidates.findIndex(
+    // Replay the earlier confirmations first, oldest turn first. A past
+    // confirmation whose pair is no longer held (already confirmed, or the
+    // entries were corrected underneath it) is skipped — the CURRENT
+    // confirmation below decides this turn's reply.
+    let current = base;
+    const confirmedNotes: string[] = [];
+    for (const t of s.historyUserTexts) {
+      const past = parseOwnerConfirmation(t);
+      if (!past) continue;
+      const pastIdx = current.duplicateCandidates.findIndex(
+        (c) =>
+          c.receipts.some((r) => r.ref === past.receiptRef) &&
+          c.statementLines.some((st) => st.ref === past.statementRef),
+      );
+      if (pastIdx < 0) continue;
+      try {
+        current = confirmCandidatePair(current, pastIdx, past.receiptRef, past.statementRef);
+        confirmedNotes.push(`${past.receiptRef} ↔ ${past.statementRef}`);
+      } catch {
+        // An ambiguous or stale past confirmation never blocks the current one.
+      }
+    }
+    const idx = current.duplicateCandidates.findIndex(
       (c) =>
         c.receipts.some((r) => r.ref === s.confirmation!.receiptRef) &&
         c.statementLines.some((st) => st.ref === s.confirmation!.statementRef),
     );
     if (idx < 0) {
-      return { armed: true, reason, kind: "ask-to-correct", reply: renderNotAHeldCandidate(base, s.confirmation) };
+      return { armed: true, reason, kind: "ask-to-correct", reply: renderNotAHeldCandidate(current, s.confirmation) };
     }
     let confirmed: MatchResult;
     try {
-      confirmed = confirmCandidatePair(base, idx, s.confirmation.receiptRef, s.confirmation.statementRef);
+      confirmed = confirmCandidatePair(current, idx, s.confirmation.receiptRef, s.confirmation.statementRef);
     } catch (err) {
       return { armed: true, reason, kind: "ask-to-correct", reply: renderMatchFailure(err) };
     }
+    confirmedNotes.push(`${s.confirmation.receiptRef} ↔ ${s.confirmation.statementRef}`);
     const reply = renderReconciliation(confirmed, {
-      confirmedNote: `Confirmed by the owner: ${s.confirmation.receiptRef} ↔ ${s.confirmation.statementRef}.`,
+      confirmedNote: `Confirmed by the owner: ${confirmedNotes.join(", ")}.`,
     });
     return {
       armed: true,
@@ -649,11 +827,22 @@ export function runBookkeepingReconcilePass(input: ReconcilePassInput): Reconcil
 
   // 2) Fresh / active entry pass — STRICT: any parse problem asks the owner to
   //    correct it; partial data is never matched or totalled.
-  if (s.parse.problems.length) {
-    return { armed: true, reason, kind: "ask-to-correct", reply: renderAskToCorrect(s.parse.problems) };
+  //    #21164 item 2 defect 4: when THIS message supplies only ONE side, it
+  //    COMBINES with the entries the conversation already carries (latest wins
+  //    per ref) instead of asking the owner to resend both sides. A message
+  //    that carries both sides stands alone — a fresh worksheet never mixes
+  //    with an earlier one.
+  const currentHasReceipts = s.parse.entries.some((e) => e.side === "receipt");
+  const currentHasStatements = s.parse.entries.some((e) => e.side === "statement");
+  const oneSided = currentHasReceipts !== currentHasStatements;
+  const collected = oneSided
+    ? collectEntryItems(s.historyUserTexts, s.parse)
+    : { entries: s.parse.entries, problems: s.parse.problems };
+  if (collected.problems.length) {
+    return { armed: true, reason, kind: "ask-to-correct", reply: renderAskToCorrect(collected.problems) };
   }
-  const receipts = s.parse.entries.filter((e) => e.side === "receipt").map(toInput);
-  const statements = s.parse.entries.filter((e) => e.side === "statement").map(toInput);
+  const receipts = collected.entries.filter((e) => e.side === "receipt").map(toInput);
+  const statements = collected.entries.filter((e) => e.side === "statement").map(toInput);
   if (!receipts.length || !statements.length) {
     return { armed: true, reason, kind: "ask-for-entries", reply: renderAskForEntries(receipts.length, statements.length) };
   }

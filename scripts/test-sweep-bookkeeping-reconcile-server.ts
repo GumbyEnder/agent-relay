@@ -301,6 +301,87 @@ console.log("\n(f) the figure guard still blocks an invented figure beside the e
   check(parsePastedTables(msgWithTable).length === 1, "the server-side pasted-table parse finds the one pipe table in the same message");
 }
 
+// ── (g) REVIEWER DEFECTS (#21164 item 2) — multi-turn through chatLoop ───────
+console.log("\n(g) reviewer defects 1-5 — multi-turn through the real server turn");
+{
+  // Defect 1: a NEGATION or QUESTION after a held worksheet never confirms.
+  const userId = "u_bkr_g1";
+  const t1 = await server.chatLoop({ userId, jobId: null, sessionId: null, message: REPRO1 });
+  const sess1 = String((t1 as any).sessionId ?? "");
+  for (const msg of ["Do not match R2 with S2", "Don't confirm R2 S2", "Does R2 match S2?"]) {
+    const neg = await server.chatLoop({ userId, jobId: null, sessionId: sess1, message: msg });
+    const negReply = String((neg as any).reply ?? "");
+    check(!negReply.includes("Confirmed by the owner"), `defect 1: "${msg}" is never answered with "Confirmed by the owner"`);
+    check(!negReply.includes("R2 ↔ S2"), `defect 1: "${msg}" never pairs R2 with S2`);
+  }
+  // (These turns are not confirmations, so they are free to fall through to the
+  // ordinary conversational turn — what is pinned is that NOTHING was confirmed.)
+  // ... while the explicit affirmative still confirms in the same conversation.
+  const aff = await server.chatLoop({ userId, jobId: null, sessionId: sess1, message: "please confirm R2 and S2" });
+  check(String((aff as any).reply ?? "").includes("Confirmed by the owner: R2 ↔ S2"), "defect 1: the explicit affirmative \"please confirm R2 and S2\" STILL confirms");
+  check(externalAttempts.length === 0, "still zero external network attempts after the defect-1 turns");
+}
+{
+  // Defect 2: confirming a SECOND held group keeps the FIRST confirmation.
+  const userId = "u_bkr_g2";
+  const TWO_GROUPS =
+    "use the bookkeeping-prep recipe: Receipts: R1 Dec 2 paper $25.00; R2 Dec 3 pen $25.00; " +
+    "R3 Dec 4 ink $30.00; R4 Dec 5 toner $30.00. Statement: S1 Dec 2 paper $25.00; S2 Dec 4 ink $30.00.";
+  const t1 = await server.chatLoop({ userId, jobId: null, sessionId: null, message: TWO_GROUPS });
+  const sess = String((t1 as any).sessionId ?? "");
+  check(String((t1 as any).reply ?? "").includes(HELD_CHECK_MARKER), "defect 2 fixture: the worksheet holds both groups");
+  const c1 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "confirm R1 S1" });
+  check(String((c1 as any).reply ?? "").includes("Confirmed by the owner: R1 ↔ S1"), "defect 2: the first confirmation lands through chatLoop");
+  const c2 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "confirm R3 S2" });
+  const reply = String((c2 as any).reply ?? "");
+  check(reply.includes("R1 ↔ S1") && reply.includes("R3 ↔ S2"), `defect 2: BOTH confirmations survive the second confirmation turn (got ${JSON.stringify(reply.slice(0, 120))})`);
+  check(!reply.includes(HELD_CHECK_MARKER), "defect 2: nothing is left held after both confirmations");
+  check(externalAttempts.length === 0, "still zero external network attempts after the defect-2 turns");
+}
+{
+  // Defect 3: the LATEST corrected entries win — the old R6 error is never repeated.
+  const userId = "u_bkr_g3";
+  const BROKEN =
+    "use the bookkeeping-prep recipe: Receipts: R1 Dec 2 paper $42.15; R2 Dec 3 lunch $25.00; " +
+    "R3 Dec 4 parking $25.00; R6 Dec 6 hardware. Statement: S1 Dec 2 paper $42.15; S2 Dec 3 lunch $25.00.";
+  const t1 = await server.chatLoop({ userId, jobId: null, sessionId: null, message: BROKEN });
+  const sess = String((t1 as any).sessionId ?? "");
+  check(/R6/.test(String((t1 as any).reply ?? "")) && /correct/i.test(String((t1 as any).reply ?? "")), "defect 3 fixture: the unreadable R6 amount asks to correct");
+  const FIXED = BROKEN.replace("R6 Dec 6 hardware.", "R6 Dec 6 hardware $18.00.");
+  const t2 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: FIXED });
+  check(String((t2 as any).reply ?? "").includes("Bookkeeping worksheet"), "defect 3: the corrected full resend renders the worksheet");
+  const t3 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "confirm R2 S2" });
+  const reply = String((t3 as any).reply ?? "");
+  check(reply.includes("Confirmed by the owner: R2 ↔ S2"), "defect 3: the confirmation after the fix confirms R2 ↔ S2");
+  check(!reply.includes("R6 has no readable amount"), `defect 3: the reply NEVER repeats the old R6 amount error (got ${JSON.stringify(reply.slice(0, 160))})`);
+  check(externalAttempts.length === 0, "still zero external network attempts after the defect-3 turns");
+}
+{
+  // Defect 4: a one-sided follow-up COMBINES with the earlier entries.
+  const userId = "u_bkr_g4";
+  const ONLY_RECEIPTS = "use the bookkeeping-prep recipe for a draft worksheet. Receipts: R1 Dec 2 Office Depot paper $42.15; R2 Dec 3 client lunch $25.00";
+  const t1 = await server.chatLoop({ userId, jobId: null, sessionId: null, message: ONLY_RECEIPTS });
+  const sess = String((t1 as any).sessionId ?? "");
+  check(/missing side/i.test(String((t1 as any).reply ?? "")), "defect 4 fixture: receipts-only asks for the statement side");
+  const t2 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "Statement: S1 Dec 2 Office Depot $42.15" });
+  const reply = String((t2 as any).reply ?? "");
+  check(reply.includes("R1 ↔ S1") && reply.includes("$42.15"), `defect 4: the statement follow-up COMBINES with the earlier receipts into a worksheet (got ${JSON.stringify(reply.slice(0, 120))})`);
+  check(!/missing side/i.test(reply), "defect 4: the owner is NOT asked to resend both sides");
+  check(externalAttempts.length === 0, "still zero external network attempts after the defect-4 turns");
+}
+{
+  // Defect 5: a pipe-table row naming a ref is an entry; a trailing minus is flagged.
+  const userId = "u_bkr_g5";
+  const PIPE = "use the bookkeeping-prep recipe: R1 Paper $42.15\n| R2 | Lunch | $25.00 |\nStatement: S1 Paper $42.15";
+  const t1 = await server.chatLoop({ userId, jobId: null, sessionId: null, message: PIPE });
+  const reply = String((t1 as any).reply ?? "");
+  check(reply.includes("- R2 — Lunch — $25.00"), `defect 5: the pipe-table row R2 is NOT silently dropped (got ${JSON.stringify(reply.slice(0, 160))})`);
+  const t2 = await server.chatLoop({ userId: "u_bkr_g5b", jobId: null, sessionId: null, message: "use the bookkeeping-prep recipe: Receipts: R1 Dec 2 refund $12.50-. Statement: S1 Dec 2 purchase $12.50." });
+  const reply2 = String((t2 as any).reply ?? "");
+  check(reply2.includes("$12.50-") && !reply2.includes("R1 ↔ S1"), `defect 5: the trailing-minus form is flagged, NEVER matched as positive (got ${JSON.stringify(reply2.slice(0, 160))})`);
+  check(externalAttempts.length === 0, "still zero external network attempts after the defect-5 turns");
+}
+
 check(externalAttempts.length === 0, `FINAL: zero external (non-127.0.0.1) network attempts across all turns (got ${JSON.stringify(externalAttempts)})`);
 gateway.close();
 console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);
