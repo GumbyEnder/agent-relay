@@ -78,6 +78,18 @@ function normalizeEvidence(text: string): string {
 }
 
 /**
+ * #21180 item 3 (PR #1030 round 2): curly quotes (U+2019 ’ / U+2018 ‘, as
+ * typed by mobile keyboards and macOS) carry the same meaning as the
+ * straight apostrophe in every negation/cancellation pattern here.
+ * Normalising the input ONCE at the top of the public entry points is the
+ * safest fix — every regex below then matches both spellings without a
+ * `['’]` class sprinkled through a dozen patterns.
+ */
+function normalizeApostrophes(text: string): string {
+  return String(text ?? "").replace(/[\u2018\u2019\u201A\u201B\u02BC\uFF07]/g, "'");
+}
+
+/**
  * True when the sender value traces to the evidence (the owner's own words
  * plus confirmed company/profile facts). Whole-value substring first; then
  * every significant word of the value must appear — a value whose only
@@ -370,11 +382,18 @@ const INVOICE_NEGATED_RE =
  * "I don't need that invoice…" — are refusals too and must leave the
  * forced path. `send` stays OUT of every branch: "do not send the invoice
  * to Acme Corp yet." prohibits delivery, not creation, and stays an answer.
+ *
+ * #21180 item 3 (PR #1030 round 2): "I don't want an invoice…" — the
+ * want-form with no creation verb — is a refusal too; and every regex here
+ * runs on apostrophe-normalised input, so curly quotes (U+2019) typed on
+ * mobile/macOS match exactly like straight ones (see normalizeApostrophes).
  */
 const INVOICE_NEGATED_CREATION_RE = new RegExp(
   "\\b(?:don't|dont|do\\s+not|never|stop)\\s+(?:to\\s+)?(?:write|draft|create|make|generate|prepare|issue|bill|produce)\\b" +
   "|" +
   "\\b(?:don't|dont|do\\s+not|never)\\s+want\\s+(?:you\\s+|us\\s+|anyone\\s+)?(?:to\\s+)?(?:write|draft|create|make|generate|prepare|issue|bill|produce)\\b" +
+  "|" +
+  "\\b(?:don't|dont|do\\s+not|never)\\s+want\\s+(?:an?\\s+|the\\s+|that\\s+|this\\s+|my\\s+|our\\s+|your\\s+)?invoices?\\b" +
   "|" +
   "\\bno\\s+invoices?\\b(?!\\s*(?:number|no\\.?|#))" +
   "|" +
@@ -400,6 +419,16 @@ const INVOICE_NEGATED_CREATION_RE = new RegExp(
  */
 const INVOICE_CANCEL_RE = new RegExp(
   "^(?:stop|hold\\s+off|forget\\s+(?:it|that|this)|never\\s+mind|cancel)\\b" +
+    "|" +
+    // #21180 item 3 (PR #1030 round 2): a bare `cancel` at a clause/sentence
+    // boundary — optionally behind a politeness/adverb marker ("Please
+    // cancel.", "Actually cancel.", "Go ahead and cancel.") — or `cancel`
+    // directly on `invoice` with no article ("Cancel invoice."). The
+    // boundary lookahead (punctuation, clause end, or bare `invoice`) keeps
+    // job descriptions like "cancelled order cleanup" and "cancel fees
+    // cleanup" out: neither has `cancel` at a boundary followed by nothing
+    // but punctuation or `invoice`.
+    "(?:^|[.!?]\\s+|[,;:]\\s+)(?:(?:please|actually|just)\\s+|go\\s+ahead\\s+and\\s+)?cancel\\b(?:\\s*(?:[.,!?;:]|$)|\\s+invoices?\\b)" +
     "|" +
     "\\b(?:" +
     "cancel(?:s|led)?\\s+(?:it|that|this|them|off)\\b|" +
@@ -597,6 +626,25 @@ const FUNCTION_EDGE_RE = new RegExp(
   "i",
 );
 
+/**
+ * #21180 item 3 (PR #1030 round 2): uncertainty/filler phrases name NO
+ * work. "The client is Acme Corp. Not sure, $1,200." previously matched
+ * `WORK_NEAR_AMOUNT_RE` on "Not sure" and returned [] — forcing the draft —
+ * where the honest answer is to ask which job or work it bills for. Checked
+ * against every captured work phrase (doing-verb object, "for …", and
+ * near-amount), so an uncertainty anywhere in the answer stays an ask.
+ * The curly-apostrophe class covers prior turns read straight from history.
+ */
+const UNCERTAINTY_WORK_RE = new RegExp(
+  "^(?:" +
+    "not\\s+(?:sure|certain|decided|known)(?:\\s+(?:yet|just))?|" +
+    "not\\s+sure\\s+yet|unsure|uncertain|unknown|undecided|" +
+    "tbd|tbc|idk|dunno|no\\s+idea|nothing\\s+yet|not\\s+yet|" +
+    "haven['’]?t\\s+decided|have\\s+not\\s+decided|anything|whatever" +
+  ")\\b",
+  "i",
+);
+
 function namesWorkIn(text: string): boolean {
   const t = String(text ?? "");
   if (!t.trim()) return false;
@@ -605,21 +653,32 @@ function namesWorkIn(text: string): boolean {
     /\b(?:the|this|that)\s+job\s+(?:we|i|they)\b/i.test(t);
   if (genericJob) return false;
   const workVerb = WORK_VERB_RE.exec(t);
-  if (workVerb && isWorkPhrase(workVerb[1])) return true;
+  if (workVerb && isWorkPhrase(workVerb[1]) && !UNCERTAINTY_WORK_RE.test(workVerb[1])) return true;
   const m = /\bfor\s+(?:(?:the|a|an)\s+)?([a-z][a-z'-]{2,}(?:\s+[a-z][a-z'-]{2,}){0,2})/i.exec(t);
-  if (m && isWorkPhrase(m[1])) return true;
+  if (m && isWorkPhrase(m[1]) && !UNCERTAINTY_WORK_RE.test(m[1])) return true;
   // #21164 item 3 (PR #1030 review): the discovery answer states the work as
   // a bare phrase right beside the amount ("Scrap metal cleanup, $1,200.") —
   // no doing verb, no "for". A 1-3 word phrase sitting immediately against a
   // punctuation-separated amount names the work when neither end is generic
   // or a function word ("them for $1,200", "plumbing for, $300" name nothing).
+  // #21180 item 3 (round 2): an uncertainty phrase ("Not sure, $1,200.")
+  // names no work either, however non-generic its edges look.
   const nearAmount = WORK_NEAR_AMOUNT_RE.exec(t);
   if (nearAmount) {
     const words = nearAmount[1].split(/\s+/);
+    // #21180 item 3 (round 2): the capture can start AFTER a short leading
+    // word the pattern's `[a-z'-]{3,}` skips ("No idea, $1,200." captures
+    // only "idea"), so the uncertainty check runs on the preceding word
+    // joined to the capture — "No idea" names no work either.
+    const before = t.slice(0, nearAmount.index).trimEnd();
+    const lastBefore = /([A-Za-z'’]+)\s*$/.exec(before)?.[1] ?? "";
+    const phraseWithLead = lastBefore ? `${lastBefore} ${nearAmount[1]}` : nearAmount[1];
     if (
       isWorkPhrase(nearAmount[1]) &&
       !FUNCTION_EDGE_RE.test(words[0]) &&
-      !FUNCTION_EDGE_RE.test(words[words.length - 1])
+      !FUNCTION_EDGE_RE.test(words[words.length - 1]) &&
+      !UNCERTAINTY_WORK_RE.test(nearAmount[1]) &&
+      !UNCERTAINTY_WORK_RE.test(phraseWithLead)
     ) {
       return true;
     }
@@ -694,7 +753,9 @@ function referencedArtifactInPrior(message: string, prior: string): boolean {
  * numbered invoice / arithmetic on an invoice.
  */
 export function underSpecifiedInvoiceMissing(message: string, context?: InvoiceAskContext): string[] {
-  const m = String(message || "").trim();
+  // #21180 item 3 (PR #1030 round 2): curly quotes normalised once, at the
+  // top — every pattern below then matches mobile/macOS apostrophes too.
+  const m = normalizeApostrophes(String(message || "")).trim();
   if (m.length < 8 || !INVOICE_WRITE_ASK_RE.test(m)) return [];
   // A leading information question ("How do I write an invoice…") is a how-to, not an invoice to produce.
   if (/^\s*(?:how|what|what's|when|where|why|which)\b/i.test(m) && !/^\s*(?:can|could|would)\s+you\b/i.test(m)) return [];
@@ -792,7 +853,7 @@ const INVOICE_NEGATED_VERB_G = new RegExp(INVOICE_NEGATED_RE.source, "gi");
  * `INVOICE_NEGATED_CREATION_RE` and a don't-send-only answer stays an answer.
  */
 export function isInvoiceCancelOrRefusal(text: string): boolean {
-  const t = String(text ?? "");
+  const t = normalizeApostrophes(String(text ?? ""));
   return INVOICE_NEGATED_CREATION_RE.test(t) || INVOICE_CANCEL_RE.test(t);
 }
 
@@ -815,7 +876,9 @@ export function isInvoiceCancelOrRefusal(text: string): boolean {
  * with no affirmative creation clause left.
  */
 export function invoiceFollowUpMissing(message: string, context?: InvoiceAskContext): string[] | null {
-  const m = String(message || "").trim();
+  // #21180 item 3 (PR #1030 round 2): curly quotes normalised once, at the
+  // top — every pattern below (and the negation strip) matches both spellings.
+  const m = normalizeApostrophes(String(message || "")).trim();
   if (!m || m.length > 800) return null;
   // A leading information question is not an answer.
   if (/^\s*(?:how|what|what's|when|where|why|which)\b/i.test(m) && !/^\s*(?:can|could|would)\s+you\b/i.test(m)) return null;

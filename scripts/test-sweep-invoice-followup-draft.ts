@@ -242,6 +242,89 @@ if (invoiceFollowUpMissing && isInvoiceCancelOrRefusal) {
     Array.isArray(dontSendYetMiss) && dontSendYetMiss.length === 0,
     `"${DONT_SEND_YET}" still answers — every fact present, NO missing facts (got ${JSON.stringify(dontSendYetMiss)})`,
   );
+
+  // ── #21180 item 3 (PR #1030 round 2): the exact reviewer failures, pinned ──
+  // (A) Cancellations with a politeness/adverb marker before `cancel`, and
+  // `cancel` bare on `invoice` with no article — these returned [] on
+  // f34c5a57 and wrongly forced the draft; they must leave the forced path.
+  for (const cancel of [
+    "The client is Acme Corp. Please cancel.",
+    "The client is Acme Corp. Actually cancel.",
+    "The client is Acme Corp. Cancel invoice.",
+    "The client is Acme Corp. Go ahead and cancel.",
+  ]) {
+    check(isInvoiceCancelOrRefusal(cancel), `isInvoiceCancelOrRefusal recognises "${cancel}"`);
+    check(
+      invoiceFollowUpMissing(cancel, { priorText: COMPLETE_PRIOR.join("\n"), priorTurns: COMPLETE_PRIOR }) === null,
+      `"${cancel}" leaves the forced path — NOT an answer even with every fact present`,
+    );
+    check(
+      underSpecifiedInvoiceMissing(cancel, { priorText: COMPLETE_PRIOR.join("\n") }).length === 0,
+      `"${cancel}" is NOT re-asked for facts it will never supply`,
+    );
+  }
+  // (B) Refusals: `don't want` directly before `an invoice` (no creation
+  // verb), and curly-apostrophe (U+2019) variants — normalised once at the
+  // top of the guard, so both spellings leave the forced path.
+  for (const refusal of [
+    "I don't want an invoice for Acme Corp.",
+    "I don’t want an invoice for Acme Corp.",
+    "I don’t want you to write an invoice for Acme Corp.",
+    "Don’t write the invoice for Acme Corp.",
+    "I don’t need the invoice for Acme Corp.",
+  ]) {
+    check(isInvoiceCancelOrRefusal(refusal), `isInvoiceCancelOrRefusal recognises the refusal "${refusal}"`);
+    check(
+      invoiceFollowUpMissing(refusal, { priorText: COMPLETE_PRIOR.join("\n"), priorTurns: COMPLETE_PRIOR }) === null,
+      `"${refusal}" leaves the forced path — NOT an answer even with every fact present`,
+    );
+    check(
+      underSpecifiedInvoiceMissing(refusal, { priorText: COMPLETE_PRIOR.join("\n") }).length === 0,
+      `"${refusal}" is NOT re-asked for facts it will never supply`,
+    );
+  }
+  // (C) Uncertainty is NOT work: "Not sure" beside the amount names no work,
+  // so a cold answer asking only client+amount must re-ask for the work.
+  for (const unsure of [
+    "The client is Acme Corp. Not sure, $1,200.",
+    "The client is Acme Corp. Unsure, $1,200.",
+    "The client is Acme Corp. Not certain yet, $1,200.",
+    "The client is Acme Corp. Haven't decided, $1,200.",
+    "The client is Acme Corp. No idea, $1,200.",
+  ]) {
+    check(!isInvoiceCancelOrRefusal(unsure), `"${unsure}" is NOT a cancellation/refusal — it is an answer`);
+    const unsureMiss = invoiceFollowUpMissing(unsure);
+    check(
+      Array.isArray(unsureMiss) &&
+        unsureMiss.length === 1 &&
+        /job|work/i.test(unsureMiss[0]),
+      `"${unsure}" asks ONLY for the work — uncertainty names no work (got ${JSON.stringify(unsureMiss)})`,
+    );
+  }
+  // Preserved regressions (#21164 / #21131): the new branches above did NOT
+  // re-broaden over work content or delivery prohibitions.
+  check(!isInvoiceCancelOrRefusal("Scrap metal cleanup"), "'Scrap metal cleanup' is still NOT a cancellation");
+  check(!isInvoiceCancelOrRefusal("cancelled order cleanup"), "'cancelled order cleanup' is still NOT a cancellation");
+  check(
+    Array.isArray(invoiceFollowUpMissing("The client is Acme Corp. Scrap metal cleanup, $1,200.", {
+      priorText: COMPLETE_PRIOR.join("\n"),
+      priorTurns: COMPLETE_PRIOR,
+    })) &&
+      invoiceFollowUpMissing("The client is Acme Corp. Scrap metal cleanup, $1,200.", {
+        priorText: COMPLETE_PRIOR.join("\n"),
+        priorTurns: COMPLETE_PRIOR,
+      })!.length === 0,
+    "the scrap-metal work description still has NO missing facts — forces the draft",
+  );
+  check(
+    !/job|work/i.test(
+      (invoiceFollowUpMissing("The client is Acme Corp. I did kitchen plumbing repairs for them for $1,200.", {
+        priorText: TURN1,
+        priorTurns: [TURN1],
+      }) ?? []).join(" "),
+    ),
+    "a real work description ('kitchen plumbing repairs') is NOT caught by the uncertainty gate",
+  );
 }
 
 // Copula / label client naming through the fresh-ask predicate (#20926 case 2 preserved).
@@ -564,6 +647,64 @@ console.log("\nCASE F — 'Scrap metal cleanup' work description forces the draf
     `[F] the forced draft names Acme Corp + scrap metal cleanup + $1,200 (got ${JSON.stringify(turn2.reply)})`,
   );
   check(gw.main > mainBefore, `[F] the completed answer reached the reply model — invoice_followup_go forced (gw.main ${mainBefore} → ${gw.main})`);
+}
+
+// ── CASE G — #21180 item 3 (round 2): new cancellations/refusals keep the
+// ordinary ladder; the uncertainty answer re-asks for the work only.
+console.log("\nCASE G — round-2 cancellations/refusals keep the ordinary ladder; uncertainty re-asks");
+{
+  for (const [label, msg] of [
+    ["G1", "The client is Acme Corp. Please cancel."],
+    ["G2", "The client is Acme Corp. Actually cancel."],
+    ["G3", "The client is Acme Corp. Cancel invoice."],
+    ["G4", "I don't want an invoice for Acme Corp."],
+    ["G5", "I don’t want you to write an invoice for Acme Corp."],
+  ] as Array<[string, string]>) {
+    const userId = "u_invfu_" + label.toLowerCase();
+    const sessionId = "sess_invfu_" + label.toLowerCase();
+    scenario.reply = "THE ORDINARY LADDER REPLY — NOT AN INVOICE DRAFT";
+
+    const turn1 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN1 });
+    check(String(turn1.reply).startsWith("Before I write the invoice, tell me"), `[${label}] turn 1 asks the targeted question`);
+
+    const turn2 = await server.chatLoop({ userId, jobId: null, sessionId, message: msg });
+    check(
+      !String(turn2.reply).startsWith("Before I write the invoice, tell me"),
+      `[${label}] the cancellation/refusal is NOT met with a missing-facts re-ask (got ${JSON.stringify(turn2.reply)})`,
+    );
+    check(
+      !/# Invoice/i.test(String(turn2.reply)) && !String(turn2.reply).includes("Acme Corp"),
+      `[${label}] the cancellation/refusal does NOT draft an invoice for Acme Corp (got ${JSON.stringify(turn2.reply)})`,
+    );
+  }
+  // The uncertainty answer re-asks for the WORK only — client and amount were
+  // supplied, "Not sure" names no work.
+  {
+    const userId = "u_invfu_g6";
+    const sessionId = "sess_invfu_g6";
+    scenario.reply = "THE REPLY MODEL MUST NOT RUN ON AN INCOMPLETE ANSWER";
+
+    const turn1 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN1 });
+    check(String(turn1.reply).startsWith("Before I write the invoice, tell me"), `[G6] turn 1 asks the targeted question`);
+
+    const mainBefore = gw.main;
+    const turn2 = await server.chatLoop({
+      userId,
+      jobId: null,
+      sessionId,
+      message: "The client is Acme Corp. Not sure, $1,200.",
+    });
+    check(turn2.ok === true, `[G6] the uncertainty turn answered (err=${String((turn2 as any).error ?? "")})`);
+    check(
+      String(turn2.reply).startsWith("Before I write the invoice, tell me") && /job|work/i.test(String(turn2.reply)),
+      `[G6] "Not sure" names no work — the reply re-asks for the work (got ${JSON.stringify(turn2.reply)})`,
+    );
+    check(
+      !/client/i.test(String(turn2.reply)),
+      `[G6] the re-ask does NOT repeat the client (it was named) (got ${JSON.stringify(turn2.reply)})`,
+    );
+    check(gw.main === mainBefore, `[G6] the incomplete answer stayed on the quick path — no model call (gw.main ${mainBefore} → ${gw.main})`);
+  }
 }
 
 // ── 3. source pins — the routing is invoice-scoped ──────────────────────────
