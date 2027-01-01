@@ -363,29 +363,58 @@ const INVOICE_NEGATED_RE =
  * ("Don't write the invoice for Acme Corp.", "don't create/draft/make/…").
  * Delivery verbs (send/submit) are deliberately absent — "do not send
  * anything" scopes sending, not the writing, and stays an answer.
+ *
+ * #21164 item 3 (PR #1030 review): the refusal-to-create phrasings the
+ * verb-adjacent form missed — "I don't want you to write an invoice…",
+ * "No invoice for Acme Corp, please.", "I no longer need the invoice…",
+ * "I don't need that invoice…" — are refusals too and must leave the
+ * forced path. `send` stays OUT of every branch: "do not send the invoice
+ * to Acme Corp yet." prohibits delivery, not creation, and stays an answer.
  */
-const INVOICE_NEGATED_CREATION_RE =
-  /\b(?:don't|dont|do\s+not|never|stop)\s+(?:to\s+)?(?:write|draft|create|make|generate|prepare|issue|bill|produce)\b/i;
+const INVOICE_NEGATED_CREATION_RE = new RegExp(
+  "\\b(?:don't|dont|do\\s+not|never|stop)\\s+(?:to\\s+)?(?:write|draft|create|make|generate|prepare|issue|bill|produce)\\b" +
+  "|" +
+  "\\b(?:don't|dont|do\\s+not|never)\\s+want\\s+(?:you\\s+|us\\s+|anyone\\s+)?(?:to\\s+)?(?:write|draft|create|make|generate|prepare|issue|bill|produce)\\b" +
+  "|" +
+  "\\bno\\s+invoices?\\b(?!\\s*(?:number|no\\.?|#))" +
+  "|" +
+  "\\bno\\s+longer\\s+(?:need|want)\\s+(?:an?\\s+|the\\s+|that\\s+|this\\s+|my\\s+|our\\s+|your\\s+)?invoices?\\b" +
+  "|" +
+  "\\b(?:don't|dont|do\\s+not|never)\\s+need\\s+(?:an?\\s+|the\\s+|that\\s+|this\\s+|my\\s+|our\\s+|your\\s+)?invoices?\\b",
+  "i",
+);
 /**
  * #21131 item 1: an explicit cancellation or refusal of the invoice/ask
  * itself ("Cancel that.", "Never mind the invoice.", "Call it off",
  * "Scrap the invoice", "Forget it"). These are refusals to create the
  * invoice, not answers to the missing-facts ask — they keep the ordinary
  * path and must never force the follow-up draft.
+ *
+ * #21164 item 3 (PR #1030 review): cancellation detection is limited to
+ * ACTUAL cancellation instructions — the verb must carry an object or
+ * pronoun ("cancel that", "cancel it", "cancel the/this invoice",
+ * "cancel my invoice request", "scrap the invoice"). The bare stems
+ * (`cancel`, `scrap`) are gone: a past-tense adjective describing the JOB
+ * ("cancelled order cleanup", "scrap metal cleanup") is work content, not
+ * a cancellation, and must never cancel the ask.
  */
 const INVOICE_CANCEL_RE = new RegExp(
   "^(?:stop|hold\\s+off|forget\\s+(?:it|that|this)|never\\s+mind|cancel)\\b" +
     "|" +
     "\\b(?:" +
-    "cancel(?:s|led|l)?|never\\s*mind|" +
+    "cancel(?:s|led)?\\s+(?:it|that|this|them|off)\\b|" +
+    "cancel(?:s|led)?\\s+(?:my|our|your|the)\\s+(?:invoices?|bills?|requests?)\\b|" +
+    "never\\s*mind\\b|" +
     "forget\\s+(?:it|that|this|the\\s+invoices?|your\\s+invoices?|our\\s+invoices?)|" +
-    "scrap(?:s|ped)?|abort|" +
+    "scrap(?:s|ped)?\\s+(?:it|that|this|them|off)\\b|" +
+    "scrap(?:s|ped)?\\s+(?:my|our|your|the)\\s+(?:invoices?|bills?|requests?)\\b|" +
+    "abort\\b|" +
     "call\\s+(?:it|that|this)\\s+off\\b|call\\s+off\\b|" +
     "drop\\s+(?:it|that|this)\\b|" +
     "leave\\s+(?:it|that|this)(?:\\s+alone)?\\b|" +
     "skip\\s+(?:it|that|this)\\b|" +
     "stop\\s+(?:it|that|this)\\b" +
-  ")\\b",
+  ")",
   "i",
 );
 /** (c) A display/review-only ask ("just show me the totals"). */
@@ -546,6 +575,28 @@ function isWorkPhrase(phrase: string): boolean {
 const WORK_VERB_RE =
   /\b(?:did|doing|done|performed|performs|completed|completes|finished|finishes|worked\s+on|working\s+on|carried\s+out)\s+(?:(?:the|a|an)\s+)?([a-z][a-z'-]{2,}(?:\s+(?!for\b|to\b|and\b|with\b|of\b|at\b|in\b|on\b|by\b|from\b|that\b|which\b|who\b|they\b|he\b|she\b|we\b|you\b|it\b|them\b|us\b|me\b|my\b|our\b|your\b|his\b|her\b|their\b|is\b|was\b|are\b|were\b|has\b|have\b|had\b|but\b|or\b|so\b|as\b)[a-z][a-z'-]{2,}){0,2})/i;
 
+/**
+ * #21164 item 3 (PR #1030 review): the discovery answer states the work as a
+ * bare phrase right beside the amount ("Scrap metal cleanup, $1,200.") — no
+ * doing verb, no "for". A 1-3 word phrase sitting immediately against a
+ * punctuation-separated amount names the work when neither end is generic or
+ * a function word ("them for $1,200", "plumbing for, $300" name nothing).
+ */
+const WORK_NEAR_AMOUNT_RE = new RegExp(
+  "\\b([a-z][a-z'-]{2,}(?:\\s+[a-z][a-z'-]{2,}){0,2})\\s*[,:]\\s*" +
+    "(?:[$£€]\\s?\\d|\\b\\d[\\d,]*(?:\\.\\d+)?\\s?(?:dollars?|bucks?|usd|eur|gbp)\\b)",
+  "i",
+);
+/** Function/invoice-field words that carry no work identity at a phrase edge. */
+const FUNCTION_EDGE_RE = new RegExp(
+  "^(?:for|to|of|in|on|at|by|with|from|and|or|the|a|an|my|your|our|their|his|her|its|" +
+    "it|that|this|these|those|them|us|me|you|he|she|we|i|is|was|were|be|been|being|" +
+    "will|would|can|could|should|do|does|did|done|have|has|had|about|around|plus|less|per|via|" +
+    "due|total|amount|price|cost|balance|invoice|bills?|payment|pay|paid|owe[sd]?|owing|" +
+    "estimates?|quotes?|quotations?|clients?|customers?|charges?|charged)\\b",
+  "i",
+);
+
 function namesWorkIn(text: string): boolean {
   const t = String(text ?? "");
   if (!t.trim()) return false;
@@ -556,8 +607,24 @@ function namesWorkIn(text: string): boolean {
   const workVerb = WORK_VERB_RE.exec(t);
   if (workVerb && isWorkPhrase(workVerb[1])) return true;
   const m = /\bfor\s+(?:(?:the|a|an)\s+)?([a-z][a-z'-]{2,}(?:\s+[a-z][a-z'-]{2,}){0,2})/i.exec(t);
-  if (!m) return false;
-  return isWorkPhrase(m[1]);
+  if (m && isWorkPhrase(m[1])) return true;
+  // #21164 item 3 (PR #1030 review): the discovery answer states the work as
+  // a bare phrase right beside the amount ("Scrap metal cleanup, $1,200.") —
+  // no doing verb, no "for". A 1-3 word phrase sitting immediately against a
+  // punctuation-separated amount names the work when neither end is generic
+  // or a function word ("them for $1,200", "plumbing for, $300" name nothing).
+  const nearAmount = WORK_NEAR_AMOUNT_RE.exec(t);
+  if (nearAmount) {
+    const words = nearAmount[1].split(/\s+/);
+    if (
+      isWorkPhrase(nearAmount[1]) &&
+      !FUNCTION_EDGE_RE.test(words[0]) &&
+      !FUNCTION_EDGE_RE.test(words[words.length - 1])
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -637,6 +704,14 @@ export function underSpecifiedInvoiceMissing(message: string, context?: InvoiceA
   if (EXISTING_INVOICE_RE.test(m) && INVOICE_REFINE_RE.test(m)) return [];
   // (b) A how-to/explanation question about invoices.
   if (INVOICE_HOWTO_RE.test(m)) return [];
+  // #21164 item 3 (PR #1030 review): a clear REFUSAL to create the invoice
+  // ("I don't want you to write an invoice…", "No invoice for Acme Corp,
+  // please.", "I no longer need the invoice…") is not an under-specified ask
+  // either — it leaves the ask path entirely instead of being re-asked for
+  // facts it will never supply. A delivery prohibition is NOT a refusal here
+  // (the delivery verbs stay out of the negated-creation regex), so a
+  // don't-SEND-only turn keeps its existing behaviour.
+  if (isInvoiceCancelOrRefusal(m)) return [];
   // (c) Negated, show-only, or retrieval/query turns.
   if (INVOICE_NEGATED_RE.test(m) || INVOICE_SHOW_ONLY_RE.test(m) || INVOICE_QUERY_RE.test(m)) return [];
   // (d) A template/sample/blank invoice ask.

@@ -186,6 +186,62 @@ if (invoiceFollowUpMissing && isInvoiceCancelOrRefusal) {
       invoiceFollowUpMissing(TURN2, { priorText: TURN1, priorTurns: [TURN1] })!.length === 0,
     "the don't-send-only answer with every fact still has NO missing facts",
   );
+
+  // ── #21164 item 3 (PR #1030 review): refusal-to-create phrasings the
+  // verb-adjacent negation missed, and work descriptions that merely CONTAIN
+  // a cancellation-looking word ──────────────────────────────────────────────
+  const COMPLETE_PRIOR = [
+    TURN1,
+    "The client is Acme Corp. I did kitchen plumbing repairs for them for $1,200.",
+  ];
+  for (const refusal of [
+    "I don't want you to write an invoice for Acme Corp.",
+    "No invoice for Acme Corp, please.",
+    "Actually, I no longer need the invoice for Acme Corp.",
+  ]) {
+    check(isInvoiceCancelOrRefusal(refusal), `isInvoiceCancelOrRefusal recognises the refusal "${refusal}"`);
+    check(
+      invoiceFollowUpMissing(refusal, { priorText: COMPLETE_PRIOR.join("\n"), priorTurns: COMPLETE_PRIOR }) === null,
+      `"${refusal}" leaves the forced path — NOT an answer even with every fact present`,
+    );
+    check(
+      underSpecifiedInvoiceMissing(refusal, { priorText: COMPLETE_PRIOR.join("\n") }).length === 0,
+      `"${refusal}" is NOT re-asked for facts it will never supply`,
+    );
+  }
+  // A job described with a cancellation-looking word is WORK CONTENT, not a
+  // cancellation — the bare `scrap`/`cancelled` stems are gone.
+  check(
+    !isInvoiceCancelOrRefusal("The client is Acme Corp. Scrap metal cleanup, $1,200."),
+    "a job described as scrap-metal work is NOT a cancellation",
+  );
+  check(!isInvoiceCancelOrRefusal("cancelled order cleanup, $1,200"), "a past-tense 'cancelled' describing the job is NOT a cancellation");
+  const scrapMiss = invoiceFollowUpMissing("The client is Acme Corp. Scrap metal cleanup, $1,200.", {
+    priorText: TURN1,
+    priorTurns: [TURN1],
+  });
+  check(
+    Array.isArray(scrapMiss) && scrapMiss.length === 0,
+    `the complete scrap-metal work description has NO missing facts — it forces the draft ([] expected, got ${JSON.stringify(scrapMiss)})`,
+  );
+  // Actual cancellation instructions still cancel.
+  for (const cancel of [
+    "Cancel that.", "Cancel it.", "Cancel the invoice.", "Cancel my invoice request.",
+    "Never mind.", "Forget it.", "Scrap the invoice.", "Scrap it.", "Abort.",
+  ]) {
+    check(isInvoiceCancelOrRefusal(cancel), `isInvoiceCancelOrRefusal still recognises "${cancel}"`);
+  }
+  // The draft-only answer the reviewer named verbatim keeps working.
+  const DONT_SEND_YET = "Do not send the invoice to Acme Corp yet.";
+  check(!isInvoiceCancelOrRefusal(DONT_SEND_YET), "a do-not-SEND prohibition is still NOT a cancel/refusal");
+  const dontSendYetMiss = invoiceFollowUpMissing(DONT_SEND_YET, {
+    priorText: COMPLETE_PRIOR.join("\n"),
+    priorTurns: COMPLETE_PRIOR,
+  });
+  check(
+    Array.isArray(dontSendYetMiss) && dontSendYetMiss.length === 0,
+    `"${DONT_SEND_YET}" still answers — every fact present, NO missing facts (got ${JSON.stringify(dontSendYetMiss)})`,
+  );
 }
 
 // Copula / label client naming through the fresh-ask predicate (#20926 case 2 preserved).
@@ -448,6 +504,11 @@ console.log("\nCASE E — cancel / refuse-to-write keeps the ordinary ladder");
   for (const [label, cancel] of [
     ["E1", "Don't write the invoice for Acme Corp."],
     ["E2", "Cancel that. The client is Acme Corp."],
+    // #21164 item 3: the refusal-to-create phrasings the verb-adjacent
+    // negation missed — they must leave the forced path too.
+    ["E3", "I don't want you to write an invoice for Acme Corp."],
+    ["E4", "No invoice for Acme Corp, please."],
+    ["E5", "Actually, I no longer need the invoice for Acme Corp."],
   ] as Array<[string, string]>) {
     const userId = "u_invfu_" + label.toLowerCase();
     const sessionId = "sess_invfu_" + label.toLowerCase();
@@ -466,6 +527,43 @@ console.log("\nCASE E — cancel / refuse-to-write keeps the ordinary ladder");
       `[${label}] the cancellation does NOT draft an invoice for Acme Corp (got ${JSON.stringify(turn2.reply)})`,
     );
   }
+}
+
+// ── CASE F — #21164 item 3: a work description with cancellation-looking
+// words is ordinary work: every fact present → the draft is forced, no re-ask.
+console.log("\nCASE F — 'Scrap metal cleanup' work description forces the draft");
+{
+  const userId = "u_invfu_f";
+  const sessionId = "sess_invfu_f";
+  const SCRAP_REPLY =
+    "# Invoice\n\nBill to: Acme Corp\n\nScrap metal cleanup — the yard job.\n\n" +
+    "Amount due: $1,200.00\n\nDue on receipt. Nothing has been sent; this draft is for your review.";
+  scenario.reply = SCRAP_REPLY;
+
+  const turn1 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN1 });
+  check(String(turn1.reply).startsWith("Before I write the invoice, tell me"), `[F] turn 1 asks the targeted question`);
+
+  const mainBefore = gw.main;
+  const turn2 = await server.chatLoop({
+    userId,
+    jobId: null,
+    sessionId,
+    message: "The client is Acme Corp. Scrap metal cleanup, $1,200.",
+  });
+  check(turn2.ok === true, `[F] the work-description turn answered (err=${String((turn2 as any).error ?? "")})`);
+  check(
+    !String(turn2.reply).startsWith("Before I write the invoice, tell me"),
+    `[F] the reply is NOT a missing-facts re-ask — every fact was present (got ${JSON.stringify(turn2.reply)})`,
+  );
+  check(
+    !String(turn2.reply).includes(GENERIC_OPENER) && turn2.reply !== OFFER_TEXT && !(turn2 as any).choice,
+    `[F] the reply is not the generic opener / offer chooser (got ${JSON.stringify(turn2.reply)})`,
+  );
+  check(
+    String(turn2.reply).includes("Acme Corp") && /scrap metal/i.test(String(turn2.reply)) && /\$?1,?200/.test(String(turn2.reply)),
+    `[F] the forced draft names Acme Corp + scrap metal cleanup + $1,200 (got ${JSON.stringify(turn2.reply)})`,
+  );
+  check(gw.main > mainBefore, `[F] the completed answer reached the reply model — invoice_followup_go forced (gw.main ${mainBefore} → ${gw.main})`);
 }
 
 // ── 3. source pins — the routing is invoice-scoped ──────────────────────────
