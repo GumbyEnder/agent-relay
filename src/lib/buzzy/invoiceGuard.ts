@@ -29,6 +29,14 @@
  * `customerProposalChecks` and the reminder's checks.
  */
 
+// #21228 item 3 (PR #1035 round 2): the follow-up fact extractor must resolve
+// the amount the owner SETTLED on — a correction supersedes the superseded
+// figure, and a deposit is never the amount due — and must capture the client
+// name in full. The money helpers below are the same integer-cents pair the
+// dedup path already uses (expenseDedup.ts is import-free, so this adds no
+// cycle): parse "$1,200" to cents, format cents back as "$1,200.00".
+import { formatCents, parseAmountToCents } from "./expenseDedup";
+
 // ── sender lines ─────────────────────────────────────────────────────────
 
 /**
@@ -822,6 +830,330 @@ export function underSpecifiedInvoiceMissing(message: string, context?: InvoiceA
 /** Deterministic ask for the missing invoice facts; nothing is sent without approval. */
 const INVOICE_MISSING_ASK_PREFIX = "Before I write the invoice, tell me ";
 const INVOICE_MISSING_ASK_SUFFIX = "Nothing is sent until you approve it.";
+
+// ── #21212 item 1 (live #1030 follow-up failure): the deterministic draft ────
+//
+// The live failure on 752091b0: the follow-up answer supplied every fact and
+// the turn went (invoice_followup_go), but the reply the owner received ONLY
+// CLAIMED a draft — no client line, no work line, no total — and the sentence
+// was broken ("…in the amount of $1,200. is ready for your review…", a
+// template tacked onto a model sentence ending in a period) while unstated
+// SKYX Platforms Corp. branding and Net 30 terms leaked in from memory. The
+// guard never verified the reply carried an invoice BODY, and nothing
+// deterministic produced one from the owner's own facts.
+//
+// These builders produce the whole reply from the owner's stated facts only:
+// a labelled Bill-to line, the work as its own line, the amount as a total
+// line, and a draft-only boundary sentence. No From/sender line, no branding,
+// no payment terms — a fact the owner did not state is a fact that is absent.
+
+export interface InvoiceFollowupFacts {
+  /** The client's name in the owner's own words — in FULL (#21228 item 3:
+   *  "Acme Building Supply Company", never truncated at three words). */
+  client: string;
+  /** The work being billed, as the owner described it. */
+  work: string;
+  /** The amount, exactly as stated ($1,200 stays $1,200) — or, when the owner
+   *  stated a deposit against a total (#21228 item 3), the resolved BALANCE
+   *  due ($1,000.00), never the deposit itself. */
+  amount: string;
+  /** #21228 item 3: the resolved deposit breakdown when the owner stated a
+   *  deposit against a total; `amount` is then the balance. */
+  deposit?: { total: string; paid: string; balance: string };
+}
+
+export interface InvoiceFollowupDraft {
+  /** The full, clean draft reply — the invoice body IS the reply. */
+  text: string;
+  /** The facts it was built from, for the body check. */
+  facts: InvoiceFollowupFacts;
+}
+
+/** All money amounts in a turn, scanned globally. #21228 item 3: the old
+ *  single-`exec` capture took the FIRST amount found, so a deposit ($200)
+ *  shipped as the amount due when the total ($1,200) came later, and a
+ *  superseded figure ("$1,200,") kept its trailing clause comma. */
+const INVOICE_AMOUNT_SCAN_RE = /([$£€]\s?\d[\d,]*(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s?(?:dollars?|bucks?|usd|eur|gbp)\b)/gi;
+
+/** Money already paid against the total — never the amount due (#21228 item 3). */
+const INVOICE_DEPOSIT_CUE_RE =
+  /\b(?:deposits?|down\s*-?\s*payments?|downpayments?|prepaid|pre-?\s*paid|prepayments?|advances?|part\s*-?\s*payments?|partial\s*payments?|initial\s*payments?)\b/i;
+/** The whole-price cue ("the total is", "grand total", "amount due"). */
+const INVOICE_TOTAL_CUE_RE = /\b(?:grand\s+)?totals?\b|\btotal\s+amount\b|\bamount\s+due\b/i;
+/** A figure stated after these SUPERSEDES the earlier ones (#21228 item 3):
+ *  "It was $1,200, correction, it was $1,500" settles on the $1,500. */
+const INVOICE_CORRECTION_CUE_RE =
+  /\b(?:corrections?|corrected|actually|i\s+mean(?:t)?|make\s+it|make\s+that|should\s+(?:be|have\s+been)|scratch\s+(?:that|it)|rather|no\s+wait|correct\s+(?:that|it)|change\s+(?:that|it)|i\s+meant)\b/i;
+
+interface InvoiceAmountToken {
+  raw: string;
+  start: number;
+  end: number;
+}
+
+function scanInvoiceAmountTokens(turn: string): InvoiceAmountToken[] {
+  const out: InvoiceAmountToken[] = [];
+  const re = new RegExp(INVOICE_AMOUNT_SCAN_RE.source, "gi");
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(turn)) !== null) {
+    out.push({ raw: m[1], start: m.index, end: m.index + m[0].length });
+    if (re.lastIndex === m.index) re.lastIndex += 1;
+  }
+  return out;
+}
+
+/** Strip trailing clause punctuation — "$1,200," must never ship (#21228). */
+function cleanInvoiceAmount(raw: string): string {
+  return String(raw ?? "").replace(/\s+/g, " ").replace(/[\s.,;:]+$/g, "").trim();
+}
+
+/** Distance from a token to its NEAREST cue occurrence (0 when adjacent). */
+function nearestCueDistance(turn: string, token: InvoiceAmountToken, cue: RegExp): number {
+  let best = Number.POSITIVE_INFINITY;
+  const re = new RegExp(cue.source, "gi");
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(turn)) !== null) {
+    const cs = m.index;
+    const ce = cs + m[0].length;
+    const d = token.end <= cs ? cs - token.end : ce <= token.start ? token.start - ce : 0;
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+function lastCueIndex(turn: string, cue: RegExp): number | null {
+  let last: number | null = null;
+  const re = new RegExp(cue.source, "gi");
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(turn)) !== null) last = m.index;
+  return last;
+}
+
+/** The resolved amount the owner SETTLED on — or "ambiguous" when several
+ *  amounts carry no clear resolution (the caller then builds NO draft: it
+ *  never guesses, the ordinary reply or a clean ask stands), or null when the
+ *  turn names no amount at all. #21228 item 3: a correction supersedes the
+ *  superseded figure; a deposit against a total resolves to the BALANCE due,
+ *  never to the deposit itself. */
+type InvoiceAmountResolution =
+  | { amount: string; deposit?: { total: string; paid: string; balance: string } }
+  | "ambiguous"
+  | null;
+
+function resolveInvoiceAmount(turn: string): InvoiceAmountResolution {
+  const tokens = scanInvoiceAmountTokens(turn);
+  if (tokens.length === 0) return null;
+  if (tokens.length === 1) return { amount: cleanInvoiceAmount(tokens[0].raw) };
+
+  // A correction supersedes: the first figure stated after the last
+  // correction cue is the settled one ("$1,200, correction, it was $1,500").
+  const cueIdx = lastCueIndex(turn, INVOICE_CORRECTION_CUE_RE);
+  if (cueIdx !== null) {
+    const after = tokens.find((t) => t.start >= cueIdx);
+    return after ? { amount: cleanInvoiceAmount(after.raw) } : "ambiguous";
+  }
+
+  // Deposit against a total: classify each amount by its NEAREST cue and
+  // resolve the balance. Both figures are the owner's own; the balance is
+  // their arithmetic, formatted through the same integer-cents helpers the
+  // dedup path uses ("$1,200" total, "$200" deposit → "$1,000.00" due).
+  const deposits: InvoiceAmountToken[] = [];
+  const totals: InvoiceAmountToken[] = [];
+  for (const t of tokens) {
+    const dd = nearestCueDistance(turn, t, INVOICE_DEPOSIT_CUE_RE);
+    const td = nearestCueDistance(turn, t, INVOICE_TOTAL_CUE_RE);
+    if (dd < td) deposits.push(t);
+    else if (td < dd) totals.push(t);
+  }
+  if (deposits.length === 1 && totals.length === 1 && deposits[0] !== totals[0]) {
+    const totalC = parseAmountToCents(cleanInvoiceAmount(totals[0].raw));
+    const paidC = parseAmountToCents(cleanInvoiceAmount(deposits[0].raw));
+    if (totalC !== null && paidC !== null && totalC > paidC) {
+      const balanceC = totalC - paidC;
+      return {
+        amount: formatCents(balanceC),
+        deposit: { total: formatCents(totalC), paid: formatCents(paidC), balance: formatCents(balanceC) },
+      };
+    }
+  }
+
+  // Several amounts, no cue, no resolvable deposit pair — do not guess.
+  return "ambiguous";
+}
+
+/** The client as a copula/label ("The client is Acme Corp", "client: Acme Corp").
+ *  #21228 item 3: capture the FULL name — the greedy run of capitalized words
+ *  stops at the first non-capital word (a period, newline, semicolon, comma,
+ *  or the next clause), so "Acme Building Supply Company" is no longer
+ *  truncated at three words while "Acme Corp" keeps working. */
+const CLIENT_COPULA_CAPTURE_RE =
+  /\b(?:[Cc]lient|[Cc]ustomer)(?:\s+is\s+|:)\s*(?!the\b|a\b|an\b|our\b|my\b|your\b|someone\b|somebody\b|anyone\b|TBD\b|TBC\b|\[)([A-Z][\w'.-]*(?:\s+[A-Z][\w'-]+)*)/;
+/** The client as a capitalized to/for party ("for Acme Corp", "to Acme Corp").
+ *  #21228 item 3: same full-name capture, no three-word cap. */
+const CLIENT_PREP_CAPTURE_RE =
+  /\b(?:to|for)\s+(?!the\b|a\b|an\b|our\b|my\b|your\b|the\s+client\b|them\b|us\b|me\b|you\b)([A-Z][\w'.-]{2,}(?:\s+[A-Z][\w'-]+)*)/;
+
+function trimClientCapture(raw: string): string {
+  // #21228 item 3: trim trailing clause punctuation and filler words cleanly
+  // ("Acme Corp." / "Acme Corp For" → "Acme Corp").
+  return String(raw ?? "").replace(/[\s.,;]+$/g, "").replace(/\s+(?:for|and|to|of)$/i, "").trim();
+}
+
+function extractClientFact(turn: string): string | null {
+  const copula = CLIENT_COPULA_CAPTURE_RE.exec(turn);
+  if (copula) return trimClientCapture(copula[1]);
+  const prep = CLIENT_PREP_CAPTURE_RE.exec(turn);
+  if (prep && !/\b(?:Client|Customer|Boss|Someone|Somebody|Anyone|Everybody)\b/i.test(prep[0])) return trimClientCapture(prep[1]);
+  return null;
+}
+
+function extractWorkFact(turn: string): string | null {
+  // A generic pointer ("for the job we finished") names no work — the same
+  // gate `namesWorkIn` applies, or the extractor would harvest "last week".
+  const genericJob =
+    /\bfor\s+(?:the\s+|a\s+)?job(?:\s+(?:we|i|they)\b|\s*(?:[.,!?]|$))/i.test(turn) ||
+    /\b(?:the|this|that)\s+job\s+(?:we|i|they)\b/i.test(turn);
+  if (genericJob) return null;
+  const verb = WORK_VERB_RE.exec(turn);
+  if (verb && isWorkPhrase(verb[1]) && !UNCERTAINTY_WORK_RE.test(verb[1])) return verb[1].trim();
+  const forPhrase = /\bfor\s+(?:(?:the|a|an)\s+)?([a-z][a-z'-]{2,}(?:\s+[a-z][a-z'-]{2,}){0,2})/i.exec(turn);
+  if (forPhrase && isWorkPhrase(forPhrase[1]) && !UNCERTAINTY_WORK_RE.test(forPhrase[1])) return forPhrase[1].trim();
+  // The near-amount form ("Scrap metal cleanup, $1,200.") — the same capture
+  // and edge/uncertainty gates `namesWorkIn` applies to it.
+  const nearAmount = WORK_NEAR_AMOUNT_RE.exec(turn);
+  if (nearAmount) {
+    const words = nearAmount[1].split(/\s+/);
+    const before = turn.slice(0, nearAmount.index).trimEnd();
+    const lastBefore = /([A-Za-z'’]+)\s*$/.exec(before)?.[1] ?? "";
+    const phraseWithLead = lastBefore ? `${lastBefore} ${nearAmount[1]}` : nearAmount[1];
+    if (
+      isWorkPhrase(nearAmount[1]) &&
+      !FUNCTION_EDGE_RE.test(words[0]) &&
+      !FUNCTION_EDGE_RE.test(words[words.length - 1]) &&
+      !UNCERTAINTY_WORK_RE.test(nearAmount[1]) &&
+      !UNCERTAINTY_WORK_RE.test(phraseWithLead)
+    ) {
+      return nearAmount[1].trim();
+    }
+  }
+  return null;
+}
+
+/**
+ * Pull the three invoice facts out of the follow-up answer and the prior
+ * turns (newest first — a fact stated in the answer wins over an older one).
+ * Returns null when any fact is missing: the caller then keeps the ordinary
+ * model reply untouched — this builder never guesses a fact.
+ */
+export function invoiceFollowupFacts(message: string, context?: InvoiceAskContext): InvoiceFollowupFacts | null {
+  const turns: string[] = [normalizeApostrophes(String(message ?? ""))];
+  for (const raw of [...(context?.priorTurns ?? [])].reverse()) turns.push(normalizeApostrophes(String(raw ?? "")));
+  for (const raw of [...String(context?.priorText ?? "").split("\n")].reverse()) {
+    const t = raw.trim();
+    if (t) turns.push(normalizeApostrophes(t));
+  }
+  let client: string | null = null;
+  let work: string | null = null;
+  let amount: string | null = null;
+  let deposit: InvoiceFollowupFacts["deposit"];
+  let amountAmbiguous = false;
+  for (const turn of turns) {
+    if (!client) client = extractClientFact(turn);
+    if (!work) work = extractWorkFact(turn);
+    // #21228 item 3: the amount is RESOLVED, not first-found — a correction
+    // supersedes the superseded figure, a deposit against a total resolves to
+    // the balance due, and several amounts with no clear resolution make the
+    // whole fact set null (no draft, no overwrite — the ordinary reply or a
+    // clean ask stands). An ambiguous turn also blocks older figures: the
+    // owner's latest uncertainty supersedes what they said earlier.
+    if (!amount && !amountAmbiguous) {
+      const resolved = resolveInvoiceAmount(turn);
+      if (resolved === "ambiguous") amountAmbiguous = true;
+      else if (resolved) {
+        amount = resolved.amount;
+        deposit = resolved.deposit;
+      }
+    }
+    if (client && work && (amount || amountAmbiguous)) break;
+  }
+  if (!client || !work || !amount) return null;
+  return deposit ? { client, work, amount, deposit } : { client, work, amount };
+}
+
+function capitalizeFirst(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/**
+ * Build the whole draft reply from the owner's facts. One clean builder, one
+ * set of complete sentences: no template can be appended onto a half-sentence
+ * (the live ". is ready for your review" fragment), and nothing unstated —
+ * no sender, no branding (SKYX…), no payment terms (Net 30…) — can ride along.
+ */
+export function buildInvoiceFollowupDraft(facts: InvoiceFollowupFacts): InvoiceFollowupDraft {
+  // #21228 item 3: a deposit against a total prints the owner's OWN figures —
+  // total, deposit paid, and the balance due — so "Amount due" is never the
+  // deposit. The no-deposit path is byte-identical to before.
+  const money = facts.deposit
+    ? `Total: ${facts.deposit.total}\nDeposit paid: ${facts.deposit.paid}\nAmount due: ${facts.deposit.balance}\n`
+    : `Amount due: ${facts.amount}\n`;
+  const text =
+    "**Draft invoice** — for your review, and nothing has been sent.\n\n" +
+    `Bill to: ${facts.client}\n` +
+    `${capitalizeFirst(facts.work)}\n` +
+    money +
+    "\n" +
+    "This is a draft only. Nothing has been sent, and I will not send or email it until you tell me to.";
+  return { text, facts };
+}
+
+/**
+ * Does `reply` actually CARRY the invoice body? A claim ("I have drafted the
+ * invoice for Acme Corp. … in the amount of $1,200 …") names the facts in
+ * prose but has no invoice content: the check requires the client and the
+ * amount to appear AND the reply to be structured — a labelled invoice field
+ * line (Bill to / Total / Amount due / Description …) or at least three
+ * distinct content lines. The live broken single-paragraph claim fails; the
+ * real draft (heading + Bill-to + work + total lines) passes.
+ */
+export function invoiceReplyCarriesDraftBody(reply: string, facts: InvoiceFollowupFacts): boolean {
+  const r = String(reply ?? "");
+  if (!r.trim()) return false;
+  const lower = r.toLowerCase();
+  const clientOk = lower.includes(String(facts.client).toLowerCase());
+  const carries = (value: string): boolean => {
+    const v = String(value ?? "");
+    const norm = v.replace(/[$£€]\s?/g, "").replace(/,/g, "");
+    return lower.includes(v.toLowerCase()) || lower.includes(norm.toLowerCase());
+  };
+  // #21228 item 3: for a resolved deposit the reply carries the body when it
+  // shows the BALANCE due — or the owner's own total AND deposit pair (a
+  // correct breakdown invoice is never overwritten by a stale draft).
+  const amountOk = facts.deposit
+    ? carries(facts.deposit.balance) || (carries(facts.deposit.total) && carries(facts.deposit.paid))
+    : carries(facts.amount);
+  const workOk = String(facts.work)
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((w) => w.length >= 4)
+    .every((w) => lower.includes(w));
+  if (!clientOk || !amountOk || !workOk) return false;
+  const lines = r.split("\n").map((l) => l.trim()).filter(Boolean);
+  const labelled = lines.some((l) =>
+    /^\**\s*(?:bill\s+to|invoice\s+to|client|customer|to|total|subtotal|amount(?:\s+due)?|description|item|itemi[sz]ed|service|job|line\s+item)\**\s*[:\-–—]/i.test(l),
+  );
+  return labelled || lines.length >= 3;
+}
+
+/**
+ * The one call the server makes on a forced follow-up: extract the facts and,
+ * when all three are present, build the deterministic draft. null when any
+ * fact is missing — the ordinary model reply then stands untouched.
+ */
+export function invoiceFollowupDraftReply(message: string, context?: InvoiceAskContext): InvoiceFollowupDraft | null {
+  const facts = invoiceFollowupFacts(message, context);
+  return facts ? buildInvoiceFollowupDraft(facts) : null;
+}
 
 export function invoiceMissingQuestion(missing: string[]): string {
   const items = missing.length ? missing : ["which client it's for", "which job or work it bills for", "what amount to charge"];

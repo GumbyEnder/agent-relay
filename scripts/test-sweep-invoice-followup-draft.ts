@@ -102,6 +102,16 @@ const TURN2_NO_AMOUNT = "The client is Acme Corp. I did kitchen plumbing repairs
 const TURN2_DRAFT_ONLY =
   "Just draft it for Acme Corp — kitchen plumbing, $1,200 — and do not send or email anything.";
 
+// #21228 item 3 (PR #1035 round 2) — the three verbatim follow-up answers from
+// the review, each after turn 1: a deposit against a total; a corrected amount;
+// a client name longer than three words.
+const DEFECT_DEPOSIT =
+  "The client is Acme Corp. I did kitchen plumbing repairs for them. They already paid a $200 deposit; the total is $1,200.";
+const DEFECT_CORRECTION =
+  "The client is Acme Corp. I did kitchen plumbing repairs. It was $1,200, correction, it was $1,500.";
+const DEFECT_LONG_CLIENT =
+  "The client is Acme Building Supply Company. I did kitchen plumbing repairs for them for $1,200.";
+
 // ── 1. PURE — the guard's ask, the follow-up reader, and client naming ──────
 console.log("\npure — the missing-facts ask, the follow-up reader, client naming");
 
@@ -707,6 +717,305 @@ console.log("\nCASE G — round-2 cancellations/refusals keep the ordinary ladde
   }
 }
 
+// ── 2b. #21212 item 1 (live #1030 follow-up failure): DELIVER, never claim ──
+// The reply builder is unit-pinned here, and CASE H drives the server with the
+// EXACT live broken-claim reply (no invoice body, ". is ready" fragment,
+// unstated SKYX branding and Net 30 terms) and asserts the deterministic
+// draft replaces it — with real invoice body lines and nothing sent.
+console.log("\n#21212 — the deterministic draft builder and the body check");
+{
+  const igAny = ig as Record<string, any>;
+  const invoiceFollowupFacts = igAny.invoiceFollowupFacts;
+  const buildInvoiceFollowupDraft = igAny.buildInvoiceFollowupDraft;
+  const invoiceReplyCarriesDraftBody = igAny.invoiceReplyCarriesDraftBody;
+  const invoiceFollowupDraftReply = igAny.invoiceFollowupDraftReply;
+  check(typeof invoiceFollowupDraftReply === "function" && typeof invoiceReplyCarriesDraftBody === "function", "invoiceGuard exports the follow-up draft builders (#21212)");
+
+  if (invoiceFollowupFacts && buildInvoiceFollowupDraft && invoiceReplyCarriesDraftBody && invoiceFollowupDraftReply) {
+    const facts = invoiceFollowupFacts(TURN2, { priorText: TURN1, priorTurns: [TURN1] });
+    check(!!facts && facts.client === "Acme Corp", `the facts extractor finds the client from the copula form (got ${JSON.stringify(facts?.client)})`);
+    check(!!facts && /kitchen plumbing repairs/i.test(facts.work), `the facts extractor finds the work (got ${JSON.stringify(facts?.work)})`);
+    check(!!facts && facts.amount === "$1,200", `the facts extractor keeps the amount exactly as stated (got ${JSON.stringify(facts?.amount)})`);
+    // The 3-turn case: the amount-only turn keeps client+work from prior turns.
+    const facts3 = invoiceFollowupFacts("$1,200", { priorText: [TURN1, TURN2_NO_AMOUNT].join("\n"), priorTurns: [TURN1, TURN2_NO_AMOUNT] });
+    check(!!facts3 && facts3.client === "Acme Corp" && facts3.amount === "$1,200", `the 3-turn facts survive across turns (got ${JSON.stringify(facts3)})`);
+    // No fact → no draft: the builder never guesses.
+    check(invoiceFollowupFacts("$1,200") === null, "a missing client/work means NO draft — the builder never guesses");
+
+    const draft = buildInvoiceFollowupDraft(facts!);
+    check(
+      draft.text.includes("Bill to: Acme Corp") &&
+        /kitchen plumbing repairs/i.test(draft.text) &&
+        draft.text.includes("$1,200"),
+      `[unit] the built draft carries the real invoice body (client line + work line + total) (got ${JSON.stringify(draft.text)})`,
+    );
+    check(!/\. is ready/i.test(draft.text), "[unit] the built draft has NO broken '. is ready' fragment");
+    check(!/SKYX/i.test(draft.text), "[unit] the built draft carries NO SKYX branding the owner never stated");
+    check(!/Net 30/i.test(draft.text), "[unit] the built draft carries NO Net 30 terms the owner never stated");
+    check(/nothing has been sent/i.test(draft.text) && !/\b(?:sent|emailed|wired)\b(?![^.]*not)/i.test(draft.text.replace(/nothing has been sent/gi, "")), "[unit] the built draft is draft-only — nothing sent");
+    // The body check: the live broken claim FAILS; a real draft PASSES.
+    const LIVE_BROKEN_CLAIM_1 =
+      "I have drafted the invoice for your kitchen plumbing repairs for Acme Corp. at the total of $1,200. is ready for your review and approval.";
+    const LIVE_BROKEN_CLAIM_2 =
+      "I have drafted the invoice for Acme Corp. for the kitchen plumbing repairs in the amount of $1,200. is ready for your review and approval before it is sent. It is branded SKYX Platforms Corp. with Net 30 payment terms.";
+    check(!invoiceReplyCarriesDraftBody(LIVE_BROKEN_CLAIM_1, facts!), "the live broken claim carries NO invoice body — the check fails it");
+    check(!invoiceReplyCarriesDraftBody(LIVE_BROKEN_CLAIM_2, facts!), "the live SKYX/Net 30 claim carries NO invoice body — the check fails it");
+    check(invoiceReplyCarriesDraftBody(draft.text, facts!), "the deterministic draft itself carries the body — the check passes it");
+    check(invoiceReplyCarriesDraftBody(DRAFT_REPLY, facts!), "the ordinary model-written draft (Bill-to/work/total lines) passes the body check untouched");
+  }
+}
+
+// ── 2c. #21228 item 3 (PR #1035 round 2): the fact extractor must RESOLVE the
+// amount the owner settled on — a deposit is never the amount due, a corrected
+// figure supersedes the superseded one, and an unresolved pile of amounts means
+// NO draft at all — and must capture the client name IN FULL.
+console.log("\n#21228 item 3 — resolved amounts, deposit balance, full client names");
+{
+  const igAny2 = ig as Record<string, any>;
+  const invoiceFollowupFacts = igAny2.invoiceFollowupFacts;
+  const buildInvoiceFollowupDraft = igAny2.buildInvoiceFollowupDraft;
+  const invoiceReplyCarriesDraftBody = igAny2.invoiceReplyCarriesDraftBody;
+  const invoiceFollowupDraftReply = igAny2.invoiceFollowupDraftReply;
+
+  // The gate: all three verbatim review answers pass the follow-up gate…
+  if (invoiceFollowUpMissing) {
+    for (const [label, msg] of [
+      ["deposit", DEFECT_DEPOSIT],
+      ["correction", DEFECT_CORRECTION],
+      ["long client", DEFECT_LONG_CLIENT],
+    ] as Array<[string, string]>) {
+      const miss = invoiceFollowUpMissing(msg, { priorText: TURN1, priorTurns: [TURN1] });
+      check(Array.isArray(miss) && miss.length === 0, `[unit #21228] the ${label} answer passes the follow-up gate (got ${JSON.stringify(miss)})`);
+    }
+  }
+
+  if (invoiceFollowupFacts && buildInvoiceFollowupDraft && invoiceReplyCarriesDraftBody && invoiceFollowupDraftReply) {
+    // Deposit against a total: the amount due is the BALANCE, never the deposit.
+    const depositFacts = invoiceFollowupFacts(DEFECT_DEPOSIT, { priorText: TURN1, priorTurns: [TURN1] });
+    check(!!depositFacts && depositFacts.client === "Acme Corp", `[unit #21228] the deposit answer finds the client (got ${JSON.stringify(depositFacts?.client ?? null)})`);
+    check(!!depositFacts && /kitchen plumbing repairs/i.test(String(depositFacts?.work ?? "")), `[unit #21228] the deposit answer finds the work (got ${JSON.stringify(depositFacts?.work ?? null)})`);
+    check(!!depositFacts && depositFacts.amount === "$1,000.00", `[unit #21228] the deposit answer resolves the BALANCE due ($1,000.00) — never the $200 deposit (got ${JSON.stringify(depositFacts?.amount ?? null)})`);
+    check(
+      !!depositFacts && JSON.stringify(depositFacts.deposit ?? null) === JSON.stringify({ total: "$1,200.00", paid: "$200.00", balance: "$1,000.00" }),
+      `[unit #21228] the deposit facts carry the owner's own breakdown (got ${JSON.stringify(depositFacts?.deposit ?? null)})`,
+    );
+    const depositDraft = buildInvoiceFollowupDraft(depositFacts!);
+    check(
+      depositDraft.text.includes("Total: $1,200.00") && depositDraft.text.includes("Deposit paid: $200.00") && depositDraft.text.includes("Amount due: $1,000.00"),
+      `[unit #21228] the deposit draft prints total + deposit paid + balance due (got ${JSON.stringify(depositDraft.text)})`,
+    );
+    check(!/Amount due:\s*\$200\b/.test(depositDraft.text), '[unit #21228] the deposit draft NEVER says "Amount due: $200"');
+    check(!/\. is ready/i.test(depositDraft.text) && !/SKYX/i.test(depositDraft.text) && !/Net 30/i.test(depositDraft.text), "[unit #21228] the deposit draft has no '. is ready' fragment, no SKYX, no Net 30");
+
+    // Corrected amount: the corrected figure supersedes; no trailing comma.
+    const correctionFacts = invoiceFollowupFacts(DEFECT_CORRECTION, { priorText: TURN1, priorTurns: [TURN1] });
+    check(!!correctionFacts && correctionFacts.amount === "$1,500", `[unit #21228] the correction supersedes — the settled amount is $1,500, not the superseded $1,200 (got ${JSON.stringify(correctionFacts?.amount ?? null)})`);
+    check(
+      !!correctionFacts && !correctionFacts.amount.endsWith(",") && !correctionFacts.amount.includes("$1,200"),
+      `[unit #21228] the settled amount carries NO trailing comma and NO superseded figure (got ${JSON.stringify(correctionFacts?.amount ?? null)})`,
+    );
+    const correctionDraft = buildInvoiceFollowupDraft(correctionFacts!);
+    check(
+      correctionDraft.text.includes("Amount due: $1,500") && !correctionDraft.text.includes("$1,200"),
+      `[unit #21228] the corrected draft carries $1,500 and never the superseded $1,200 (got ${JSON.stringify(correctionDraft.text)})`,
+    );
+
+    // Long client name: captured IN FULL, billed IN FULL.
+    const longClientFacts = invoiceFollowupFacts(DEFECT_LONG_CLIENT, { priorText: TURN1, priorTurns: [TURN1] });
+    check(!!longClientFacts && longClientFacts.client === "Acme Building Supply Company", `[unit #21228] the client name is captured in full — "Acme Building Supply Company", never truncated (got ${JSON.stringify(longClientFacts?.client ?? null)})`);
+    const longClientDraft = buildInvoiceFollowupDraft(longClientFacts!);
+    check(longClientDraft.text.includes("Bill to: Acme Building Supply Company"), `[unit #21228] the draft bills the FULL client name (got ${JSON.stringify(longClientDraft.text)})`);
+    check(longClientDraft.text.includes("Amount due: $1,200"), "[unit #21228] the long-client draft carries the stated $1,200");
+
+    // Unresolved multiple amounts: NO facts — the builder never guesses.
+    const AMBIGUOUS = "The client is Acme Corp. I did kitchen plumbing repairs. It's $300 or maybe $400, not sure.";
+    const ambiguous = invoiceFollowupFacts(AMBIGUOUS, { priorText: TURN1, priorTurns: [TURN1] });
+    check(ambiguous === null, `[unit #21228] unresolved multiple amounts resolve to NO facts — the builder never guesses (got ${JSON.stringify(ambiguous)})`);
+    check(invoiceFollowupDraftReply(AMBIGUOUS, { priorText: TURN1, priorTurns: [TURN1] }) === null, "[unit #21228] …and therefore NO draft reply is built for an ambiguous amount");
+
+    // The overwrite guard at unit level: a model invoice carrying the CORRECT
+    // resolved amount passes the body check (kept); a wrong-amount one fails.
+    const correctCorrectionInvoice = "# Invoice\n\nBill to: Acme Corp\n\nKitchen plumbing repairs\n\nTotal: $1,500.00\n\nDue on receipt.";
+    check(invoiceReplyCarriesDraftBody(correctCorrectionInvoice, correctionFacts!), "[unit #21228] a correct $1,500 model invoice CARRIES the body against the resolved facts — it must not be overwritten");
+    const staleCorrectionInvoice = "# Invoice\n\nBill to: Acme Corp\n\nKitchen plumbing repairs\n\nTotal: $1,200.00\n\nDue on receipt.";
+    check(!invoiceReplyCarriesDraftBody(staleCorrectionInvoice, correctionFacts!), "[unit #21228] a stale $1,200 invoice does NOT carry the resolved $1,500 body");
+    const correctDepositInvoice = "# Invoice\n\nBill to: Acme Corp\n\nKitchen plumbing repairs\n\nTotal: $1,200.00\n\nDeposit paid: $200.00\n\nAmount due: $1,000.00\n\nDue on receipt.";
+    check(invoiceReplyCarriesDraftBody(correctDepositInvoice, depositFacts!), "[unit #21228] a correct deposit-breakdown invoice CARRIES the body — it must not be overwritten");
+    const wrongDepositInvoice = "# Invoice\n\nBill to: Acme Corp\n\nKitchen plumbing repairs\n\nAmount due: $200.00\n\nDue on receipt.";
+    check(!invoiceReplyCarriesDraftBody(wrongDepositInvoice, depositFacts!), "[unit #21228] an invoice billing the DEPOSIT ($200) does NOT carry the resolved balance body");
+  }
+}
+
+// ── CASE H — #21212 item 1: the live broken-claim reply is REPLACED by the
+// deterministic draft; the owner gets the invoice body, nothing sent, no
+// SKYX / Net 30 / ". is ready" fragments.
+console.log("\nCASE H — the live broken claim is replaced by the delivered draft");
+{
+  const userId = "u_invfu_h";
+  const sessionId = "sess_invfu_h";
+  // The EXACT live failures (buzzygrok #21212 item 1 on 752091b0): a claim
+  // with no invoice body, a broken ". is ready" sentence, and unstated
+  // SKYX branding + Net 30 terms.
+  scenario.reply =
+    "I have drafted the invoice for Acme Corp. for the kitchen plumbing repairs in the amount of $1,200. " +
+    "is ready for your review and approval before it is sent. It is branded SKYX Platforms Corp. with Net 30 payment terms.";
+  const extBefore = externalAttempts.length;
+  const gwBefore = gwRequests.length;
+
+  const turn1 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN1 });
+  check(String(turn1.reply).startsWith("Before I write the invoice, tell me"), `[H] turn 1 asks the targeted question`);
+
+  const turn2 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN2 });
+  check(turn2.ok === true, `[H] the follow-up turn answered (err=${String((turn2 as any).error ?? "")})`);
+  const reply = String(turn2.reply);
+  check(reply.includes("Acme Corp"), `[H] the reply names the client Acme Corp (got ${JSON.stringify(reply)})`);
+  check(/kitchen plumbing repairs/i.test(reply), `[H] the reply names the work (kitchen plumbing repairs)`);
+  check(/\$1,?200/.test(reply), `[H] the reply names the amount $1,200`);
+  // ≥2 distinct invoice-content lines/elements: a labelled Bill-to line AND a
+  // total/amount line — real body lines, not a one-line claim.
+  const contentLines = reply.split("\n").map((l) => l.trim()).filter(Boolean);
+  const billTo = contentLines.filter((l) => /^bill to:/i.test(l.replace(/^\**/, "")));
+  const totalLine = contentLines.filter((l) => /amount due|total/i.test(l));
+  check(billTo.length >= 1 && billTo[0].includes("Acme Corp"), `[H] the reply has a labelled Bill-to line (got ${JSON.stringify(billTo)})`);
+  check(totalLine.length >= 1 && totalLine.some((l) => /\$1,?200/.test(l)), `[H] the reply has a total/amount line carrying $1,200 (got ${JSON.stringify(totalLine)})`);
+  check(contentLines.length >= 3, `[H] the reply is a structured invoice block, not a one-line claim (${contentLines.length} lines)`);
+  check(!/\. is ready/i.test(reply), `[H] the reply has NO broken '. is ready' fragment (got ${JSON.stringify(reply)})`);
+  check(!/SKYX/i.test(reply), `[H] the reply carries NO SKYX branding the owner never stated (got ${JSON.stringify(reply)})`);
+  check(!/Net 30/i.test(reply), `[H] the reply carries NO Net 30 terms the owner never stated (got ${JSON.stringify(reply)})`);
+  check(!/I have drafted the invoice/i.test(reply), `[H] the claim-only sentence is gone — the draft IS the reply (got ${JSON.stringify(reply)})`);
+  check(/nothing has been sent/i.test(reply), `[H] the reply states the draft-only boundary (got ${JSON.stringify(reply)})`);
+  check((turn2 as any).choice === undefined, `[H] no suggestion-chips / choice-button gate (choice=${JSON.stringify((turn2 as any).choice ?? null)})`);
+  check(externalAttempts.length === extBefore, `[H] zero external fetch attempts during the draft turn (was ${extBefore}, now ${externalAttempts.length})`);
+  const nonLlm = gwRequests.slice(gwBefore).filter((u) => !/(\/(models|chat\/completions))(\/|$)/.test(u));
+  check(nonLlm.length === 0, `[H] every gateway request was an LLM endpoint — nothing sent outward (got ${JSON.stringify(nonLlm)})`);
+}
+
+// ── CASE I — #21228 item 3 (PR #1035 round 2): the three verbatim review
+// answers, each driven twice: (a) a broken claim-only model reply must be
+// replaced by the deterministic draft carrying the RESOLVED facts (full client
+// name, settled amount — never the deposit, never the superseded figure, never
+// "$1,200,"); (b) a correct model-written invoice must be KEPT — never
+// overwritten by a stale or wrong-amount draft.
+console.log("\nCASE I — #21228 item 3: resolved facts delivered, correct invoices kept");
+{
+  // (a1) the deposit answer + a broken claim → the draft shows total/deposit/balance.
+  {
+    const userId = "u_invfu_i1";
+    const sessionId = "sess_invfu_i1";
+    scenario.reply =
+      "I have drafted the invoice for Acme Corp. for the kitchen plumbing repairs in the amount of $200. " +
+      "is ready for your review and approval.";
+    const extBefore = externalAttempts.length;
+    const turn1 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN1 });
+    check(String(turn1.reply).startsWith("Before I write the invoice, tell me"), "[I-a1] turn 1 asks the targeted question");
+    const turn2 = await server.chatLoop({ userId, jobId: null, sessionId, message: DEFECT_DEPOSIT });
+    check(turn2.ok === true, `[I-a1] the follow-up turn answered (err=${String((turn2 as any).error ?? "")})`);
+    const reply = String(turn2.reply);
+    check(reply.includes("**Draft invoice**"), `[I-a1] the broken claim was replaced by the deterministic draft (got ${JSON.stringify(reply)})`);
+    check(reply.includes("Bill to: Acme Corp"), `[I-a1] the draft bills Acme Corp (got ${JSON.stringify(reply)})`);
+    check(/kitchen plumbing repairs/i.test(reply), "[I-a1] the draft names the work (kitchen plumbing repairs)");
+    check(
+      reply.includes("Total: $1,200.00") && reply.includes("Deposit paid: $200.00") && reply.includes("Amount due: $1,000.00"),
+      `[I-a1] the draft shows the resolved deposit breakdown — total $1,200.00, deposit $200.00, balance $1,000.00 (got ${JSON.stringify(reply)})`,
+    );
+    check(!/Amount due:\s*\$200\b/.test(reply), `[I-a1] the delivered reply NEVER says "Amount due: $200" (got ${JSON.stringify(reply)})`);
+    check(!/\. is ready/i.test(reply) && !/I have drafted the invoice/i.test(reply), `[I-a1] the broken claim fragment is gone (got ${JSON.stringify(reply)})`);
+    check(/nothing has been sent/i.test(reply), "[I-a1] the draft-only boundary stands");
+    check(externalAttempts.length === extBefore, "[I-a1] zero external fetch attempts during the draft turn");
+  }
+  // (a2) the correction answer + a broken claim → the draft carries $1,500, never $1,200.
+  {
+    const userId = "u_invfu_i2";
+    const sessionId = "sess_invfu_i2";
+    scenario.reply =
+      "I have drafted the invoice for Acme Corp. for the kitchen plumbing repairs in the amount of $1,200. " +
+      "is ready for your review and approval.";
+    const extBefore = externalAttempts.length;
+    const turn1 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN1 });
+    check(String(turn1.reply).startsWith("Before I write the invoice, tell me"), "[I-a2] turn 1 asks the targeted question");
+    const turn2 = await server.chatLoop({ userId, jobId: null, sessionId, message: DEFECT_CORRECTION });
+    check(turn2.ok === true, `[I-a2] the follow-up turn answered (err=${String((turn2 as any).error ?? "")})`);
+    const reply = String(turn2.reply);
+    check(reply.includes("**Draft invoice**"), `[I-a2] the broken claim was replaced by the deterministic draft (got ${JSON.stringify(reply)})`);
+    check(reply.includes("Amount due: $1,500"), `[I-a2] the delivered draft carries the CORRECTED amount $1,500 (got ${JSON.stringify(reply)})`);
+    check(!reply.includes("$1,200"), `[I-a2] the superseded $1,200 appears NOWHERE in the delivered reply (got ${JSON.stringify(reply)})`);
+    check(!/\. is ready/i.test(reply) && !/I have drafted the invoice/i.test(reply), `[I-a2] the broken claim fragment is gone (got ${JSON.stringify(reply)})`);
+    check(/nothing has been sent/i.test(reply), "[I-a2] the draft-only boundary stands");
+    check(externalAttempts.length === extBefore, "[I-a2] zero external fetch attempts during the draft turn");
+  }
+  // (a3) the long-client answer + a broken claim → the draft bills the FULL client name.
+  {
+    const userId = "u_invfu_i3";
+    const sessionId = "sess_invfu_i3";
+    scenario.reply =
+      "I have drafted the invoice for Acme Building Supply. at the total of $1,200. " +
+      "is ready for your review and approval.";
+    const extBefore = externalAttempts.length;
+    const turn1 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN1 });
+    check(String(turn1.reply).startsWith("Before I write the invoice, tell me"), "[I-a3] turn 1 asks the targeted question");
+    const turn2 = await server.chatLoop({ userId, jobId: null, sessionId, message: DEFECT_LONG_CLIENT });
+    check(turn2.ok === true, `[I-a3] the follow-up turn answered (err=${String((turn2 as any).error ?? "")})`);
+    const reply = String(turn2.reply);
+    check(reply.includes("**Draft invoice**"), `[I-a3] the broken claim was replaced by the deterministic draft (got ${JSON.stringify(reply)})`);
+    check(reply.includes("Bill to: Acme Building Supply Company"), `[I-a3] the draft bills the FULL client name (got ${JSON.stringify(reply)})`);
+    check(/kitchen plumbing repairs/i.test(reply), "[I-a3] the draft names the work (kitchen plumbing repairs)");
+    check(/\$1,?200/.test(reply), "[I-a3] the draft carries the stated $1,200");
+    check(!/\. is ready/i.test(reply) && !/I have drafted the invoice/i.test(reply), `[I-a3] the broken claim fragment is gone (got ${JSON.stringify(reply)})`);
+    check(externalAttempts.length === extBefore, "[I-a3] zero external fetch attempts during the draft turn");
+  }
+  // (b1) the deposit answer + a CORRECT model invoice → KEPT, not overwritten.
+  {
+    const userId = "u_invfu_i4";
+    const sessionId = "sess_invfu_i4";
+    scenario.reply =
+      "# Invoice\n\nBill to: Acme Corp\n\nKitchen plumbing repairs — the job finished last week.\n\n" +
+      "Total: $1,200.00\n\nDeposit paid: $200.00\n\nAmount due: $1,000.00\n\n" +
+      "Due on receipt. Nothing has been sent; this draft is for your review.";
+    const turn1 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN1 });
+    check(String(turn1.reply).startsWith("Before I write the invoice, tell me"), "[I-b1] turn 1 asks the targeted question");
+    const turn2 = await server.chatLoop({ userId, jobId: null, sessionId, message: DEFECT_DEPOSIT });
+    check(turn2.ok === true, `[I-b1] the follow-up turn answered (err=${String((turn2 as any).error ?? "")})`);
+    const reply = String(turn2.reply);
+    check(!reply.includes("**Draft invoice**"), `[I-b1] the correct model invoice is KEPT — no deterministic overwrite (got ${JSON.stringify(reply)})`);
+    check(reply.includes("Due on receipt"), "[I-b1] the model's own invoice survived");
+    check(reply.includes("Total: $1,200.00") && reply.includes("Deposit paid: $200.00") && reply.includes("Amount due: $1,000.00"), `[I-b1] the kept invoice shows the full deposit breakdown (got ${JSON.stringify(reply)})`);
+    check(!/Amount due:\s*\$200\b/.test(reply), `[I-b1] the kept invoice NEVER says "Amount due: $200" (got ${JSON.stringify(reply)})`);
+  }
+  // (b2) the correction answer + a CORRECT model invoice for $1,500 → KEPT.
+  {
+    const userId = "u_invfu_i5";
+    const sessionId = "sess_invfu_i5";
+    scenario.reply =
+      "# Invoice\n\nBill to: Acme Corp\n\nKitchen plumbing repairs — the job finished last week.\n\n" +
+      "Total: $1,500.00\n\nDue on receipt. Nothing has been sent; this draft is for your review.";
+    const turn1 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN1 });
+    check(String(turn1.reply).startsWith("Before I write the invoice, tell me"), "[I-b2] turn 1 asks the targeted question");
+    const turn2 = await server.chatLoop({ userId, jobId: null, sessionId, message: DEFECT_CORRECTION });
+    check(turn2.ok === true, `[I-b2] the follow-up turn answered (err=${String((turn2 as any).error ?? "")})`);
+    const reply = String(turn2.reply);
+    check(!reply.includes("**Draft invoice**"), `[I-b2] the correct $1,500 model invoice is KEPT — the stale-$1,200 overwrite is gone (got ${JSON.stringify(reply)})`);
+    check(reply.includes("Due on receipt"), "[I-b2] the model's own invoice survived");
+    check(/1,500/.test(reply), `[I-b2] the delivered reply shows the corrected $1,500 (got ${JSON.stringify(reply)})`);
+    check(!reply.includes("$1,200"), `[I-b2] the superseded $1,200 appears NOWHERE (got ${JSON.stringify(reply)})`);
+  }
+  // (b3) the long-client answer + a CORRECT model invoice → KEPT with the full name.
+  {
+    const userId = "u_invfu_i6";
+    const sessionId = "sess_invfu_i6";
+    scenario.reply =
+      "# Invoice\n\nBill to: Acme Building Supply Company\n\nKitchen plumbing repairs — the job finished last week.\n\n" +
+      "Amount due: $1,200.00\n\nDue on receipt. Nothing has been sent; this draft is for your review.";
+    const turn1 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN1 });
+    check(String(turn1.reply).startsWith("Before I write the invoice, tell me"), "[I-b3] turn 1 asks the targeted question");
+    const turn2 = await server.chatLoop({ userId, jobId: null, sessionId, message: DEFECT_LONG_CLIENT });
+    check(turn2.ok === true, `[I-b3] the follow-up turn answered (err=${String((turn2 as any).error ?? "")})`);
+    const reply = String(turn2.reply);
+    check(!reply.includes("**Draft invoice**"), `[I-b3] the correct model invoice is KEPT (got ${JSON.stringify(reply)})`);
+    check(reply.includes("Bill to: Acme Building Supply Company"), `[I-b3] the kept invoice carries the FULL client name (got ${JSON.stringify(reply)})`);
+    check(reply.includes("Due on receipt"), "[I-b3] the model's own invoice survived");
+  }
+}
+
 // ── 3. source pins — the routing is invoice-scoped ──────────────────────────
 console.log("\nsource pins — the follow-up routing is invoice-scoped");
 {
@@ -728,8 +1037,8 @@ console.log("\nsource pins — the follow-up routing is invoice-scoped");
     "a completed follow-up forces the go step and is traced",
   );
   check(
-    serverSrc.includes('isInvoiceMissingFactsAsk, isInvoiceCancelOrRefusal, invoiceFollowUpMissing } from "./invoiceGuard"'),
-    "the helpers are imported from the invoice-guard module — one definition, shared",
+    serverSrc.includes('invoiceFollowupDraftReply, invoiceReplyCarriesDraftBody, type InvoiceFollowupDraft } from "./invoiceGuard"'),
+    "the follow-up draft builders are imported from the invoice-guard module — one definition, shared (#21212)",
   );
   // #20926 stop-scope wiring preserved.
   check(/const invoiceMissing\s*=/.test(serverSrc) && /invoiceStop/.test(serverSrc), "the fresh-ask invoiceStop wiring is preserved");
@@ -737,6 +1046,10 @@ console.log("\nsource pins — the follow-up routing is invoice-scoped");
   check(/underSpecifiedInvoiceMissing\(message, \{ priorText: invoicePriorText \}\)/.test(serverSrc), "the fresh ask still reads priorText");
   // No repro sentence hardcoded in the server — detection is the shared helpers.
   check(!serverSrc.includes(TURN2) && !serverSrc.includes(TURN1) && !serverSrc.includes(TURN2_NO_AMOUNT), "no repro sentence is hardcoded in server.ts");
+  check(
+    !serverSrc.includes(DEFECT_DEPOSIT) && !serverSrc.includes(DEFECT_CORRECTION) && !serverSrc.includes(DEFECT_LONG_CLIENT),
+    "no #21228 repro sentence is hardcoded in server.ts",
+  );
 }
 
 // ── the run never touched the network ───────────────────────────────────────
