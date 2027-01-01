@@ -352,7 +352,7 @@ const WORKSHEET_ASK_RE = /\b(?:draft|prepare|build|make|create)\b[^.!?]{0,160}\b
 const MATCH_ASK_RE = /\bmatch(?:ing|ed)?\b[^.!?]{0,200}\breceipts?\b[^.!?]{0,200}\b(?:bank\s+)?statements?\b/i;
 const RECONCILE_ASK_RE = /\breconcil\w*\b[^.!?]{0,200}\b(?:receipts?|statements?)\b/i;
 const SECTION_HEADER_RE = /\b(?:receipts?|statements?)\s*:/i;
-const CONFIRM_VERB_RE = /\b(?:confirm|matched?|match|pair|accept|approve|yes)\b/i;
+const CONFIRM_VERB_RE = /\b(?:confirm|confirmed|match|matched|pair|paired|accept|accepted|approve|approved|yes)\b/i;
 /**
  * #21164 item 2 defect 1: a NEGATION is not an affirmation. "Do not match
  * R2 with S2", "Don't confirm R2 S2", "never pair R1 with S3" all refuse the
@@ -397,10 +397,32 @@ export interface OwnerConfirmation {
  * ("confirm R2 S2", "yes, match R2 to S2", "please confirm R2 and S2")
  * still confirm.
  */
+/** Normalize curly/typographic apostrophes and quotes to straight ASCII `'`. */
+function normalizeApostrophes(text: string): string {
+  return String(text ?? "").replace(/[\u2018\u2019\u201A\u201B\u2032\uFF07]/g, "'");
+}
+
+/**
+ * #21194 item 2 defect 1: the confirmation gate is an ALLOWLIST of explicit
+ * affirmative forms — the message must BE the confirmation ("confirm R2 S2",
+ * "yes, match R2 with S2", "I confirm R2 S2", "confirmed R2 S2"), never merely
+ * contain confirmation words. Hesitation, refusal and description ("Wait
+ * before you confirm R1 S1", "I refuse to confirm R1 S1", "I'm not sure
+ * whether to match R1 with S1", "R1 and S1 don't match") fail closed.
+ */
+const AFFIRMATIVE_FORM_RE = new RegExp(
+  String.raw`^\s*(?:(?:yes|yeah|yep|yup|ok|okay|please|sure)\b[\s,!]+)*(?:(?:i|i'll|i'd)\s+)?(?:(?:would|will)\s+)?(?:confirm|confirmed|match|matched|pair|paired)\b[\s,!]+(?:with|and|to)?[\s,!]*([RS]\d+)\b[\s,!]+(?:(?:with|and|to)\s+)?([RS]\d+)\b(?:\s+(?:thanks|thank you|please))?(?:\s*[.!?]+\s*)*$`,
+  "i",
+);
+
 export function parseOwnerConfirmation(message: string): OwnerConfirmation | null {
-  const text = String(message ?? "");
+  // #21194 item 2 defect 1: curly apostrophes normalize to straight `'` FIRST
+  // — "R1 and S1 don\u2019t match" must read the same as the straight form.
+  const text = normalizeApostrophes(message);
   if (!CONFIRM_VERB_RE.test(text)) return null;
   if (NEGATION_RE.test(text) || QUESTION_RE.test(text)) return null;
+  // The ALLOWLIST gate: only an explicit affirmative confirmation form passes.
+  if (!AFFIRMATIVE_FORM_RE.test(text)) return null;
   const refs = [...text.matchAll(REF_RE)].map((m) => `${m[1]}${m[2]}`);
   const rRefs = [...new Set(refs.filter((r) => r.startsWith("R")))];
   const sRefs = [...new Set(refs.filter((r) => r.startsWith("S")))];
@@ -691,6 +713,84 @@ function renderMatchFailure(err: unknown): string {
   );
 }
 
+// ── current-worksheet scoping (#21194 item 2, defect 2) ─────────────────────
+
+/**
+ * The index of the MOST RECENT owner history turn that supplies a FRESH FULL
+ * worksheet — a worksheet/matching/reconcile/recipe ask WITH its own entry
+ * content, or a message carrying BOTH sides of entries (a fresh worksheet
+ * never mixes with an earlier one). Returns -1 when no such turn exists.
+ *
+ * Everything from that boundary onward (plus the current message) is the
+ * CURRENT worksheet: only those turns may supply entries, prior
+ * confirmations and state. Confirmations and entries from BEFORE the boundary
+ * belong to an earlier worksheet and are never pulled into the current one —
+ * a second full worksheet reusing refs R1/R2/S1 must not resurrect R9 from
+ * the first worksheet's unmatched receipts, and a confirmation given under
+ * the first worksheet must not carry into the second.
+ *
+ * A ONE-SIDED follow-up ("Statement: S1 Paper $42.15" with no worksheet ask
+ * and no full receipt+statement batch) is NOT a boundary — it must still
+ * combine with the earlier worksheet.
+ */
+function fullWorksheetBoundaryIndex(historyUserTexts: string[]): number {
+  let boundary = -1;
+  historyUserTexts.forEach((t, i) => {
+    const text = String(t ?? "");
+    if (!RS_REF_RE.test(text)) return;
+    const parse = parseReconcileEntries(text);
+    if (!parse.entries.length) return;
+    const asked =
+      WORKSHEET_ASK_RE.test(text) || MATCH_ASK_RE.test(text) || RECONCILE_ASK_RE.test(text) || RECIPE_NAMED_RE.test(text);
+    const bothSides =
+      parse.entries.some((e) => e.side === "receipt") && parse.entries.some((e) => e.side === "statement");
+    if (asked || bothSides) boundary = i;
+  });
+  return boundary;
+}
+
+/** The owner-history turns belonging to the CURRENT worksheet only. */
+function currentWorksheetHistory(historyUserTexts: string[]): string[] {
+  const boundary = fullWorksheetBoundaryIndex(historyUserTexts);
+  return boundary >= 0 ? historyUserTexts.slice(boundary) : historyUserTexts;
+}
+
+/**
+ * Replay every explicit owner confirmation found in `historyTexts` (oldest
+ * turn first) over a fresh MatchResult. A past confirmation whose pair is no
+ * longer held (already confirmed, or the entries were corrected underneath
+ * it) is skipped. Returns the confirmed result plus the chronological pair
+ * notes. Used by BOTH the confirmation pass and the worksheet pass: a later
+ * one-sided entry added over an ALREADY-CONFIRMED pair must keep that pair
+ * confirmed instead of re-holding it (#21194 item 2, defect 3) — each new
+ * delta is applied over the accumulated confirmed state, latest-wins per
+ * R/S ref and affirmative-only.
+ */
+function replayOwnerConfirmations(
+  base: MatchResult,
+  historyTexts: string[],
+): { result: MatchResult; notes: string[] } {
+  let current = base;
+  const notes: string[] = [];
+  for (const t of historyTexts) {
+    const past = parseOwnerConfirmation(t);
+    if (!past) continue;
+    const pastIdx = current.duplicateCandidates.findIndex(
+      (c) =>
+        c.receipts.some((r) => r.ref === past.receiptRef) &&
+        c.statementLines.some((st) => st.ref === past.statementRef),
+    );
+    if (pastIdx < 0) continue;
+    try {
+      current = confirmCandidatePair(current, pastIdx, past.receiptRef, past.statementRef);
+      notes.push(`${past.receiptRef} ↔ ${past.statementRef}`);
+    } catch {
+      // An ambiguous or stale past confirmation never blocks a later one.
+    }
+  }
+  return { result: current, notes };
+}
+
 // ── the pass ───────────────────────────────────────────────────────────────
 
 export interface ReconcilePassInput {
@@ -748,19 +848,23 @@ export function runBookkeepingReconcilePass(input: ReconcilePassInput): Reconcil
     return { armed: true, reason: reason ?? "confirmation", kind: "ask-for-refs", reply: renderBareAffirm() };
   }
 
-  // 1) Explicit confirmation — rebuild the items from the conversation's own
-  //    entry messages (LATEST message that supplies each ref wins, so a
-  //    corrected resend replaces the stale copy and its old parse error is
-  //    never repeated — #21164 item 2 defect 3), replay every EARLIER explicit
-  //    confirmation the owner already gave in chronological order (so
-  //    confirming a second held group never drops the first — defect 2), then
-  //    confirm ONLY the named pair when it is a held candidate. A confirmation
-  //    never falls back to the model. Only history texts that carry refs AND
-  //    amounts are entry messages: the confirmation reply itself
-  //    ("confirm R2 S2") and ordinary chatter are skipped, never parsed as
-  //    entries.
+  // 1) Explicit confirmation — rebuild the items from the CURRENT worksheet's
+  //    own entry messages only (#21194 item 2 defect 2): the conversation is
+  //    scoped to the most recent full-worksheet turn, so entries and prior
+  //    confirmations from an EARLIER worksheet (which may even reuse the same
+  //    R1/R2/S1 refs) never leak into this one. LATEST message that supplies
+  //    each ref wins, so a corrected resend replaces the stale copy and its
+  //    old parse error is never repeated — #21164 item 2 defect 3), replay
+  //    every EARLIER explicit confirmation the owner already gave in
+  //    chronological order (so confirming a second held group never drops the
+  //    first — defect 2), then confirm ONLY the named pair when it is a held
+  //    candidate. A confirmation never falls back to the model. Only history
+  //    texts that carry refs AND amounts are entry messages: the confirmation
+  //    reply itself ("confirm R2 S2") and ordinary chatter are skipped, never
+  //    parsed as entries.
   if (s.confirmation) {
-    const collected = collectEntryItems(s.historyUserTexts);
+    const scopedHistory = currentWorksheetHistory(s.historyUserTexts);
+    const collected = collectEntryItems(scopedHistory);
     if (collected.problems.length) {
       return { armed: true, reason, kind: "ask-to-correct", reply: renderAskToCorrect(collected.problems) };
     }
@@ -775,28 +879,15 @@ export function runBookkeepingReconcilePass(input: ReconcilePassInput): Reconcil
     } catch (err) {
       return { armed: true, reason, kind: "ask-to-correct", reply: renderMatchFailure(err) };
     }
-    // Replay the earlier confirmations first, oldest turn first. A past
-    // confirmation whose pair is no longer held (already confirmed, or the
-    // entries were corrected underneath it) is skipped — the CURRENT
-    // confirmation below decides this turn's reply.
-    let current = base;
-    const confirmedNotes: string[] = [];
-    for (const t of s.historyUserTexts) {
-      const past = parseOwnerConfirmation(t);
-      if (!past) continue;
-      const pastIdx = current.duplicateCandidates.findIndex(
-        (c) =>
-          c.receipts.some((r) => r.ref === past.receiptRef) &&
-          c.statementLines.some((st) => st.ref === past.statementRef),
-      );
-      if (pastIdx < 0) continue;
-      try {
-        current = confirmCandidatePair(current, pastIdx, past.receiptRef, past.statementRef);
-        confirmedNotes.push(`${past.receiptRef} ↔ ${past.statementRef}`);
-      } catch {
-        // An ambiguous or stale past confirmation never blocks the current one.
-      }
-    }
+    // Replay the earlier confirmations of the CURRENT worksheet first, oldest
+    // turn first. A past confirmation whose pair is no longer held (already
+    // confirmed, or the entries were corrected underneath it) is skipped —
+    // the CURRENT confirmation below decides this turn's reply. Confirmations
+    // from before the last full-worksheet boundary are NOT replayed: they
+    // belonged to an earlier worksheet.
+    const replayed = replayOwnerConfirmations(base, scopedHistory);
+    let current = replayed.result;
+    const confirmedNotes: string[] = replayed.notes;
     const idx = current.duplicateCandidates.findIndex(
       (c) =>
         c.receipts.some((r) => r.ref === s.confirmation!.receiptRef) &&
@@ -828,15 +919,22 @@ export function runBookkeepingReconcilePass(input: ReconcilePassInput): Reconcil
   // 2) Fresh / active entry pass — STRICT: any parse problem asks the owner to
   //    correct it; partial data is never matched or totalled.
   //    #21164 item 2 defect 4: when THIS message supplies only ONE side, it
-  //    COMBINES with the entries the conversation already carries (latest wins
-  //    per ref) instead of asking the owner to resend both sides. A message
+  //    COMBINES with the entries the CURRENT worksheet already carries (latest
+  //    wins per ref) instead of asking the owner to resend both sides. A message
   //    that carries both sides stands alone — a fresh worksheet never mixes
-  //    with an earlier one.
+  //    with an earlier one (#21194 item 2 defect 2: "earlier" means the turns
+  //    of the current worksheet, from the most recent full-worksheet boundary).
+  //    #21194 item 2 defect 3: owner confirmations already given in the current
+  //    worksheet are REPLAYED over the fresh match, so adding a one-sided entry
+  //    (e.g. "Statement: S3 bank fee $8.75") after confirming a pair keeps that
+  //    pair confirmed instead of re-holding it — each delta is applied over the
+  //    accumulated confirmed state, latest-wins per R/S ref, affirmative-only.
+  const scopedHistory = currentWorksheetHistory(s.historyUserTexts);
   const currentHasReceipts = s.parse.entries.some((e) => e.side === "receipt");
   const currentHasStatements = s.parse.entries.some((e) => e.side === "statement");
   const oneSided = currentHasReceipts !== currentHasStatements;
   const collected = oneSided
-    ? collectEntryItems(s.historyUserTexts, s.parse)
+    ? collectEntryItems(scopedHistory, s.parse)
     : { entries: s.parse.entries, problems: s.parse.problems };
   if (collected.problems.length) {
     return { armed: true, reason, kind: "ask-to-correct", reply: renderAskToCorrect(collected.problems) };
@@ -852,7 +950,12 @@ export function runBookkeepingReconcilePass(input: ReconcilePassInput): Reconcil
   } catch (err) {
     return { armed: true, reason, kind: "ask-to-correct", reply: renderMatchFailure(err) };
   }
-  const reply = renderReconciliation(result);
+  // Replay the current worksheet's existing owner confirmations over the fresh
+  // match (no-op when none were given). A confirmation whose pair is no longer
+  // held is skipped.
+  const replayed = replayOwnerConfirmations(result, scopedHistory);
+  result = replayed.result;
+  const reply = renderReconciliation(result, replayed.notes.length ? { confirmedNote: `Confirmed by the owner: ${replayed.notes.join(", ")}.` } : undefined);
   return {
     armed: true,
     reason,

@@ -387,6 +387,63 @@ check(parseOwnerConfirmation("please confirm R2 and S2") !== null, `defect 1: "p
   check(w.armed && w.kind === "ask-to-correct" && (w.reply ?? "").includes("$12.50-") && !(w.reply ?? "").includes("R1 ↔ S1"), `defect 5: the trailing-minus entry asks to correct — it is NEVER matched as positive (got ${w.kind})`);
 }
 
+// ── 6c. REVIEWER #21194 ITEM 2 — allowlist confirmations, worksheet scoping,
+//        confirmed-state preservation across one-sided additions ─────────────
+console.log("\nreviewer #21194 item 2 — allowlist forms, worksheet scoping, confirmed replay (pure)");
+// Defect 1 — the four rejection strings (curly apostrophes normalize to `'`
+// at entry) are NOT confirmations; the allowlist of affirmative forms is.
+for (const msg of [
+  "R1 and S1 don\u2019t match",
+  "I\u2019m not sure whether to match R1 with S1",
+  "I refuse to confirm R1 S1",
+  "Wait before you confirm R1 S1",
+]) {
+  check(parseOwnerConfirmation(msg) === null, `#21194: "${msg}" is NOT a confirmation (allowlist, got ${JSON.stringify(parseOwnerConfirmation(msg))})`);
+}
+check(parseOwnerConfirmation("R1 and S1 don't match") === null, `#21194: the straight-apostrophe twin is rejected too`);
+for (const msg of ["confirm R1 S1", "confirm R1 with S1", "confirmed R1 S1", "yes, confirm R1 S1", "I confirm R1 S1", "match R1 with S1"]) {
+  const c = parseOwnerConfirmation(msg);
+  check(c?.receiptRef === "R1" && c?.statementRef === "S1", `#21194: the affirmative form "${msg}" still names R1 ↔ S1 (got ${JSON.stringify(c)})`);
+}
+{
+  // Defect 2 — multi-worksheet isolation: a SECOND full worksheet reusing
+  // refs R1/R2/S1 must not resurrect R9/$900.00 from the first worksheet, and
+  // a confirmation given under the first worksheet must not carry into the
+  // second one.
+  const WS1 =
+    "use the bookkeeping-prep recipe: Receipts: R9 November hotel $900.00; R1 Nov 2 paper $25.00; R2 Nov 3 pen $25.00. " +
+    "Statement: S1 Nov 2 paper $25.00.";
+  const w1 = runBookkeepingReconcilePass({ message: WS1 });
+  check(w1.armed && w1.kind === "worksheet" && (w1.reply ?? "").includes("$900.00"), `#21194 fixture: worksheet 1 shows R9 $900.00 (got ${w1.kind})`);
+  const c1 = runBookkeepingReconcilePass({ message: "confirm R2 S1", historyUserTexts: [WS1], historyAssistantTexts: [w1.reply ?? ""] });
+  check((c1.reply ?? "").includes("Confirmed by the owner: R2 ↔ S1"), `#21194 fixture: worksheet 1's own confirmation lands`);
+  const WS2 =
+    "Prepare a draft bookkeeping worksheet for December matching these receipts to the bank statement: " +
+    "Receipts: R1 Dec 5 hotel $120.00; R2 Dec 6 hotel $120.00. Statement: S1 Dec 5 hotel $120.00.";
+  const w2 = runBookkeepingReconcilePass({ message: WS2, historyUserTexts: [WS1, "confirm R2 S1"], historyAssistantTexts: [w1.reply ?? "", c1.reply ?? ""] });
+  check(w2.armed && w2.kind === "worksheet" && !(w2.reply ?? "").includes("$900.00") && !(w2.reply ?? "").includes("R9"), `#21194 defect 2: worksheet 2 shows ONLY December — R9/$900.00 never returns (got ${JSON.stringify((w2.reply ?? "").slice(0, 120))})`);
+  const c2 = runBookkeepingReconcilePass({ message: "confirm R1 S1", historyUserTexts: [WS1, "confirm R2 S1", WS2], historyAssistantTexts: [w1.reply ?? "", c1.reply ?? "", w2.reply ?? ""] });
+  const reply = c2.reply ?? "";
+  check(c2.armed && c2.kind === "confirmation", `#21194 defect 2: the confirmation after worksheet 2 runs the confirmation pass (got ${c2.armed}/${c2.kind})`);
+  check(reply.includes("R1 ↔ S1") && reply.includes("Confirmed by the owner: R1 ↔ S1"), `#21194 defect 2: confirm R1 S1 lands within worksheet 2 (got ${JSON.stringify(reply.slice(0, 120))})`);
+  check(!reply.includes("$900.00") && !reply.includes("R9"), `#21194 defect 2: R9/$900.00 from worksheet 1 is ABSENT from the confirmation reply`);
+  check(!reply.includes("R2 ↔ S1"), `#21194 defect 2: worksheet 1's confirmation did NOT carry into worksheet 2`);
+}
+{
+  // Defect 3 — adding a one-sided entry after confirming a pair keeps that
+  // pair confirmed instead of re-holding it.
+  const W = "use the bookkeeping-prep recipe: Receipts: R1 Dec 2 paper $25.00; R2 Dec 3 pen $25.00. Statement: S1 Dec 2 paper $25.00.";
+  const w = runBookkeepingReconcilePass({ message: W });
+  const c1 = runBookkeepingReconcilePass({ message: "confirm R1 S1", historyUserTexts: [W], historyAssistantTexts: [w.reply ?? ""] });
+  check((c1.reply ?? "").includes("Confirmed by the owner: R1 ↔ S1"), `#21194 defect 3 fixture: the pair is confirmed`);
+  const w2 = runBookkeepingReconcilePass({ message: "Statement: S3 bank fee $8.75", historyUserTexts: [W, "confirm R1 S1"], historyAssistantTexts: [w.reply ?? "", c1.reply ?? ""] });
+  const reply = w2.reply ?? "";
+  check(w2.armed && w2.kind === "worksheet", `#21194 defect 3: the one-sided addition still arms as a worksheet (got ${w2.armed}/${w2.kind})`);
+  check(reply.includes("R1 ↔ S1") && reply.includes("Confirmed by the owner: R1 ↔ S1"), `#21194 defect 3: the confirmed pair STAYS confirmed after adding S3 (got ${JSON.stringify(reply.slice(0, 160))})`);
+  check(!reply.includes(HELD_HEADER_HOLDS), `#21194 defect 3: the pair is NOT shown as held again`);
+  check(reply.includes("$8.75"), `#21194 defect 3: S3 $8.75 joins the worksheet`);
+}
+
 // ── 7. SOURCE PINS — server.ts wiring + module purity ───────────────────────
 console.log("\nsource pins — server.ts wires the pass, both guard sites, module purity");
 {

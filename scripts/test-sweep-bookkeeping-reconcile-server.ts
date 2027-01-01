@@ -382,6 +382,72 @@ console.log("\n(g) reviewer defects 1-5 — multi-turn through the real server t
   check(externalAttempts.length === 0, "still zero external network attempts after the defect-5 turns");
 }
 
+// ── (h) REVIEWER #21194 ITEM 2 — allowlist rejections, multi-worksheet
+//        isolation and confirmed-state preservation, through the real turn ───
+console.log("\n(h) #21194 item 2 — allowlist confirmations, worksheet isolation, confirmed replay (server)");
+{
+  // The four rejection strings (curly apostrophes included) are never
+  // confirmations, both at the parser and through the real turn.
+  const userId = "u_bkr_h1";
+  const t1 = await server.chatLoop({ userId, jobId: null, sessionId: null, message: REPRO1 });
+  const sess = String((t1 as any).sessionId ?? "");
+  check(String((t1 as any).reply ?? "").includes(HELD_CHECK_MARKER), "#21194 fixture: the worksheet holds candidates");
+  for (const msg of [
+    "R1 and S1 don\u2019t match",
+    "I\u2019m not sure whether to match R1 with S1",
+    "I refuse to confirm R1 S1",
+    "Wait before you confirm R1 S1",
+  ]) {
+    const r = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: msg });
+    const rr = String((r as any).reply ?? "");
+    check(!rr.includes("Confirmed by the owner"), `#21194: "${msg}" is never answered with "Confirmed by the owner"`);
+    check(!rr.includes("R1 ↔ S1"), `#21194: "${msg}" never pairs R1 with S1`);
+  }
+  const aff = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "confirm R2 S2" });
+  check(String((aff as any).reply ?? "").includes("Confirmed by the owner: R2 ↔ S2"), "#21194: the explicit affirmative \"confirm R2 S2\" still confirms");
+  check(externalAttempts.length === 0, "still zero external network attempts after the #21194 rejection turns");
+}
+{
+  // Multi-worksheet isolation: a SECOND full worksheet reusing refs R1/R2/S1
+  // must not resurrect R9/$900.00 from the first worksheet, and the
+  // first worksheet's confirmation must not carry into the second.
+  const userId = "u_bkr_h2";
+  const WS1 =
+    "use the bookkeeping-prep recipe: Receipts: R9 November hotel $900.00; R1 Nov 2 paper $25.00; R2 Nov 3 pen $25.00. " +
+    "Statement: S1 Nov 2 paper $25.00.";
+  const t1 = await server.chatLoop({ userId, jobId: null, sessionId: null, message: WS1 });
+  const sess = String((t1 as any).sessionId ?? "");
+  check(String((t1 as any).reply ?? "").includes("$900.00"), "#21194 fixture: worksheet 1 shows R9 $900.00");
+  const WS2 =
+    "Prepare a draft bookkeeping worksheet for December matching these receipts to the bank statement: " +
+    "Receipts: R1 Dec 5 hotel $120.00; R2 Dec 6 hotel $120.00. Statement: S1 Dec 5 hotel $120.00.";
+  const t2 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: WS2 });
+  const r2 = String((t2 as any).reply ?? "");
+  check(r2.includes("Bookkeeping worksheet") && !r2.includes("$900.00") && !r2.includes("R9"), `#21194: worksheet 2 shows ONLY December — R9/$900.00 never returns (got ${JSON.stringify(r2.slice(0, 120))})`);
+  const t3 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "confirm R1 S1" });
+  const r3 = String((t3 as any).reply ?? "");
+  check(r3.includes("Confirmed by the owner: R1 ↔ S1"), `#21194: confirm R1 S1 lands within worksheet 2 (got ${JSON.stringify(r3.slice(0, 120))})`);
+  check(!r3.includes("$900.00") && !r3.includes("R9"), `#21194: R9/$900.00 from worksheet 1 is ABSENT from the confirmation reply`);
+  check(!r3.includes("R2 ↔ S1"), `#21194: worksheet 1's state did not carry into worksheet 2's confirmation`);
+  check(externalAttempts.length === 0, "still zero external network attempts after the multi-worksheet turns");
+}
+{
+  // Adding a one-sided entry after confirming a pair keeps the pair confirmed.
+  const userId = "u_bkr_h3";
+  const W = "use the bookkeeping-prep recipe: Receipts: R1 Dec 2 paper $25.00; R2 Dec 3 pen $25.00. Statement: S1 Dec 2 paper $25.00.";
+  const t1 = await server.chatLoop({ userId, jobId: null, sessionId: null, message: W });
+  const sess = String((t1 as any).sessionId ?? "");
+  check(String((t1 as any).reply ?? "").includes(HELD_CHECK_MARKER), "#21194 fixture: the pair group is held");
+  const t2 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "confirm R1 S1" });
+  check(String((t2 as any).reply ?? "").includes("Confirmed by the owner: R1 ↔ S1"), "#21194 fixture: the pair is confirmed");
+  const t3 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "Statement: S3 bank fee $8.75" });
+  const r3 = String((t3 as any).reply ?? "");
+  check(r3.includes("R1 ↔ S1") && r3.includes("Confirmed by the owner: R1 ↔ S1"), `#21194: the confirmed pair STAYS confirmed after adding S3 (got ${JSON.stringify(r3.slice(0, 160))})`);
+  check(!r3.includes(HELD_CHECK_MARKER), `#21194: the pair is NOT shown as held again`);
+  check(r3.includes("$8.75"), `#21194: S3 $8.75 joins the worksheet`);
+  check(externalAttempts.length === 0, "still zero external network attempts after the confirmed-replay turns");
+}
+
 check(externalAttempts.length === 0, `FINAL: zero external (non-127.0.0.1) network attempts across all turns (got ${JSON.stringify(externalAttempts)})`);
 gateway.close();
 console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);
