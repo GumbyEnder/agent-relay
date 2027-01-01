@@ -2861,9 +2861,9 @@ const DISCOUNT_WORD = /\b(?:discount|discounts|off|deal|deals|promo|promotions?)
 const PRESCRIPTIVE_BENCHMARK =
   /\b(keep|maintain|stay|stays|aim\s+for)\b((?:\s+[a-z][\w-]*){0,5}?)\s+(below|under|above|over|less than|no more than)\s+(\d+(?:\.\d+)?)\s*(?:%|per\s?cent)(?![\w])/gi;
 const GROUP_STATISTIC =
-  /\b(?:(?:about|around|roughly|nearly|almost|over|more than)\s+)?\d+(?:\.\d+)?\s*(?:%|per\s?cent)\s+of\s+(?:[a-z][a-z-]*\s+){0,4}(?:businesses|bakeries|shops|restaurants|startups|companies)\b/gi;
+  /\b(?:(?:about|around|roughly|nearly|almost|approximately|over|more than)\s+)?\d+(?:\.\d+)?\s*(?:%|per\s?cent)\s+of\s+(?:[a-z][a-z-]*\s+){0,4}(?:businesses|bakeries|shops|restaurants|startups|companies)\b/gi;
 /** The "N% of" head of a group-statistic match — the part a rewrite replaces. */
-const STAT_HEAD = /^(?:(?:about|around|roughly|nearly|almost|over|more than)\s+)?\d+(?:\.\d+)?\s*(?:%|per\s?cent)\s+of\b/i;
+const STAT_HEAD = /^(?:(?:about|around|roughly|nearly|almost|approximately|over|more than)\s+)?\d+(?:\.\d+)?\s*(?:%|per\s?cent)\s+of\b/i;
 /** The threshold tail of a prescriptive match — removed, " in check" takes its place. */
 const THRESHOLD_TAIL = /\s+(?:below|under|above|over|less than|no more than)\s+\d+(?:\.\d+)?\s*(?:%|per\s?cent)(?![\w])$/i;
 
@@ -3259,6 +3259,62 @@ interface PercentCandidate {
 }
 
 /**
+ * #21027 item 4 (C-02 follow-up): a percentage RANGE — "between 55% and
+ * 65%", "55% to 65%". The whole range is ONE candidate span, so a rewrite
+ * can never leave a half-removed endpoint ("55% and a share", "between a
+ * share and a share"). The optional "between" is part of the match so the
+ * prescriptive read drops it together with the figures.
+ */
+const RANGE_BENCHMARK =
+  /\b(?:between\s+)?\d+(?:\.\d+)?\s*(?:%|per\s?cent)\s+(?:and|to)\s+\d+(?:\.\d+)?\s*(?:%|per\s?cent)/gi;
+
+/**
+ * #21027 item 4 (C-02 follow-up): a descriptive benchmark predicated by a
+ * copula — "…is generally 60% of total sales". Group 1 captures the copula
+ * so the replacement keeps it ("is a share of"); the hedging/quantifying
+ * adverbs are consumed INSIDE the span, so they are never stranded before
+ * the replacement ("is approximately a share of" is not English).
+ */
+const DESCRIPTIVE_BENCHMARK =
+  /\b(is|are)\s+(?:(?:generally|typically|usually|commonly|often|normally|approximately|roughly|about|around|nearly|almost)\s+)?\d+(?:\.\d+)?\s*(?:%|per\s?cent)\s+of\b/gi;
+
+/** The prescriptive heads, for the range pass's verb-led read (#21027 item 4). */
+const PRESCRIPTIVE_VERB_RE = /\b(?:keep|maintain|stay|stays|aim\s+for)\b/i;
+
+/** The clause-local text before `start` — after the last sentence/clause mark. */
+function clauseBefore(sentence: string, start: number): string {
+  const head = sentence.slice(0, start);
+  const cut = Math.max(
+    head.lastIndexOf("."), head.lastIndexOf("!"), head.lastIndexOf("?"),
+    head.lastIndexOf(";"), head.lastIndexOf(":"),
+  );
+  return head.slice(cut + 1);
+}
+
+/**
+ * The grounding phrase for a candidate whose match does not carry its own
+ * subject (#21027 item 4): the match plus up to 4 preceding clause words, so
+ * the subject stems (prime, cost, target, …) scope the grounding check the
+ * same way the prescriptive and group-statistic phrases do.
+ */
+function contextPhrase(sentence: string, start: number, matchText: string): string {
+  const words = clauseBefore(sentence, start).trim().split(/\s+/).filter(Boolean).slice(-4);
+  return words.length ? `${words.join(" ")} ${matchText}` : matchText;
+}
+
+/**
+ * True when a discount word sits in the match, in the 3 words right before
+ * it, or in the 12 characters right after it — the offer guard the
+ * prescriptive pass applies, extended to the range and copula reads
+ * ("The discount is 20% of the price." is an offer, never a benchmark).
+ */
+function hasDiscountContext(sentence: string, start: number, end: number, matchText: string): boolean {
+  if (DISCOUNT_WORD.test(matchText)) return true;
+  if (DISCOUNT_WORD.test(sentence.slice(end, end + 12))) return true;
+  return DISCOUNT_WORD.test(clauseBefore(sentence, start).trim().split(/\s+/).slice(-3).join(" "));
+}
+
+/**
  * Every benchmark/statistic candidate in one sentence, each with its own
  * span — so each percentage is checked and rewritten SEPARATELY (review
  * #20846 defect 1). Candidates are sorted by position and overlapping spans
@@ -3322,6 +3378,48 @@ function collectPercentCandidates(sentence: string): PercentCandidate[] {
     const startsSentence = !before || /[.!?:]$/.test(before);
     const replacement = startsSentence || /^[A-Z]/.test(m[0]) ? "A share of" : "a share of";
     out.push({ start: m.index!, end: m.index! + head[0].length, replacement, phrase: m[0] });
+  }
+  // #21027 item 4 (C-02 follow-up): percentage RANGE benchmarks. Two reads —
+  // a prescriptive range ("Keep prime cost between 55% and 65%.") rewrites to
+  // "in check" like the threshold path (consuming a trailing " of <object>",
+  // and skipping the whole candidate when that tail cannot be consumed
+  // cleanly), while a descriptive range ("…is generally between 55% and 65%
+  // of total sales.") replaces the WHOLE span with "a substantial share" so
+  // neither endpoint survives and no "between a share and a share" or
+  // "55% and a share" fragment is ever emitted. A range led by "from"
+  // ("rose from 40% to 50%") narrates a change, not a benchmark: left alone.
+  for (const m of sentence.matchAll(RANGE_BENCHMARK)) {
+    const start = m.index!;
+    const end = start + m[0].length;
+    const before = clauseBefore(sentence, start);
+    if (/\bfrom\s*$/i.test(before)) continue;
+    if (hasDiscountContext(sentence, start, end, m[0])) continue;
+    const phrase = contextPhrase(sentence, start, m[0]);
+    if (PRESCRIPTIVE_VERB_RE.test(before)) {
+      const tail = analyzeOfTail(sentence, end);
+      if (tail.skip) continue;
+      out.push({ start, end: tail.end, replacement: "in check", phrase });
+    } else {
+      out.push({ start, end, replacement: "a substantial share", phrase });
+    }
+  }
+  // #21027 item 4 (C-02 follow-up): a descriptive benchmark predicated by a
+  // copula — "A typical prime cost target for restaurants is 60% of total
+  // sales." The copula AND any hedging/quantifying adverb (approximately,
+  // generally, …) sit INSIDE the replaced span, so the rewrite never strands
+  // them ("is approximately a share of" is not English); the replacement
+  // keeps the copula: "is a share of total sales". A discount context
+  // ("The discount is 20% of the price.") is an offer, not a benchmark.
+  for (const m of sentence.matchAll(DESCRIPTIVE_BENCHMARK)) {
+    const start = m.index!;
+    const end = start + m[0].length;
+    if (hasDiscountContext(sentence, start, end, m[0])) continue;
+    out.push({
+      start,
+      end,
+      replacement: `${m[1]} a share of`,
+      phrase: contextPhrase(sentence, start, m[0]),
+    });
   }
   // #20949 item 6: a coordinate imperative clause carries its own unsourced
   // figure ("…and avoid waste over 5%."). Its verb is not a prescriptive one,
@@ -3403,6 +3501,11 @@ const SUBJECT_STOP = new Set([
   "the", "and", "that", "with", "this", "their", "your", "from", "into", "are", "was",
   "not", "all", "each", "every", "about", "around", "roughly", "nearly", "almost",
   "small", "most", "per", "cent", "pct", "off",
+  // #21027 item 4: function words and hedging adverbs that never name the
+  // subject of a benchmark, added so the range/copula grounding phrases scope
+  // on real subject words (prime, cost, target, …) instead of these.
+  "between", "approximately", "generally", "typically", "usually", "commonly",
+  "often", "normally",
 ]);
 
 function subjectStemsOf(matchText: string): string[] {
