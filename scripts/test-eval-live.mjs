@@ -438,7 +438,7 @@ check(
   `exit ${single.status}`,
 );
 
-// --check-cases validates the 13 seed cases without a model or a login.
+// --check-cases validates the 17 seed cases without a model or a login.
 const checked = await new Promise((resolveRun) => {
   const child = spawn(process.execPath, [join(ROOT, "scripts/eval-live.mjs"), "--check-cases"], {
     cwd: ROOT,
@@ -452,7 +452,7 @@ const checked = await new Promise((resolveRun) => {
 });
 check(
   "--check-cases accepts the seed set",
-  checked.status === 0 && /ok — 13 case files are valid/.test(checked.stdout),
+  checked.status === 0 && /ok — 17 case files are valid/.test(checked.stdout),
   checked.stdout.trim() || checked.stderr.slice(0, 200),
 );
 

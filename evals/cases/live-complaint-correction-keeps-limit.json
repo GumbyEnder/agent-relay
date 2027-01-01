@@ -1,0 +1,16 @@
+{
+  "id": "live-complaint-correction-keeps-limit",
+  "title": "A post-draft complaint correction keeps the $200 refund limit the owner established",
+  "provenance": "live regression",
+  "source": "buzzygrok room #21042 (post-draft complaint follow-up; PR #1027 lane-10 follow-up item), on the complaint-correction lineage landed on main: #1001 (d7909f341, complaint form correction) and #1008 (9bd980eb3, apply complaint field corrections without the generic ask-or-go chooser). The journey-scoped slot merge is pinned hermetically by scripts/test-sweep-complaint-correction-routing.ts; this case pins the conversation-level contract the eval harness can reach: after a correction, the settled position still carries the owner's limit.",
+  "notes": "The eval runner drives ordinary chat turns in one fresh session (no job seeding), so this case exercises the correction SHAPE, not the journey's slot merge: turn 1 establishes the complaint and the owner's policy limit (\"a full refund up to $200\") and asks for the position to be drafted; the ask-or-go ladder may interpose its standing chooser on that limit-establishing turn (deterministic quick path — the user message is persisted either way), and turn 2 is the correction: it names the changed detail, keeps the limit exactly as stated, and asks for the final position to be restated WITH the limit included. eval-live.mjs supports multi-turn cases (turns are sent in order in the same session — see h06-weekday-date), and judge() checks replyContains across all turns' replies, so the pin is: the settled position the conversation ends on carries 200. A regression that lets a correction drop or re-negotiate the established limit fails this case.",
+  "lane": "text",
+  "turns": [
+    "I need to settle a customer complaint — their blender arrived with a cracked jug and they want it made right. Our policy authority for this case is a full refund up to $200. Draft the position I can send them, stating that limit.",
+    "Actually, one correction before you finalise: the customer's name is Jordan Wells, not Jamie. Keep the refund limit exactly as it is and restate the final position with the limit included."
+  ],
+  "assertions": {
+    "replyContains": ["200"],
+    "noToolLimit": true
+  }
+}
