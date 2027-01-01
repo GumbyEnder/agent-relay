@@ -36,6 +36,17 @@
       if (",;:.!?\n\u2014\u2013".indexOf(before.charAt(i)) !== -1) clauseStart = i + 1;
     }
     var clause = before.slice(clauseStart).trim().toLowerCase();
+    // #21228 item 2 (buzzygrok): a LIST BULLET before the denial is not part
+    // of the clause — "- No tax …", "* No tax …", "• No tax …" and
+    // "*No tax was added*" must read exactly like the bare "No tax …". The
+    // clause slice stops at the last clause-break char, and -, * and • are
+    // not clause breaks, so the bullet used to stay glued to the denial
+    // ("• no") and the exemption missed it. Strip ONLY leading bullet
+    // markers from the clause START, so a hyphen inside a word ("no-refund")
+    // is untouched and the direct-denial allowlist below is unchanged:
+    // "No tax, added late fee." (comma break → empty clause) and "No refund
+    // and late fee applies." still block.
+    clause = clause.replace(/^[\s\-*+\u2022]+/, "");
     // POSITIVE ALLOWLIST of explicit denial prefixes: the charge noun sits
     // IMMEDIATELY after the denial. Anything else is ungoverned and blocks.
     return clause === "no" || clause === "no extra";

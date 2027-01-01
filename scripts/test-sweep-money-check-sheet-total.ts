@@ -597,5 +597,71 @@ for (const wrong of ["Total: $2,500.50", "Total: $2,499.99"]) {
   }
 }
 
+// ── 13. #21228 item 2 (buzzygrok): the exact live bullet meta lines are
+// exempt exactly like their bare forms. The live draft wrote the meta
+// sentence as a LIST BULLET ("- No tax or category columns, since you
+// didn't mention any.") and the live chat reply used the "•" bullet.
+// chargeMentionNegated() slices the clause after the last clause break, so
+// the bullet stayed glued to the denial ("• no") and the exemption missed
+// it. Leading bullet markers (-, *, •, +) are now stripped from the clause
+// start; the direct-denial allowlist itself is unchanged, so bulleted
+// invented charges ("- Late fee applies.") still block and comma/semicolon
+// isolation ("No tax, added late fee.") still blocks.
+{
+  const metaBullets = [
+    "No tax or category columns, since you didn't mention any.",
+    "- No tax or category columns, since you didn't mention any.",
+    "* No tax or category columns, since you didn't mention any.",
+    "• No tax or category columns, since you didn't mention any.",
+    "No tax was added",
+    "- No tax was added",
+    "*No tax was added*",
+  ];
+  for (const line of metaBullets) {
+    const draft = `Total: $2,500.49\n\n${line}`;
+    const c = pageCheck(PROSE_OWNER, draft);
+    check(`13 page: bullet meta line "${line}" does not trip the charge guard`, c?.blocksApproval === false && !(c?.items || []).some((i: any) => i.tone === "wrong"), JSON.stringify(c?.items));
+    check(`13 server checkMoney: bullet meta line "${line}" agrees FALSE`, checkMoney({ draft, facts: [], brief: [], kind: "", ownerWords: PROSE_OWNER }).blocksApproval === false);
+    check(`13 server mentionsInventedAmount: bullet meta line "${line}" agrees FALSE`, mentionsInventedAmount(draft, PROSE_OWNER) === false);
+  }
+
+  // The exact live chat reply: the verified-by-calculator total plus each
+  // bullet form of the meta line on its own line — blocks=false on page AND
+  // server (money.ts VM-runs the same money-check.js).
+  const replyLead = "Total: **$2,500.49** (verified by calculator: 1,240.00 + 860.50 + 399.99).";
+  for (const line of metaBullets) {
+    const reply = `${replyLead}\n\n${line}`;
+    const c = pageCheck(PROSE_OWNER, reply);
+    check(`13 page: live chat reply with "${line}" approves`, c?.blocksApproval === false, JSON.stringify(c?.items));
+    check(`13 server checkMoney: live chat reply with "${line}" agrees FALSE`, checkMoney({ draft: reply, facts: [], brief: [], kind: "", ownerWords: PROSE_OWNER }).blocksApproval === false);
+    check(`13 server mentionsInventedAmount: live chat reply with "${line}" agrees FALSE`, mentionsInventedAmount(reply, PROSE_OWNER) === false);
+  }
+
+  // Bulleted invented charges still block, and the full #21228 item 2
+  // must-block list stays blocked after the bullet strip.
+  for (const line of [
+    "- Late fee applies.",
+    "- Added a surcharge of $20.",
+    "• Late fee of $15 added.",
+    "No tax, added late fee.",
+    "No tax; late fee applies.",
+    "Not only that, I added a surcharge.",
+    "If no payment, interest applies.",
+    "No refund and late fee applies.",
+    "I didn't forget the late fee.",
+    "If no payment then surcharge applies.",
+    "Without discount I added surcharge.",
+    "No payment means interest applies.",
+  ]) {
+    const draft = `Total: $2,500.49\n${line}`;
+    const c = pageCheck(PROSE_OWNER, draft);
+    const txt = (c?.items || []).filter((i: any) => i.tone === "wrong").map((i: any) => i.text).join(" ");
+    check(`13 page: "${line}" blocks with the charge warning`, c?.blocksApproval === true && /tax, penalty, or fee/i.test(txt), txt);
+    const s = checkMoney({ draft, facts: [], brief: [], kind: "", ownerWords: PROSE_OWNER });
+    const stxt = s.items.filter((i) => i.tone === "wrong").map((i) => i.text).join(" ");
+    check(`13 server checkMoney: "${line}" blocks with the charge warning`, s.blocksApproval === true && /tax, penalty, or fee/i.test(stxt), stxt);
+  }
+}
+
 console.log(failures ? `\nFAIL: ${failures} check(s) failed` : "\nall money-check sheet-total sweep checks passed");
 if (failures) process.exit(1);
