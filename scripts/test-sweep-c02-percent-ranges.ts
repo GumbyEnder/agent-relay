@@ -41,7 +41,7 @@ const OPTS = { ownerText: OWNER };
   const s3 = "A typical prime cost target for restaurants is 60% of total sales.";
   const out3 = settleUnsourcedPercentages(s3, OPTS);
   check(!out3.includes("60%"), `#21027-3: descriptive single-figure benchmark gone (got ${JSON.stringify(out3)})`);
-  check(out3 === "A typical prime cost target for restaurants is a share of total sales.", `#21027-3: copula kept, honest wording (got ${JSON.stringify(out3)})`);
+  check(out3 === "A typical prime cost target for restaurants is a substantial share of total sales.", `#21027-3 / #21048-6: copula reworded naturally, no bare 'is a share' (got ${JSON.stringify(out3)})`);
 
   const s4 =
     "industry data frequently cites that approximately 50% of small restaurants close within their first year of operation.";
@@ -96,14 +96,14 @@ const OPTS = { ownerText: OWNER };
 // 4. Copula descriptive benchmarks: hedging adverbs consumed, not stranded.
 {
   for (const [input, expected] of [
-    ["The data shows closure rates are typically 25% of the market.", "The data shows closure rates are a share of the market."],
-    ["Failure rates is not it — but surveys say failures are approximately 30% of the first-year total.", "Failure rates is not it — but surveys say failures are a share of the first-year total."],
+    ["The data shows closure rates are typically 25% of the market.", "The data shows closure rates are a substantial share of the market."],
+    ["Failure rates is not it — but surveys say failures are approximately 30% of the first-year total.", "Failure rates is not it — but surveys say failures are a substantial share of the first-year total."],
   ] as const) {
     const out = settleUnsourcedPercentages(input, OPTS);
     check(!/\d+%/.test(out) || out.includes("30% of the first-year"), `copula benchmark figure handled (${JSON.stringify(input)} -> ${JSON.stringify(out)})`);
     check(!/(?:approximately|about|roughly|around|nearly|almost|typically|generally|usually|commonly|often|normally) a share/.test(out), `copula: hedge never stranded (got ${JSON.stringify(out)})`);
     check(settleUnsourcedPercentages(out, OPTS) === out, `copula rewrite idempotent (${JSON.stringify(input)})`);
-    void expected;
+    check(out === expected, `copula exact natural wording (got ${JSON.stringify(out)})`);
   }
 }
 

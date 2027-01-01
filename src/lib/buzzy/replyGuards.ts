@@ -3408,7 +3408,7 @@ function collectPercentCandidates(sentence: string): PercentCandidate[] {
   // sales." The copula AND any hedging/quantifying adverb (approximately,
   // generally, …) sit INSIDE the replaced span, so the rewrite never strands
   // them ("is approximately a share of" is not English); the replacement
-  // keeps the copula: "is a share of total sales". A discount context
+  // keeps the copula with natural wording: "is a substantial share of total sales" (#21048 item 6). A discount context
   // ("The discount is 20% of the price.") is an offer, not a benchmark.
   for (const m of sentence.matchAll(DESCRIPTIVE_BENCHMARK)) {
     const start = m.index!;
@@ -3417,7 +3417,7 @@ function collectPercentCandidates(sentence: string): PercentCandidate[] {
     out.push({
       start,
       end,
-      replacement: `${m[1]} a share of`,
+      replacement: `${m[1]} a substantial share of`,
       phrase: contextPhrase(sentence, start, m[0]),
     });
   }
