@@ -220,13 +220,34 @@ export const RECIPES: Recipe[] = [
     checklist: {
       output: "Categorised worksheet, missing-receipt checklist, questions for the bookkeeper",
       audience: "The bookkeeper or accountant",
-      success: "Totals calculated and reconciled, every uncategorised item flagged",
+      success:
+        "Totals calculated and reconciled in exact integer cents, every uncategorised item flagged, every receipt↔statement pair 1:1 with both source refs kept, and every ambiguity listed for the owner instead of guessed",
     },
     permittedSources: ["supplied transactions", "the owner's category rules", "accountant instructions"],
     tools: ["calculator", "render_sheet"],
-    outputContract: ["categorised worksheet", "reconciliation line", "missing-items checklist", "open questions"],
-    domainChecks: ["totals computed and reconciled to the supplied source", "uncategorised items counted, not guessed", "no tax treatment asserted"],
-    boundary: "No tax treatment guarantee and no filing. Needs qualified review before it's final.",
+    outputContract: [
+      "categorised worksheet",
+      "reconciliation line",
+      "missing-items checklist",
+      "open questions",
+      // #20919 item 8: the receipt↔statement reconciliation contract.
+      "1:1 receipt↔statement matched pairs, each carrying BOTH source refs (receipt id/label/date + statement line id/label/date) and the shared amount in integer cents",
+      "unmatched receipts list — its own exact signed cent total, never netted into a guessed statement figure",
+      "unmatched statement lines list — its own exact signed cent total, never netted into a guessed receipt figure",
+      "duplicate/near-match candidates surfaced for owner confirmation — never auto-paired and never auto-dropped",
+    ],
+    domainChecks: [
+      "totals computed and reconciled to the supplied source",
+      "uncategorised items counted, not guessed",
+      "no tax treatment asserted",
+      // #20919 item 8: receipt↔statement reconciliation, exact integer cents.
+      "receipt↔statement matching is 1:1 in exact integer cents — no floats, no fuzzy tolerance ($19.99 never matches $20.00)",
+      "unmatched receipts and unmatched statement lines are two separate lists with separate exact cent totals — never combined into one guessed total",
+      "items sharing a cent amount are duplicate candidates the owner confirms one by one — nothing is silently dropped or auto-paired when ambiguous",
+      "negative/refund lines are handled explicitly: a negative amount pairs only with an exactly equal negative amount",
+    ],
+    boundary:
+      "No tax treatment guarantee and no filing. Draft worksheet only — nothing is sent to a bookkeeper or anyone else automatically; the owner reviews and delivers. Needs qualified review before it's final.",
     forbiddenClaims: [/\b(tax (deductible|compliant)|guaranteed deduction|ready to file|filed)\b/i],
     firstQuestion: "What period is this for, and which transactions are we working with?",
   },
