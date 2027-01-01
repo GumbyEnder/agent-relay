@@ -273,3 +273,113 @@ export function settleDraftNegativeFacts(text: string, message: string): DraftSe
 
   return out === before ? { text: before, fired: [] } : { text: out, fired: ["draft_negative_facts"] };
 }
+
+// ── #21097 item 4: draft-only trailing tags + unstated action claims ────────
+
+/**
+ * True only on an EXPLICIT draft-only ask ("draft only", "just show me the
+ * draft", "show only the draft", "just the draft", "draft in chat only").
+ * Deliberately tight: an ordinary draft ask ("write a reply to Sam") is NOT a
+ * draft-only ask, so its trailing paragraph is never touched.
+ */
+export function isExplicitDraftOnlyAsk(message: string): boolean {
+  const m = normalizeTypographicApostrophes(String(message || ""));
+  if (!m.trim()) return false;
+  return (
+    /\bdraft\s+only\b/i.test(m) ||
+    /\bonly\s+the\s+draft\b/i.test(m) ||
+    /\bjust\s+(?:show|give|send|post)\s+(?:me\s+)?(?:only\s+)?the\s+draft\b/i.test(m) ||
+    /\bshow\s+(?:me\s+)?only\s+the\s+draft\b/i.test(m) ||
+    /\bjust\s+the\s+draft\b/i.test(m) ||
+    /\bdraft\s+in\s+chat(?:\s+only)?\b/i.test(m)
+  );
+}
+
+/** True when the owner asked for a Word deliverable anywhere in message/context. */
+function ownerRequestedWordFile(message: string, contextText: string): boolean {
+  const both = normalizeTypographicApostrophes(`${message}\n${contextText}`);
+  return /\bword\s+(?:file|document|doc|copies?)\b|\.docx\b|\bin\s+word\b/i.test(both);
+}
+
+/**
+ * On an EXPLICIT draft-only ask, strip the FINAL standalone paragraph (separated
+ * by a blank line) only when its trimmed text is exactly "This draft.", or
+ * exactly "Word file." AND the owner did not request a Word file anywhere in
+ * the message or context. Exact means exact: closings like "Thanks", "Thanks,"
+ * or "Best," and every other short paragraph stay byte-identical, and a
+ * trailing tag that is not at the very end is never touched.
+ */
+export function stripDraftOnlyTrailingTag(text: string, message: string, contextText = ""): DraftSettle {
+  const body = String(text || "");
+  if (!body.trim()) return { text: body, fired: [] };
+  if (!isExplicitDraftOnlyAsk(String(message || ""))) return { text: body, fired: [] };
+  const trimmed = body.replace(/\s+$/, "");
+  const paras = trimmed.split(/\n{2,}/);
+  if (paras.length < 2) return { text: body, fired: [] };
+  const last = paras[paras.length - 1]!.trim();
+  const isThisDraftTag = last === "This draft.";
+  const isWordTag = last === "Word file." && !ownerRequestedWordFile(String(message || ""), contextText);
+  if (!isThisDraftTag && !isWordTag) return { text: body, fired: [] };
+  const kept = paras.slice(0, -1).join("\n\n").replace(/\s+$/, "");
+  if (!kept.trim()) return { text: body, fired: [] };
+  return { text: kept, fired: ["draft_only_trailing_tag"] };
+}
+
+const CLAIM_VERB_STEMS: Record<string, string> = {
+  reviewed: "review\\w*",
+  checked: "check\\w*",
+  verified: "verif\\w*",
+  "looked into": "(?:look\\w*\\s+into|took\\s+a\\s+look\\s+at)",
+  confirmed: "confirm\\w*",
+};
+
+/**
+ * Remove affirmative first-person COMPLETED-action claims ("I have reviewed
+ * your account.", "I checked the account records.", "I verified your file.",
+ * "I looked into your case and confirmed...") from an outbound draft when the
+ * claimed action+object is NOT stated by the owner in the message or in the
+ * conversation context. Runs independently of settleDraftNegativeFacts: it
+ * fires on a clean draft with zero negative facts and alongside one without
+ * disturbing negative-fact sentences ("hasn't shipped", "no confirmed delivery
+ * date", "No 20% discount has been approved.").
+ *
+ * Never touches promises ("I will check this"), negations ("I haven't shipped
+ * the order yet."), owner-sourced recaps ("I reviewed the notes you gave me and
+ * drafted this reply from them."), translations, explanations or non-draft
+ * replies — the isOutboundDraftAsk gate excludes the latter already, and the
+ * tight verb+object match excludes the former.
+ */
+export function settleDraftActionClaims(text: string, message: string, contextText = ""): DraftSettle {
+  const body = String(text || "");
+  const m = String(message || "");
+  if (!isOutboundDraftAsk(m)) return { text: body, fired: [] };
+  if (!body.trim()) return { text: body, fired: [] };
+  const ownerText = normalizeTypographicApostrophes(`${m}\n${String(contextText || "")}`);
+  const re = /\bI\s+(?:have\s+|had\s+|just\s+|already\s+)?(reviewed|checked|verified|looked\s+into|confirmed)\b[^.!?\n]*\.?/gi;
+  const spans: Array<[number, number]> = [];
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(body)) !== null) {
+    const sent = match[0];
+    const verb = match[1]!.toLowerCase().replace(/\s+/g, " ");
+    const objHit = sent.match(/\b(accounts?|records?|files?|cases?)\b/i);
+    if (!objHit) continue; // tight: only claims against records/account/file/case
+    const noun = objHit[1]!.toLowerCase().replace(/s$/, "");
+    const stem = CLAIM_VERB_STEMS[verb];
+    if (!stem) continue;
+    const nounRe = noun === "record" ? "records?" : noun === "file" ? "files?" : noun === "case" ? "cases?" : "accounts?";
+    const grounded =
+      new RegExp(`\\b${stem}\\b[^.!?\n]{0,48}\\b${nounRe}\\b|\\b${nounRe}\\b[^.!?\n]{0,48}\\b${stem}\\b`, "i").test(ownerText);
+    if (grounded) continue; // the owner stated it, or it appears in the conversation context
+    spans.push([match.index, match.index + sent.length]);
+  }
+  if (!spans.length) return { text: body, fired: [] };
+  let out = body;
+  for (const [start, end] of spans.reverse()) out = out.slice(0, start) + out.slice(end);
+  out = out
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+([.,;:!?\n])/g, "$1")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/[ \t]+$/gm, "")
+    .replace(/\s+$/, "");
+  return out === body ? { text: body, fired: [] } : { text: out, fired: ["draft_action_claims"] };
+}

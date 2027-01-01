@@ -121,7 +121,7 @@ import { turnStageFor } from "./turnStage";
 import { SLOT_IDS, STATEMENT_IDS, REQUIRED_SLOTS, DEEPENING_IDS, classifyJobType, TYPE_DRAFT_HINTS, EXPERT_SUGGESTIONS } from "./questions";
 import { getSql, type Sql } from "@/lib/db";
 import { getBrandKit, getProfile, brandForRender, type RenderBrand } from "./profile";
-import { settleDraftAddressee, settleDraftNegativeFacts } from "./draftPartyGuard";
+import { settleDraftAddressee, settleDraftNegativeFacts, settleDraftActionClaims, stripDraftOnlyTrailingTag } from "./draftPartyGuard";
 import { looksLikeInvoice, settleInvoiceDraft, underSpecifiedInvoiceMissing, invoiceMissingQuestion } from "./invoiceGuard";
 import { DbMemory } from "./memory";
 import {
@@ -6850,7 +6850,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // discount approved / delivery date unknown) are stated, not hedged over.
   {
     const beforeDraftParty = cleanReply;
+    // #21097 item 4: conversation context (owner+assistant turns so far) grounds
+    // action claims — a claim the owner stated or the conversation already made
+    // is kept; only ungrounded first-person completed-action claims go.
+    const draftContext = history.map((h) => String(h.content ?? "")).join("\n");
     cleanReply = settleDraftNegativeFacts(settleDraftAddressee(cleanReply, message).text, message).text;
+    cleanReply = settleDraftActionClaims(cleanReply, message, draftContext).text;
+    cleanReply = stripDraftOnlyTrailingTag(cleanReply, message, draftContext).text;
     noteGuardIfChanged(trace, "draft_party_facts", beforeDraftParty, cleanReply);
     if (renderedDocText) renderedDocText = settleDraftNegativeFacts(settleDraftAddressee(renderedDocText, message).text, message).text;
   }
@@ -7401,7 +7407,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     // #20753: the same complaint settle runs on the late body — a retry may
     // not smuggle a re-asked discovery question past the initial guard.
     cleanReply = settleComplaintReply(cleanReply);
+    // #21097 item 4: same draft guards as the initial pass — ungrounded
+    // action claims and draft-only trailing tags never survive a late retry.
+    const lateDraftContext = history.map((h) => String(h.content ?? "")).join("\n");
     cleanReply = settleDraftNegativeFacts(settleDraftAddressee(cleanReply, message).text, message).text;
+    cleanReply = settleDraftActionClaims(cleanReply, message, lateDraftContext).text;
+    cleanReply = stripDraftOnlyTrailingTag(cleanReply, message, lateDraftContext).text;
     const beforeCitations = cleanReply;
     cleanReply = stripCitationMarkers(cleanReply);
     noteGuardIfChanged(trace, "citation_markers", beforeCitations, cleanReply);
