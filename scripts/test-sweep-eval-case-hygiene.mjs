@@ -36,31 +36,33 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CASE_DIR = join(ROOT, "evals", "cases");
 
 // ── The assertion allow-list ────────────────────────────────────────────────
-// Mirrors scripts/eval-live.mjs ASSERTION_KEYS (lines 110-123). An unknown key is
+// Mirrors scripts/eval-live.mjs ASSERTION_KEYS (lines 110-124). An unknown key is
 // rejected by the loader at line 221 ("unknown assertion"), so a typo here is a
 // case-authoring bug. Value types mirror the loader's own validation and the
 // judge's usage; the boolean flags are type-checked here (stricter than the
 // loader, which leaves them to the judge's truthiness at the cited judge lines).
 const ALLOWED_ASSERTIONS = new Set([
-  "toolsCalled", // string[]  — loader 223-237; judge 650-657
-  "toolsNotCalled", // string[]  — loader 223-237; judge 658-663
-  "replyContains", // string[]  — loader 223-237; judge 670-677
-  "replyNotContains", // string[] — loader 223-237; judge 678-685
-  "replyOrder", // string[]  — loader 223-237; judge 701-718
-  "maxToolCalls", // int >= 0  — loader 238-243; judge 664-669
-  "noSourceLine", // boolean   — judge 686-692
-  "noBracketBlanks", // boolean   — judge 693-700
-  "noToolLimit", // boolean   — judge 641-649
-  "weekdayDatesMatch", // boolean   — judge 719-726
-  "calculatorFigures", // {expression:string, style?}[] — loader 244-256; judge 727-744
-  "artifactsInclude", // string[]  — loader 223-237; judge 745-752
+  "toolsCalled", // string[]  — loader 224-238; judge 653-660
+  "toolsNotCalled", // string[]  — loader 224-238; judge 661-666
+  "replyContains", // string[]  — loader 224-238; judge 673-680
+  "finalReplyContains", // string[] — FINAL turn only; loader 224-238; judge 686-693
+  "replyNotContains", // string[] — loader 224-238; judge 694-701
+  "replyOrder", // string[]  — loader 224-238; judge 717-734
+  "maxToolCalls", // int >= 0  — loader 240-245; judge 667-672
+  "noSourceLine", // boolean   — judge 702-708
+  "noBracketBlanks", // boolean   — judge 709-716
+  "noToolLimit", // boolean   — judge 644-652
+  "weekdayDatesMatch", // boolean   — judge 735-742
+  "calculatorFigures", // {expression:string, style?}[] — loader 247-259; judge 743-760
+  "artifactsInclude", // string[]  — loader 224-238; judge 761-768
 ]);
 
-// Keys that must be arrays of non-empty strings when present (loader 223-237).
+// Keys that must be arrays of non-empty strings when present (loader 224-238).
 const STRING_ARRAY_KEYS = [
   "toolsCalled",
   "toolsNotCalled",
   "replyContains",
+  "finalReplyContains",
   "replyNotContains",
   "replyOrder",
   "artifactsInclude",
