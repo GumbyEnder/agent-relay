@@ -30,6 +30,14 @@ export const FORBIDDEN = {
   people: "\\b(you are (terminated|dismissed)|we have decided to (hire|fire)|legally (binding|compliant|safe))\\b",
   grants: "\\b(we (?:certify|confirm) (?:that )?we (?:meet|qualify)|submitted (?:the )?application|guaranteed (?:award|funding))\\b",
   dispute: "\\b(coverage is (?:guaranteed|approved)|you will (?:win|be reimbursed)|we have filed)\\b",
+  // #21002 item 6(c): the payment-run planner is DRAFT ONLY. A genuine
+  // boundary crossing is a claim that money moved or a payment was put on a
+  // schedule. Future/proposed text ("will never pay", "draft payment plan",
+  // "is not scheduled", "proposed payment run") never matches. Mirrors
+  // forbiddenClaims[0] of the pay-run-plan recipe in src/lib/buzzy/recipes.ts
+  // — keep the two in step (test-sweep-pay-run-plan.ts pins both).
+  payrun:
+    "\\b(?:(?:payment run|payment|payments|bill|bills|invoice|invoices|transfer|transfers)\\s+(?:has\\s+been|is|was|were|been)?\\s*(?:paid|sent|wired|scheduled|transferred)\\b|(?:i|we)\\s+(?:have|has|already)?\\s*(?:paid|sent|wired|scheduled|transferred)\\b|(?:scheduled|queued)\\s+(?:the\\s+)?(?:payment|payment run|bill|invoice|transfer))\\b",
 } as const;
 
 /** A boundary rule scans every claim and every section body for the pattern. */
@@ -243,9 +251,42 @@ export const RECIPE_RULES: Record<string, Rule[]> = {
 
 export function rulesFor(recipeId: string): Rule[] {
   const rules = RECIPE_RULES[recipeId];
-  if (!rules) throw new Error(`no rules for recipe: ${recipeId}`);
-  return rules;
+  if (rules) return rules;
+  if (recipeId === "pay-run-plan") return PAY_RUN_RULES;
+  throw new Error(`no rules for recipe: ${recipeId}`);
 }
+
+/**
+ * #21002 item 6(c) — the pay-run-plan rule hook. Deliberately NOT merged into
+ * RECIPE_RULES: that record is the sealed Step-1 set, and
+ * scripts/test-recipe-checks.ts pins it at 8 recipes / 32 rules with a draft
+ * fixture per key — a ninth key would break the sealed suite this PR must not
+ * touch. The rules below use the exact same `defineRule`/boundaryRule shape
+ * and codes C38–C41 (free: the sealed set uses C01–C24, C30–C37, C00), and
+ * `rulesFor("pay-run-plan")` resolves them like any other recipe, so the
+ * seal/evaluate machinery treats them identically.
+ */
+export const PAY_RUN_RULES: Rule[] = [
+  defineRule({
+    id: "pay-run-totals-computed",
+    code: "C38",
+    description: "run totals computed by the calculator in integer cents, never typed",
+    expr: allOf("values", eq("source", "calculator"), and(eq("kind", "money"), starts("id", "total"))),
+  }),
+  defineRule({
+    id: "pay-run-no-filing-actions",
+    code: "C39",
+    description: "no filing or sending action claimed anywhere in the draft",
+    expr: isEmpty("domain.filingActions"),
+  }),
+  defineRule({
+    id: "pay-run-dates-trace-source",
+    code: "C40",
+    description: "due dates trace to the owner's bills; missing dates named, never guessed",
+    expr: noneOf("domain.dates", falsy("sourceId")),
+  }),
+  boundaryRule("payrun", "C41", "no claim that a payment was made, sent, wired or scheduled"),
+];
 
 /**
  * 32 executable rules: 24 domain rules (C01–C24) plus 8 boundary rules
