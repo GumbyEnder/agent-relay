@@ -25,10 +25,13 @@ export const BUSINESS_DAY_GROUNDING_RULE =
   "never invent New Year's Eve (December 31), Christmas Eve, or any other holiday " +
   "closure, and never hedge an invented closure with \"(if applicable)\". If the " +
   "owner explicitly states specific working days that override weekends, respect " +
-  "their stated schedule; otherwise count weekends plus stated closures only. " +
+  "their stated schedule; otherwise exclude weekends plus stated closures only. " +
   "Before giving the final date, enumerate every counted business day in order with " +
   "its weekday and calendar date (day 1 = ..., day 2 = ..., day 3 = ...), and verify " +
-  "the final stated date's weekday label matches that calendar date.";
+  "the final stated date's weekday label matches that calendar date. " +
+  "Use that enumeration to verify the answer yourself; when the owner asks for a draft " +
+  "or message only, do not include the day-by-day enumeration in the draft — give just " +
+  "the draft text and only the resulting date where the draft needs it.";
 
 /** The full freshness block: TODAY IS line, figure-quoting rule, business-day rule. */
 export function buildFreshnessBlock(now: Date): string {

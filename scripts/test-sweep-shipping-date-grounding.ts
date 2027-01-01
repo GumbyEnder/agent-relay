@@ -50,11 +50,20 @@ console.log("the counting rule is weekends + ONLY owner-stated closures:");
 check("counts weekends plus stated closures only", BUSINESS_DAY_GROUNDING_RULE.includes("exclude weekends plus ONLY the closures the owner explicitly stated"));
 check("never adds an extra closure of its own", BUSINESS_DAY_GROUNDING_RULE.includes("never add an extra closure"));
 check("respects an owner-stated schedule that overrides weekends", BUSINESS_DAY_GROUNDING_RULE.includes("If the owner explicitly states specific working days that override weekends, respect their stated schedule"));
+check("excludes weekends plus stated closures only (reviewer wording: otherwise exclude)", BUSINESS_DAY_GROUNDING_RULE.includes("otherwise exclude weekends plus stated closures only"));
+check("the old 'otherwise count weekends plus stated closures only' wording is gone", !BUSINESS_DAY_GROUNDING_RULE.includes("otherwise count weekends plus stated closures only"));
 
 console.log("the enumerate-before-answering rule is present:");
 check("enumerates every counted day with weekday and date", BUSINESS_DAY_GROUNDING_RULE.includes("enumerate every counted business day in order with its weekday and calendar date"));
 check("shows the day 1/2/3 shape", BUSINESS_DAY_GROUNDING_RULE.includes("(day 1 = ..., day 2 = ..., day 3 = ...)"));
 check("verifies the final date's weekday label matches the calendar", BUSINESS_DAY_GROUNDING_RULE.includes("verify the final stated date's weekday label matches that calendar date"));
+
+console.log("the enumeration stays out of customer-facing drafts on draft-only asks:");
+check("keeps the enumeration as a self-verification step", BUSINESS_DAY_GROUNDING_RULE.includes("Use that enumeration to verify the answer yourself"));
+check("forbids inserting the day-by-day enumeration in a draft on draft-only asks", BUSINESS_DAY_GROUNDING_RULE.includes("when the owner asks for a draft or message only, do not include the day-by-day enumeration in the draft"));
+check("allows only the resulting date where the draft needs it", BUSINESS_DAY_GROUNDING_RULE.includes("give just the draft text and only the resulting date where the draft needs it"));
+check("the draft-only instruction rides inside the built block", BLOCK.includes("do not include the day-by-day enumeration in the draft"));
+check("the 'otherwise exclude' wording rides inside the built block", BLOCK.includes("otherwise exclude weekends plus stated closures only"));
 
 console.log("the rule rides inside the block itself (not only the exported constant):");
 check("the rule text appears in the built block", BLOCK.includes(BUSINESS_DAY_GROUNDING_RULE));
