@@ -359,6 +359,14 @@ export interface TableFigureEvidence {
   historyTables?: TablePayload[];
   /** The calculate result messages of this turn (steps + value). */
   calcTexts?: string[];
+  /** The renderer-computed total of the sheet THIS turn rendered (approved
+   *  option 1, brief #20861 / room #20878): render_sheet computes the grand
+   *  total itself and hands the figure to the model in the tool result, so it
+   *  is tool output, never invention — admitting it lets the model echo the
+   *  computed total without a calculate result vouching for it. ONLY that one
+   *  figure: the sheet's own text and every other figure stay unevidenced.
+   *  Null/empty/absent = nothing rendered this turn; nothing is admitted. */
+  sheetTotalText?: string | null;
   /** The owner's own message this turn — their words are evidence, and when
    *  `pastedTables` is not supplied it is also scanned for a pasted table
    *  (so a direct caller only needs the message to arm the guard). */
@@ -440,6 +448,10 @@ export function stripUnverifiedTableFigures(text: string, ev: TableFigureEvidenc
     for (const k of tableFigureKeys(t)) allowed.add(k);
   }
   for (const c of ev.calcTexts ?? []) keysIn(String(c ?? ""), allowed);
+  // Approved option 1 (#20861): the renderer-computed sheet total is evidence
+  // through the SAME figureKey normalization as every other source — "$2,500.49"
+  // vouches for the reply's "2,500.49" and never for a raw-string twin.
+  if (ev.sheetTotalText) keysIn(String(ev.sheetTotalText), allowed);
   keysIn(String(ev.ownerText ?? ""), allowed);
   keysIn(String(ev.historyOwnerText ?? ""), allowed);
 

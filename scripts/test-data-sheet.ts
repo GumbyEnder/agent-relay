@@ -46,6 +46,7 @@ import {
   type TablePayload,
 } from "../src/lib/buzzy/dataSheet";
 import { renderSheet } from "../src/lib/buzzy/artifact";
+import { readFileSync } from "node:fs";
 import { checkInfographicNumbers, renderInfographicSvg, validateInfographicSpec } from "../src/lib/buzzy/infographic";
 import { parseTableBytes, readTable } from "../src/lib/buzzy/tableRead";
 import { followUpTools, keepSheetTools } from "../src/lib/buzzy/chatToolFollowup";
@@ -246,6 +247,62 @@ async function main() {
   check("a negative cell does not vouch for its absolute value", neg1.stripped.includes("40") && !neg1.text.includes("40"), neg1.text);
   const neg2 = stripUnverifiedTableFigures("The refund is -40.", { tables: [NEG], inJourney: true });
   check("…the signed figure itself does", neg2.stripped.length === 0 && neg2.text.includes("-40"), neg2.text);
+
+  // ── Approved option 1 (brief #20861, room #20878): the renderer-computed
+  // sheet total is evidence ON ITS OWN. render_sheet computes the grand total
+  // and hands the figure to the model in the tool result (#908), so the reply
+  // may echo it with NO calculate result vouching — and ONLY that figure: an
+  // invented or stale total is still caught, and every other unevidenced cell
+  // in the same reply stays protected. ─────────────────────────────────────
+  const SHEET_TOTAL = "$2,500.49";
+  const stProse = stripUnverifiedTableFigures("The total is $2,500.49.", {
+    tables: [TABLE],
+    inJourney: true,
+    sheetTotalText: SHEET_TOTAL,
+  });
+  check("SHEET TOTAL: the computed total survives with no calculate evidence (prose)", stProse.text === "The total is $2,500.49." && stProse.stripped.length === 0, stProse.text);
+  const stRow = stripUnverifiedTableFigures("| Total | $2,500.49 |\n| Widget | 1,250.75 |", {
+    tables: [TABLE],
+    inJourney: true,
+    sheetTotalText: SHEET_TOTAL,
+  });
+  check("SHEET TOTAL: a table row carrying the computed total keeps its shape", stRow.text === "| Total | $2,500.49 |\n| Widget | 1,250.75 |" && stRow.stripped.length === 0, stRow.text);
+  const stPaste = stripUnverifiedTableFigures("Together they come to $2,500.49.", {
+    ownerText: PASTE_TAB,
+    sheetTotalText: SHEET_TOTAL,
+  });
+  check("SHEET TOTAL: …over a pasted table, armed by the paste alone", stPaste.text === "Together they come to $2,500.49." && stPaste.stripped.length === 0, stPaste.text);
+  // figureKey normalization, not raw strings: the total "2500.49" vouches for "2,500.49".
+  const stNorm = stripUnverifiedTableFigures("The total is 2,500.49 exactly.", {
+    tables: [TABLE],
+    inJourney: true,
+    sheetTotalText: "2500.49",
+  });
+  check("SHEET TOTAL: admitted through figureKey, so a re-formatted total matches", stNorm.stripped.length === 0 && stNorm.text.includes("2,500.49"), stNorm.text);
+  // An INVENTED total is still replaced even while the computed one is admitted.
+  const stInv = stripUnverifiedTableFigures("| Total | $9,999.00 |\nWidget is 1,250.75.", {
+    tables: [TABLE],
+    inJourney: true,
+    sheetTotalText: SHEET_TOTAL,
+  });
+  check("SHEET TOTAL: an invented total is STILL replaced", stInv.text.includes(DATA_SHEET_UNVERIFIED_CELL) && !stInv.text.includes("9,999") && stInv.stripped.includes("9,999.00"), stInv.text);
+  // A STALE total (a different prior sheet) is still replaced.
+  const stStale = stripUnverifiedTableFigures("Last quarter's sheet came to $1,100.00; this one is $2,500.49.", {
+    tables: [TABLE],
+    inJourney: true,
+    sheetTotalText: SHEET_TOTAL,
+  });
+  check("SHEET TOTAL: a stale total from another sheet is STILL replaced", stStale.stripped.includes("1,100.00") && !stStale.text.includes("1,100.00") && stStale.text.includes("2,500.49"), stStale.text);
+  // Other unverified cells in the same reply remain protected.
+  const stOther = stripUnverifiedTableFigures("| Total | $2,500.49 |\n| Other | 8,888 |", {
+    tables: [TABLE],
+    inJourney: true,
+    sheetTotalText: SHEET_TOTAL,
+  });
+  check("SHEET TOTAL: other unevidenced cells stay protected", stOther.text === `| Total | $2,500.49 |\n| Other | ${DATA_SHEET_UNVERIFIED_CELL} |` && stOther.stripped.includes("8,888"), stOther.text);
+  // Nothing rendered this turn (null): the old behaviour, unchanged.
+  const stNull = stripUnverifiedTableFigures("The total is $2,500.49.", { tables: [TABLE], inJourney: true, sheetTotalText: null });
+  check("SHEET TOTAL: a null sheetTotalText admits nothing — the total is caught", stNull.stripped.includes("2,500.49") && !stNull.text.includes("2,500.49"), stNull.text);
 
   // ── FIXTURE C: render_sheet built from the SAME parsed rows ─────────────
   const csv = new TextEncoder().encode("Item,Amount\nWidget,\"1,250.75\"\nGadget,842\n");
@@ -663,6 +720,35 @@ async function main() {
     "…and its output contract names bar, line and pie",
     !!dsRecipe && (dsRecipe.outputContract ?? []).some((c) => c.includes("chart") && c.includes("bar") && c.includes("line") && c.includes("pie")),
     dsRecipe ? (dsRecipe.outputContract ?? []).join(" | ") : "missing",
+  );
+
+  // ── Source pins: approved option 1 wiring (#20861 / room #20878) ─────────
+  // Both stripUnverifiedTableFigures call sites in server.ts — the first pass
+  // and the late retry — must pass the turn's renderer-computed total, and the
+  // total must come from ONE place only (the render_sheet result), declared
+  // once per turn, so a stale total from another sheet or turn cannot leak.
+  const serverSrc = readFileSync(new URL("../src/lib/buzzy/server.ts", import.meta.url), "utf8");
+  const callParts = serverSrc.split("stripUnverifiedTableFigures(").slice(1);
+  check("WIRING: server.ts calls stripUnverifiedTableFigures exactly twice (first pass + late retry)", callParts.length === 2, String(callParts.length));
+  check(
+    "WIRING: the first pass passes sheetTotalText: renderedSheetTotal",
+    callParts[0] !== undefined && callParts[0].slice(0, 700).includes("sheetTotalText: renderedSheetTotal"),
+    callParts[0]?.slice(0, 200),
+  );
+  check(
+    "WIRING: the late retry passes sheetTotalText: renderedSheetTotal",
+    callParts[1] !== undefined && callParts[1].slice(0, 700).includes("sheetTotalText: renderedSheetTotal"),
+    callParts[1]?.slice(0, 200),
+  );
+  const retryStart = serverSrc.indexOf("const guardLateRetryReply = async (");
+  const secondCall = serverSrc.indexOf("stripUnverifiedTableFigures(", serverSrc.indexOf("stripUnverifiedTableFigures(") + 1);
+  check("WIRING: the second call site lives inside the late-retry guard pass", retryStart > -1 && secondCall > retryStart, `retry=${retryStart} call=${secondCall}`);
+  check(
+    "WIRING: renderedSheetTotal is declared once per turn and assigned only from the render_sheet result",
+    (serverSrc.match(/let renderedSheetTotal: string \| null = null;/g) ?? []).length === 1 &&
+      (serverSrc.match(/renderedSheetTotal = /g) ?? []).length === 1 &&
+      serverSrc.includes("if (sheetTotal) renderedSheetTotal = sheetTotal;"),
+    "",
   );
 
   console.log(failures === 0 ? "\ndata-sheet: all checks passed" : `\ndata-sheet: ${failures} failed`);
