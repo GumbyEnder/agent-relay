@@ -358,6 +358,36 @@ const INVOICE_HOWTO_RE =
 /** (c) The send/write verb is negated or held off. */
 const INVOICE_NEGATED_RE =
   /\b(?:don't|dont|do\s+not|never|stop|hold\s+off|holding\s+off|not)\s+(?:to\s+)?(?:send|write|draft|create|make|generate|prepare|issue|bill|produce|submit)\b/i;
+/**
+ * #21131 item 1: the negation targets the CREATION of the invoice
+ * ("Don't write the invoice for Acme Corp.", "don't create/draft/make/…").
+ * Delivery verbs (send/submit) are deliberately absent — "do not send
+ * anything" scopes sending, not the writing, and stays an answer.
+ */
+const INVOICE_NEGATED_CREATION_RE =
+  /\b(?:don't|dont|do\s+not|never|stop)\s+(?:to\s+)?(?:write|draft|create|make|generate|prepare|issue|bill|produce)\b/i;
+/**
+ * #21131 item 1: an explicit cancellation or refusal of the invoice/ask
+ * itself ("Cancel that.", "Never mind the invoice.", "Call it off",
+ * "Scrap the invoice", "Forget it"). These are refusals to create the
+ * invoice, not answers to the missing-facts ask — they keep the ordinary
+ * path and must never force the follow-up draft.
+ */
+const INVOICE_CANCEL_RE = new RegExp(
+  "^(?:stop|hold\\s+off|forget\\s+(?:it|that|this)|never\\s+mind|cancel)\\b" +
+    "|" +
+    "\\b(?:" +
+    "cancel(?:s|led|l)?|never\\s*mind|" +
+    "forget\\s+(?:it|that|this|the\\s+invoices?|your\\s+invoices?|our\\s+invoices?)|" +
+    "scrap(?:s|ped)?|abort|" +
+    "call\\s+(?:it|that|this)\\s+off\\b|call\\s+off\\b|" +
+    "drop\\s+(?:it|that|this)\\b|" +
+    "leave\\s+(?:it|that|this)(?:\\s+alone)?\\b|" +
+    "skip\\s+(?:it|that|this)\\b|" +
+    "stop\\s+(?:it|that|this)\\b" +
+  ")\\b",
+  "i",
+);
 /** (c) A display/review-only ask ("just show me the totals"). */
 const INVOICE_SHOW_ONLY_RE = /\b(?:just|only|instead)\s+(?:show|display|give|read|tell|print|list|review|see)\b/i;
 /**
@@ -390,6 +420,42 @@ export interface InvoiceAskContext {
    * against the conversation, not the message in isolation (#20926 item 4).
    */
   priorText?: string;
+  /**
+   * PR #1030 review (buzzygrok): the prior USER turns, one entry per turn,
+   * in order. Facts are read per turn as well as across the joined
+   * `priorText`, so a generic pointer in an early turn ("…for the job we
+   * finished last week") can no longer mask a work description stated in a
+   * later turn ("I did kitchen plumbing repairs for them") when the joined
+   * text is scanned for the first match only.
+   */
+  priorTurns?: ReadonlyArray<string>;
+}
+
+/**
+ * PR #1030 review: a fact is supplied by the prior conversation when the
+ * joined `priorText` carries it (billing context only) OR any single prior
+ * USER turn carries it on its own. The server joins the recent user turns
+ * with newlines, so each line of `priorText` IS one prior turn: scanning
+ * line by line is what keeps the 3-turn case whole — turn 1's "the job we
+ * finished" trips `namesWorkIn`'s generic-job gate for the WHOLE joined
+ * string, and only a per-turn scan finds turn 2's "I did kitchen plumbing
+ * repairs". Explicit `priorTurns` entries are scanned the same way.
+ */
+function priorSuppliesFact(
+  context: InvoiceAskContext | undefined,
+  check: (text: string) => boolean,
+): boolean {
+  const prior = String(context?.priorText ?? "");
+  if (prior.trim() && BILLING_CONTEXT_RE.test(prior) && check(prior)) return true;
+  for (const raw of prior.split("\n")) {
+    const turn = raw.trim();
+    if (turn && BILLING_CONTEXT_RE.test(turn) && check(turn)) return true;
+  }
+  for (const raw of context?.priorTurns ?? []) {
+    const turn = String(raw ?? "");
+    if (turn.trim() && BILLING_CONTEXT_RE.test(turn) && check(turn)) return true;
+  }
+  return false;
 }
 
 /**
@@ -419,8 +485,11 @@ function namesClientIn(text: string): boolean {
   const t = String(text ?? "");
   if (!t.trim()) return false;
   // Capitalized name right after to/for; generic capitalized words like
-  // "to Client" still carry no identity.
-  if (/\b(?:to|for)\s+(?!the\b|a\b|an\b|our\b|my\b|your\b)([A-Z][\w'.-]*(?:\s+[A-Z][\w'.-]*){0,3})\b/.test(t) &&
+  // "to Client" still carry no identity. The preposition is matched
+  // case-insensitively (a sentence-initial "For Acme Corp." counts exactly
+  // like a mid-sentence "for Acme Corp"), but the captured NAME must still be
+  // capitalized, and the generic-word exclusions are unchanged.
+  if (/\b(?i:to|for)\s+(?i:(?!the\b|a\b|an\b|our\b|my\b|your\b))([A-Z][\w'.-]*(?:\s+[A-Z][\w'.-]*){0,3})\b/.test(t) &&
       !/\b(?:to|for)\s+(?:Client|Customer|Boss|Someone|Somebody|Anyone|Everybody)\b/i.test(t)) return true;
   // Lowercase bill-to party ("invoice to acme corp" — #20926 item 4 case 7):
   // a SPECIFIC word counts; invoice verbs and generic person placeholders do not.
@@ -584,27 +653,30 @@ export function underSpecifiedInvoiceMissing(message: string, context?: InvoiceA
   //     context actually exists in priorText — with empty prior context it
   //     still asks for the missing facts.
   const prior = String(context?.priorText ?? "");
-  const priorIsBilling = BILLING_CONTEXT_RE.test(prior);
   // #1003 round 4 (buzzygrok #20965 item 4): a reference to the conversation
   // ("from the details above", "use those details") may suppress the questions
   // ONLY when priorText actually carries substantive invoice/billing facts.
   // An EMPTY prior (or unrelated spending chatter) must still ask — the old
   // `!prior.trim()` branch let a conversation reference through with nothing
   // behind it and returned no missing facts at all.
+  // PR #1030 review (#21131): facts are read per prior turn as well as across
+  // the joined text, so a generic pointer in an early turn can no longer mask
+  // a fact stated in a later one.
   const priorHasFacts =
-    priorIsBilling && (namesClientIn(prior) || namesWorkIn(prior) || hasAmountIn(prior));
+    priorSuppliesFact(context, namesClientIn) ||
+    priorSuppliesFact(context, namesWorkIn) ||
+    priorSuppliesFact(context, hasAmountIn);
   // A concrete-artifact reference ("based on the estimate") additionally
   // requires that artifact to exist in prior (#20949 item 5 case 4);
   // `referencedArtifactInPrior` is a no-true for conversation-level asks.
   if (INVOICE_PRIOR_REF_RE.test(m) && priorHasFacts && referencedArtifactInPrior(m, prior)) {
     return [];
   }
-  const usePrior = priorIsBilling;
 
   const missing: string[] = [];
-  if (!namesClientIn(m) && !(usePrior && namesClientIn(prior))) missing.push("which client it's for");
-  if (!namesWorkIn(m) && !(usePrior && namesWorkIn(prior))) missing.push("which job or work it bills for");
-  if (!hasAmountIn(m) && !(usePrior && hasAmountIn(prior))) missing.push("what amount to charge");
+  if (!namesClientIn(m) && !priorSuppliesFact(context, namesClientIn)) missing.push("which client it's for");
+  if (!namesWorkIn(m) && !priorSuppliesFact(context, namesWorkIn)) missing.push("which job or work it bills for");
+  if (!hasAmountIn(m) && !priorSuppliesFact(context, hasAmountIn)) missing.push("what amount to charge");
   return missing;
 }
 
@@ -632,6 +704,21 @@ export function isInvoiceMissingFactsAsk(text: string): boolean {
 const INVOICE_NEGATED_VERB_G = new RegExp(INVOICE_NEGATED_RE.source, "gi");
 
 /**
+ * PR #1030 review (buzzygrok): is this turn a CANCELLATION or a refusal to
+ * CREATE/WRITE the invoice ("Don't write the invoice for Acme Corp.",
+ * "Cancel that.", "Never mind", "Scrap the invoice")? Such a turn is not an
+ * answer to the missing-facts ask and must never force the follow-up draft —
+ * it falls through to the ordinary path. A delivery prohibition is NOT this:
+ * "do not send anything" / "do not send or email anything" scopes sending,
+ * not the writing, so the delivery verbs are deliberately absent from
+ * `INVOICE_NEGATED_CREATION_RE` and a don't-send-only answer stays an answer.
+ */
+export function isInvoiceCancelOrRefusal(text: string): boolean {
+  const t = String(text ?? "");
+  return INVOICE_NEGATED_CREATION_RE.test(t) || INVOICE_CANCEL_RE.test(t);
+}
+
+/**
  * #21048 item 3 (live #1003 follow-up bug): the follow-up ANSWER to the
  * missing-facts ask. Read cold by the ask-or-go ladder, an answer that
  * supplies every fact and states a delivery prohibition ("draft only; send
@@ -657,6 +744,14 @@ export function invoiceFollowUpMissing(message: string, context?: InvoiceAskCont
   // The exclusions that are wrong in answer position too: a how-to, a
   // show-only or a retrieval turn, a template ask.
   if (INVOICE_HOWTO_RE.test(m) || INVOICE_SHOW_ONLY_RE.test(m) || INVOICE_QUERY_RE.test(m) || INVOICE_TEMPLATE_RE.test(m)) return null;
+  // PR #1030 review (#21131 item 1): a CANCELLATION or a refusal to create
+  // the invoice ("Don't write the invoice for Acme Corp.", "Cancel that.")
+  // is NOT an answer — it returns null so the ordinary path keeps the turn
+  // and `invoice_followup_go` is never forced. Returning [] here would be
+  // truthy in the caller and would force the draft the owner just refused.
+  // A delivery prohibition ("do not send anything") is deliberately NOT a
+  // cancellation: it scopes sending, not the writing, so it stays an answer.
+  if (isInvoiceCancelOrRefusal(m)) return null;
   // A negated turn with no affirmative clause left ("don't send the invoice, I
   // changed my mind") is a topic change. An affirmative clause alongside a
   // prohibition ("write a draft invoice … do not send anything", or "just draft
@@ -688,12 +783,16 @@ export function invoiceFollowUpMissing(message: string, context?: InvoiceAskCont
   if (!suppliesFact && !asksForIt && !bareContinuation) return null;
   // Facts still missing — read against the message AND the prior conversation,
   // exactly like the fresh-ask predicate (#20949 item 5: prior text fills a
-  // fact only when it is billing context).
-  const prior = String(context?.priorText ?? "");
-  const priorIsBilling = BILLING_CONTEXT_RE.test(prior);
+  // fact only when it is billing context). PR #1030 review (#21131 item 1):
+  // the prior conversation is read PER TURN as well — each line of the joined
+  // `priorText` (the server joins one user turn per line) and each explicit
+  // `context.priorTurns` entry is scanned on its own, so a work description
+  // stated in one answer turn survives the next turn that supplies only the
+  // amount: the joined scan alone sees the first generic pointer ("the job we
+  // finished") and loses the work.
   const missing: string[] = [];
-  if (!namesClientIn(m) && !(priorIsBilling && namesClientIn(prior))) missing.push("which client it's for");
-  if (!namesWorkIn(m) && !(priorIsBilling && namesWorkIn(prior))) missing.push("which job or work it bills for");
-  if (!hasAmountIn(m) && !(priorIsBilling && hasAmountIn(prior))) missing.push("what amount to charge");
+  if (!namesClientIn(m) && !priorSuppliesFact(context, namesClientIn)) missing.push("which client it's for");
+  if (!namesWorkIn(m) && !priorSuppliesFact(context, namesWorkIn)) missing.push("which job or work it bills for");
+  if (!hasAmountIn(m) && !priorSuppliesFact(context, hasAmountIn)) missing.push("what amount to charge");
   return missing;
 }

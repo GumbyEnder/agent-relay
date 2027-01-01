@@ -75,7 +75,10 @@ const isInvoiceMissingFactsAsk = (ig as Record<string, unknown>).isInvoiceMissin
   | ((s: string) => boolean)
   | undefined;
 const invoiceFollowUpMissing = (ig as Record<string, unknown>).invoiceFollowUpMissing as
-  | ((s: string, c?: { priorText?: string }) => string[] | null)
+  | ((s: string, c?: { priorText?: string; priorTurns?: ReadonlyArray<string> }) => string[] | null)
+  | undefined;
+const isInvoiceCancelOrRefusal = (ig as Record<string, unknown>).isInvoiceCancelOrRefusal as
+  | ((s: string) => boolean)
   | undefined;
 
 let failures = 0;
@@ -122,7 +125,7 @@ if (isInvoiceMissingFactsAsk && invoiceMissingQuestion) {
   check(!isInvoiceMissingFactsAsk("Sure thing — what's the invoice for?"), "…and rejects ordinary prose");
 }
 
-if (invoiceFollowUpMissing) {
+if (invoiceFollowUpMissing && isInvoiceCancelOrRefusal) {
   check(
     Array.isArray(invoiceFollowUpMissing(TURN2, { priorText: TURN1 })) &&
       invoiceFollowUpMissing(TURN2, { priorText: TURN1 })!.length === 0,
@@ -143,6 +146,46 @@ if (invoiceFollowUpMissing) {
   check(invoiceFollowUpMissing("Don't send the invoice, I changed my mind.", { priorText: TURN1 }) === null, "a negation with no affirmative clause left is NOT an answer");
   check(invoiceFollowUpMissing("Don't send the invoice, just show me the totals", { priorText: TURN1 }) === null, "a show-only turn is NOT an answer");
   check(invoiceFollowUpMissing("Make a list of invoices that are overdue", { priorText: TURN1 }) === null, "a retrieval turn is NOT an answer");
+
+  // ── PR #1030 review (buzzygrok): 3-turn fact keeping + cancellations ──────
+  // The 3-turn repro: turn 1 asks, turn 2 gives client+work, turn 3 gives the
+  // amount. The joined priorText scan sees turn 1's generic pointer ("the job
+  // we finished") first and loses the work; the per-turn pass keeps it.
+  const TURN3_AMOUNT = "$1,200";
+  const prior3Turns = [TURN1, TURN2_NO_AMOUNT];
+  const prior3Joined = prior3Turns.join("\n");
+  const miss3 = invoiceFollowUpMissing(TURN3_AMOUNT, { priorText: prior3Joined, priorTurns: prior3Turns });
+  check(
+    Array.isArray(miss3) && miss3.length === 0,
+    `the 3rd-turn amount answer keeps client+work from the prior turns ([] expected, got ${JSON.stringify(miss3)})`,
+  );
+  // The joined priorText is read PER LINE as well (the server joins one user
+  // turn per line), so even a joined-only caller keeps the work; the explicit
+  // `priorTurns` pass is the belt to that braces.
+  check(
+    Array.isArray(invoiceFollowUpMissing(TURN3_AMOUNT, { priorText: prior3Joined })) &&
+      invoiceFollowUpMissing(TURN3_AMOUNT, { priorText: prior3Joined })!.length === 0,
+    `the joined priorText is read per line too — the work survives (got ${JSON.stringify(invoiceFollowUpMissing(TURN3_AMOUNT, { priorText: prior3Joined }))})`,
+  );
+  // Cancellations and refusals to CREATE the invoice are NOT answers: they
+  // keep the ordinary ladder instead of reading as "every fact present".
+  for (const cancel of ["Don't write the invoice for Acme Corp.", "Cancel that. The client is Acme Corp."]) {
+    check(isInvoiceCancelOrRefusal(cancel), `isInvoiceCancelOrRefusal recognises "${cancel}"`);
+    check(
+      invoiceFollowUpMissing(cancel, { priorText: prior3Joined, priorTurns: prior3Turns }) === null,
+      `"${cancel}" is NOT an answer — the ordinary ladder keeps it`,
+    );
+  }
+  // A delivery prohibition is NOT a cancel/refusal — it scopes sending, not
+  // the writing, so the draft-only answers stay answers.
+  check(!isInvoiceCancelOrRefusal("Please write a draft invoice here only; do not send anything."), "a do-not-SEND prohibition is NOT a cancel/refusal");
+  check(!isInvoiceCancelOrRefusal(TURN2_DRAFT_ONLY), "the draft-only answer is NOT a cancel/refusal");
+  check(!isInvoiceCancelOrRefusal(TURN2), "the complete two-turn answer is NOT a cancel/refusal");
+  check(
+    Array.isArray(invoiceFollowUpMissing(TURN2, { priorText: TURN1, priorTurns: [TURN1] })) &&
+      invoiceFollowUpMissing(TURN2, { priorText: TURN1, priorTurns: [TURN1] })!.length === 0,
+    "the don't-send-only answer with every fact still has NO missing facts",
+  );
 }
 
 // Copula / label client naming through the fresh-ask predicate (#20926 case 2 preserved).
@@ -369,6 +412,62 @@ console.log("\nCASE C — draft-only / do-not-send: nothing sent outward");
   check(nonLlm.length === 0, `[C] every gateway request was an LLM endpoint — no send/mail/wire call (got ${JSON.stringify(nonLlm)})`);
 }
 
+// ── CASE D — the 3-turn repro: client+work in one answer, amount in the next ──
+console.log("\nCASE D — the 3-turn case: the amount-only turn keeps the work, drafts it");
+{
+  const userId = "u_invfu_d";
+  const sessionId = "sess_invfu_d";
+  scenario.reply = DRAFT_REPLY;
+
+  const turn1 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN1 });
+  check(String(turn1.reply).startsWith("Before I write the invoice, tell me"), `[D] turn 1 asks the targeted question (got ${JSON.stringify(turn1.reply)})`);
+
+  // Turn 2: client + work, no amount — the guard re-asks for the amount ONLY.
+  const turn2 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN2_NO_AMOUNT });
+  check(
+    String(turn2.reply).startsWith("Before I write the invoice, tell me") && /amount/i.test(String(turn2.reply)),
+    `[D] turn 2 asks ONLY for the amount (got ${JSON.stringify(turn2.reply)})`,
+  );
+  check(!/client/i.test(String(turn2.reply)), `[D] turn 2's ask does not re-ask the client (got ${JSON.stringify(turn2.reply)})`);
+
+  // Turn 3: the amount — every fact is now present ACROSS the prior turns, so
+  // the draft is written and the work is NOT asked for again.
+  const mainBefore = gw.main;
+  const turn3 = await server.chatLoop({ userId, jobId: null, sessionId, message: "$1,200" });
+  assertDraft(turn3, "D");
+  check(
+    !/job or work/i.test(String(turn3.reply)),
+    `[D] turn 3 does NOT ask which job or work it bills for again (got ${JSON.stringify(turn3.reply)})`,
+  );
+  check(gw.main > mainBefore, `[D] the completed 3-turn answer reached the reply model (gw.main ${mainBefore} → ${gw.main})`);
+}
+
+// ── CASE E — cancellations keep the ordinary path, never force the draft ────
+console.log("\nCASE E — cancel / refuse-to-write keeps the ordinary ladder");
+{
+  for (const [label, cancel] of [
+    ["E1", "Don't write the invoice for Acme Corp."],
+    ["E2", "Cancel that. The client is Acme Corp."],
+  ] as Array<[string, string]>) {
+    const userId = "u_invfu_" + label.toLowerCase();
+    const sessionId = "sess_invfu_" + label.toLowerCase();
+    scenario.reply = "THE ORDINARY LADDER REPLY — NOT AN INVOICE DRAFT";
+
+    const turn1 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN1 });
+    check(String(turn1.reply).startsWith("Before I write the invoice, tell me"), `[${label}] turn 1 asks the targeted question`);
+
+    const turn2 = await server.chatLoop({ userId, jobId: null, sessionId, message: cancel });
+    check(
+      !String(turn2.reply).startsWith("Before I write the invoice, tell me"),
+      `[${label}] the cancellation is NOT met with a missing-facts re-ask (got ${JSON.stringify(turn2.reply)})`,
+    );
+    check(
+      !/# Invoice/i.test(String(turn2.reply)) && !String(turn2.reply).includes("Acme Corp"),
+      `[${label}] the cancellation does NOT draft an invoice for Acme Corp (got ${JSON.stringify(turn2.reply)})`,
+    );
+  }
+}
+
 // ── 3. source pins — the routing is invoice-scoped ──────────────────────────
 console.log("\nsource pins — the follow-up routing is invoice-scoped");
 {
@@ -378,15 +477,19 @@ console.log("\nsource pins — the follow-up routing is invoice-scoped");
     "server.ts recognises the guard's own ask in history before reading a follow-up",
   );
   check(
-    serverSrc.includes("invoiceFollowUpMissing(message, { priorText: invoicePriorText })"),
-    "server.ts reads the follow-up against the same prior text as the fresh ask",
+    serverSrc.includes("invoiceFollowUpMissing(message, { priorText: invoicePriorText, priorTurns: invoicePriorUserTurns })"),
+    "server.ts reads the follow-up against the same prior text AND the prior turns per turn (PR #1030 review)",
+  );
+  check(
+    serverSrc.includes("!isInvoiceCancelOrRefusal(message)"),
+    "server.ts keeps cancellations/refusals to CREATE the invoice off the follow-up branch (PR #1030 review)",
   );
   check(
     serverSrc.includes('noteGuard(trace, "invoice_followup_go")'),
     "a completed follow-up forces the go step and is traced",
   );
   check(
-    serverSrc.includes('isInvoiceMissingFactsAsk, invoiceFollowUpMissing } from "./invoiceGuard"'),
+    serverSrc.includes('isInvoiceMissingFactsAsk, isInvoiceCancelOrRefusal, invoiceFollowUpMissing } from "./invoiceGuard"'),
     "the helpers are imported from the invoice-guard module — one definition, shared",
   );
   // #20926 stop-scope wiring preserved.
