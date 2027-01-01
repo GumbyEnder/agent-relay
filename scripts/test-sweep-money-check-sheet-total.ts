@@ -3,6 +3,13 @@
  * the exact computed total of the owner's own sheet rows and survive reload,
  * while still blocking invented totals, invented rows and assistant-only amounts.
  *
+ * #21120 item 2 (buzzygrok #1017, held): credit signs must survive to the sum
+ * (-$12.50, $-12.50, −$12.50, ($12.50) all subtract; an unclear sign approves
+ * nothing) and one owner-stated amount must back exactly ONE computed row, so
+ * a duplicated row can never inflate a new approved total. Section 8 pins the
+ * page check (money-check.js checkMoney) and the server guard
+ * (mentionsInventedAmount) agreeing on every one of those strings.
+ *
  * Runs the page's REAL money-check.js and talk.html review functions in node:vm
  * plus the server's real mentionsInventedAmount so both layers agree.
  * Offline/mocked only. Auto-discovered by scripts/run-sweep-tests.mjs.
@@ -224,6 +231,97 @@ for (const wrongTotal of ["$2,800.00", "$2,500.50", "$2,501.00", "$2,500.48"]) {
 const inlineBlocks = [...talkSrc.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
 check("all inline talk.html script blocks parse with new Function", inlineBlocks.every((b) => { try { new Function(b); return true; } catch { return false; } }), "syntax error in inline block");
 check("speechSynthesis never used in talk.html", (talkSrc.match(/speechSynthesis/g) || []).length === 0);
+
+// ── 8. #21120 item 2 (buzzygrok #1017): credit signs + duplicate rows ────────
+// The page check (money-check.js checkMoney through the talk.html harness) and
+// the server guard (mentionsInventedAmount) must agree on EVERY string below.
+
+const sheetRow = (date: string, item: string, amount: string) => `| ${date} | ${item} | ${amount} |`;
+function creditSheet(rows: string[], total: string): string {
+  return ["| Date | Item | Amount |", "| --- | --- | --- |", ...rows, `| Total | | ${total} |`].join("\n");
+}
+function pageCheck(ownerWords: string, draft: string) {
+  const p = makePage();
+  p.sandbox.chatState.messages = [{ role: "user", content: ownerWords }];
+  p.sandbox.openDraftReview(draft);
+  return p.sandbox.currentMoneyCheck();
+}
+const saysRowSum = (c: unknown) =>
+  ((c as any)?.items || []).some((i: any) => i.tone === "match" && /is their sum/i.test(i.text));
+
+// 8a. The exact #1017 repro: owner 'Purchase $42.15; refund -$12.50', rows
+// $42.15 / -$12.50. Wrong total $54.65 blocks; the correct $29.65 is allowed
+// and reported as the sum of the rows.
+{
+  const owner = "Purchase $42.15; refund -$12.50";
+  const rows = [sheetRow("2026-11-20", "purchase", "$42.15"), sheetRow("2026-11-21", "refund", "-$12.50")];
+  const wrong = creditSheet(rows, "$54.65");
+  const right = creditSheet(rows, "$29.65");
+  const cWrong = pageCheck(owner, wrong);
+  check("8a page: -$12.50 credit row with wrong Total $54.65 blocks", cWrong?.blocksApproval === true, JSON.stringify(cWrong?.items));
+  check("8a page: wrong $54.65 is NOT reported as the row sum", !saysRowSum(cWrong), JSON.stringify(cWrong?.items));
+  check("8a server: mentionsInventedAmount TRUE for wrong $54.65 credit sheet", mentionsInventedAmount(wrong, owner) === true);
+  const cRight = pageCheck(owner, right);
+  check("8a page: correct Total $29.65 on the credit sheet is allowed", cRight?.blocksApproval === false, JSON.stringify(cRight?.items));
+  check("8a page: $29.65 is reported as the computed row sum", saysRowSum(cRight), JSON.stringify(cRight?.items));
+  check("8a server: mentionsInventedAmount FALSE for correct $29.65 credit sheet", mentionsInventedAmount(right, owner) === false);
+}
+
+// 8b. Every credit sign form counts as -12.50 in BOTH layers: $-12.50, the
+// Unicode minus −$12.50 (U+2212) and the accounting paren ($12.50).
+for (const v of [
+  { label: "$-12.50", credit: "$-12.50" },
+  { label: "U+2212 minus $12.50", credit: "\u2212$12.50" },
+  { label: "($12.50)", credit: "($12.50)" },
+]) {
+  const owner = `Purchase $42.15; refund ${v.credit}`;
+  const rows = [sheetRow("2026-11-20", "purchase", "$42.15"), sheetRow("2026-11-21", "refund", v.credit)];
+  const right = creditSheet(rows, "$29.65");
+  const wrong = creditSheet(rows, "$54.65");
+  const cRight = pageCheck(owner, right);
+  const cWrong = pageCheck(owner, wrong);
+  check(`8b page: ${v.label} credit allows Total $29.65`, cRight?.blocksApproval === false, JSON.stringify(cRight?.items));
+  check(`8b server: ${v.label} credit $29.65 agrees FALSE`, mentionsInventedAmount(right, owner) === false);
+  check(`8b page: ${v.label} credit blocks wrong Total $54.65`, cWrong?.blocksApproval === true, JSON.stringify(cWrong?.items));
+  check(`8b server: ${v.label} credit $54.65 agrees TRUE`, mentionsInventedAmount(wrong, owner) === true);
+}
+
+// 8c. Duplicate-row abuse: ONE owner-stated $42.15 must not back TWO $42.15
+// rows summing to $84.30 — in either layer.
+{
+  const owner = "Paper $42.15";
+  const draft = creditSheet([sheetRow("2026-11-20", "paper", "$42.15"), sheetRow("2026-11-21", "paper", "$42.15")], "$84.30");
+  const c = pageCheck(owner, draft);
+  check("8c page: duplicated $42.15 rows with Total $84.30 block", c?.blocksApproval === true, JSON.stringify(c?.items));
+  check("8c page: $84.30 is NOT reported as the row sum", !saysRowSum(c), JSON.stringify(c?.items));
+  check("8c server: mentionsInventedAmount TRUE for duplicated-row $84.30", mentionsInventedAmount(draft, owner) === true);
+}
+
+// 8d. An owner table that states $42.15 TWICE still backs two $42.15 rows:
+// each computed row spends a DISTINCT owner-stated occurrence.
+{
+  const owner = "Paper $42.15; Card $42.15";
+  const draft = creditSheet([sheetRow("2026-11-20", "paper", "$42.15"), sheetRow("2026-11-21", "card", "$42.15")], "$84.30");
+  const c = pageCheck(owner, draft);
+  check("8d page: two owner-stated $42.15 rows with Total $84.30 allowed", c?.blocksApproval === false, JSON.stringify(c?.items));
+  check("8d server: mentionsInventedAmount FALSE for owner-table $84.30", mentionsInventedAmount(draft, owner) === false);
+}
+
+// 8e. An unclear sign approves NOTHING: a doubled sign or a word sign ("minus")
+// yields no computed total in either layer, so the total stays invented.
+{
+  const owner = "Purchase $42.15; refund --$12.50";
+  const draft = creditSheet([sheetRow("2026-11-20", "purchase", "$42.15"), sheetRow("2026-11-21", "refund", "--$12.50")], "$54.65");
+  const c = pageCheck(owner, draft);
+  check("8e page: unclear doubled sign (--$12.50) approves nothing; $54.65 blocks", c?.blocksApproval === true, JSON.stringify(c?.items));
+  check("8e server: unclear doubled sign agrees TRUE", mentionsInventedAmount(draft, owner) === true);
+
+  const ownerWord = "Purchase $42.15; refund minus $12.50";
+  const wordDraft = creditSheet([sheetRow("2026-11-20", "purchase", "$42.15"), sheetRow("2026-11-21", "refund", "-$12.50")], "$29.65");
+  const cWord = pageCheck(ownerWord, wordDraft);
+  check("8e page: word sign 'minus' in owner words approves nothing; even $29.65 blocks", cWord?.blocksApproval === true, JSON.stringify(cWord?.items));
+  check("8e server: word sign 'minus' in owner words agrees TRUE", mentionsInventedAmount(wordDraft, ownerWord) === true);
+}
 
 console.log(failures ? `\nFAIL: ${failures} check(s) failed` : "\nall money-check sheet-total sweep checks passed");
 if (failures) process.exit(1);

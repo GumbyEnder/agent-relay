@@ -46,14 +46,98 @@
     return out;
   }
 
+  // #21120 item 2 (buzzygrok #1017): credit signs must survive to the sum.
+  // The same token shapes moneyRe()/wordMoneyRe() match, as ONE global regex,
+  // so the page and amounts.ts MONEY_RE tokenize a sheet identically.
+  function signedMoneyRe() {
+    return /\$\s?\d[\d,]*(?:\.\d{2})?|\b\d{1,3}(?:,\d{3})*\.\d{2}\b|(?<![\d.,])\d{4,}\.\d{2}(?![\d.])|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:dollars?|usd)\b/gi;
+  }
+
+  function isSignChar(c) {
+    return c === "-" || c === "\u2212";
+  }
+
+  // Sign state of one money match in its surrounding text. "neg" covers the
+  // credit forms a paper writes: -$12.50, $-12.50, the Unicode minus −$12.50,
+  // the accounting paren ($12.50) and a bare -12.50. "pos" is no sign at all
+  // (a hyphen inside a word like "well-$42.15" or a range like "3-4.50" is
+  // not a sign). "amb" is a sign that cannot be read with confidence — a
+  // doubled sign, a sign set off by a space, "minus"/"negative" spelled out,
+  // an unclosed paren — and never guesses a direction.
+  function signedMoneyState(text, index, match) {
+    var prev = index > 0 ? text.charAt(index - 1) : "";
+    var prev2 = index > 1 ? text.charAt(index - 2) : "";
+    var next = index + match.length < text.length ? text.charAt(index + match.length) : "";
+    if (/(?:^|[^A-Za-z])(?:minus|negative)[\s-]*$/i.test(text.slice(0, index))) return "amb";
+    if (match.charAt(0) === "$") {
+      if (isSignChar(prev)) {
+        if (isSignChar(prev2) || prev2 === "(" || prev2 === "$") return "amb";
+        if (/[A-Za-z0-9]/.test(prev2)) return "pos";
+        return "neg";
+      }
+      if (prev === "(") return next === ")" ? "neg" : "amb";
+      if (prev === "" || /\s/.test(prev)) {
+        if (isSignChar(prev2)) return "amb";
+        return "pos";
+      }
+      return "pos";
+    }
+    if (isSignChar(prev)) {
+      if (prev2 === "$") return "neg";
+      if (isSignChar(prev2) || prev2 === "(" || prev2 === ")") return "amb";
+      if (/[A-Za-z0-9]/.test(prev2)) return "pos";
+      return "neg";
+    }
+    if (prev === "(") return next === ")" ? "neg" : "amb";
+    if (prev === "" || /\s/.test(prev)) {
+      if (isSignChar(prev2)) return "amb";
+      return "pos";
+    }
+    return "pos";
+  }
+
+  // Signed scan: every money match keeps the sign the paper wrote. Values keep
+  // duplicates (an owner sheet may state $42.15 twice — each occurrence backs
+  // one row); one ambiguous sign makes the WHOLE scan ambiguous, so the caller
+  // computes no total rather than guess a positive sum that approves a wrong
+  // one. Mirrors scanSignedMoney() in src/lib/buzzy/amounts.ts.
+  function scanSignedMoney(text) {
+    var src = String(text || "");
+    var values = [];
+    var ambiguous = false;
+    var re = signedMoneyRe();
+    var m = re.exec(src);
+    while (m) {
+      var state = signedMoneyState(src, m.index, m[0]);
+      var num = state === "amb" ? "" : moneyNumber(m[0].replace(/\b(?:dollars?|usd)\b/gi, ""));
+      if (!num) {
+        ambiguous = true;
+      } else {
+        values.push(state === "neg" ? "-" + num : num);
+      }
+      m = re.exec(src);
+    }
+    return { values: values, ambiguous: ambiguous };
+  }
+
   // Sum in exact integer cents of a sheet's own line-item rows, ONLY for rows
   // whose money figures were all supplied by the owner (never assistant-only
-  // figures). Requires a total cue in the draft and at least two rows so single
-  // slot values or ordinary prose never qualify. Returns integer cents or 0.
-  function computedOwnerRowTotalCents(draft, ownerAmounts) {
+  // figures), read WITH their credit signs (#21120 item 2). Requires a total
+  // cue in the draft and at least two rows so single slot values or ordinary
+  // prose never qualify. Returns integer cents, 0 when no computed total
+  // qualifies, or null when a credit sign is unclear: an unclear sign approves
+  // NOTHING instead of guessing a positive sum. Each computed row also spends
+  // a DISTINCT owner-stated occurrence, so one stated $42.15 can never
+  // validate two $42.15 rows summing to $84.30.
+  function computedOwnerRowTotalCents(draft, ownerWords) {
     if (!/\btotal\b/i.test(draft)) return 0;
-    var owned = {};
-    for (var i = 0; i < ownerAmounts.length; i++) owned[ownerAmounts[i]] = true;
+    var owner = scanSignedMoney(ownerWords);
+    if (owner.ambiguous) return null;
+    var remaining = {};
+    var i;
+    for (i = 0; i < owner.values.length; i++) {
+      remaining[owner.values[i]] = (remaining[owner.values[i]] || 0) + 1;
+    }
     var lines = String(draft).split(/\r?\n/);
     var sum = 0;
     var count = 0;
@@ -62,16 +146,22 @@
       if (!line.trim()) continue;
       if (/^\s*\|[\s:|-]+\|\s*$/.test(line)) continue;
       if (/\btotals?\b/i.test(line)) continue;
-      var found = line.match(moneyRe()) || [];
-      if (!found.length) continue;
-      var vals = [];
-      for (var f = 0; f < found.length; f++) vals.push(moneyNumber(found[f]));
-      var allOwned = true;
-      for (var v = 0; v < vals.length; v++) {
-        if (!vals[v] || !owned[vals[v]]) { allOwned = false; break; }
+      var scan = scanSignedMoney(line);
+      if (scan.ambiguous) return null;
+      if (!scan.values.length) continue;
+      var need = {};
+      for (i = 0; i < scan.values.length; i++) {
+        need[scan.values[i]] = (need[scan.values[i]] || 0) + 1;
       }
-      if (!allOwned) continue;
-      sum += Math.round(Number(vals[vals.length - 1]) * 100);
+      var backed = true;
+      for (i = 0; i < scan.values.length; i++) {
+        if ((remaining[scan.values[i]] || 0) < need[scan.values[i]]) { backed = false; break; }
+      }
+      if (!backed) continue;
+      for (i = 0; i < scan.values.length; i++) {
+        remaining[scan.values[i]] -= 1;
+      }
+      sum += Math.round(Number(scan.values[scan.values.length - 1]) * 100);
       count++;
     }
     return count >= 2 ? sum : 0;
@@ -173,7 +263,8 @@
     // only in a reply still reads as invented and still blocks. Paper facts and
     // the confirmed brief keep working exactly as before; this only ADDS to the
     // supplied set, it never widens the check to warn-not-block.
-    var ownerAmounts = moneyTokens(typeof src.ownerWords === "string" ? src.ownerWords : "", true);
+    var ownerWordsText = typeof src.ownerWords === "string" ? src.ownerWords : "";
+    var ownerAmounts = moneyTokens(ownerWordsText, true);
     var matter = hasPaper || draftAmounts.length > 0 || briefInfo.amounts.length > 0;
     if (!matter) return { items: [], blocksApproval: false, draft: draft };
 
@@ -185,7 +276,9 @@
     // Computed sheet total (#21002 item 2): an exact total row equal to the sum
     // of the owner's own rows is arithmetic on their numbers, not an invented
     // price. Derived from draft text + ownerWords only, so it survives reload.
-    var computedCents = computedOwnerRowTotalCents(draft, ownerAmounts);
+    // #21120 item 2: read with credit signs, one row per DISTINCT owner-stated
+    // occurrence; an unclear sign or a duplicated row yields no computed total.
+    var computedCents = computedOwnerRowTotalCents(draft, ownerWordsText);
     var computedTotal = computedCents ? (computedCents / 100).toFixed(2) : "";
     if (computedTotal && supplied.indexOf(computedTotal) === -1) supplied.push(computedTotal);
     var computedTotalUsed = !!(computedTotal && ownerAmounts.indexOf(computedTotal) === -1 && draftAmounts.indexOf(computedTotal) !== -1);

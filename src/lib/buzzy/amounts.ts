@@ -22,21 +22,105 @@
  */
 const MONEY_RE = /\$\s?\d[\d,]*(?:\.\d{2})?|\b\d{1,3}(?:,\d{3})*\.\d{2}\b|(?<![\d.,])\d{4,}\.\d{2}(?![\d.])|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:dollars?|usd)\b/gi;
 
+// #21120 item 2 (buzzygrok #1017): credit signs must survive to the sum.
+// Exact mirror of money-check.js signedMoneyState()/scanSignedMoney(): a credit
+// form (-$12.50, $-12.50, the Unicode minus −$12.50, the accounting paren
+// ($12.50), a bare -12.50) reads negative; a hyphen inside a word ("well-
+// $42.15") or a range ("3-4.50") is not a sign; a sign that cannot be read
+// with confidence (doubled, set off by a space, spelled "minus"/"negative", an
+// unclosed paren) makes the whole scan ambiguous and approves NOTHING.
+function isSignChar(c: string): boolean {
+  return c === "-" || c === "\u2212";
+}
+
+function signedMoneyState(text: string, index: number, match: string): "pos" | "neg" | "amb" {
+  const prev = index > 0 ? text[index - 1] : "";
+  const prev2 = index > 1 ? text[index - 2] : "";
+  const next = index + match.length < text.length ? text[index + match.length] : "";
+  if (/(?:^|[^A-Za-z])(?:minus|negative)[\s-]*$/i.test(text.slice(0, index))) return "amb";
+  if (match.startsWith("$")) {
+    if (isSignChar(prev)) {
+      if (isSignChar(prev2) || prev2 === "(" || prev2 === "$") return "amb";
+      if (/[A-Za-z0-9]/.test(prev2)) return "pos";
+      return "neg";
+    }
+    if (prev === "(") return next === ")" ? "neg" : "amb";
+    if (prev === "" || /\s/.test(prev)) {
+      if (isSignChar(prev2)) return "amb";
+      return "pos";
+    }
+    return "pos";
+  }
+  if (isSignChar(prev)) {
+    if (prev2 === "$") return "neg";
+    if (isSignChar(prev2) || prev2 === "(" || prev2 === ")") return "amb";
+    if (/[A-Za-z0-9]/.test(prev2)) return "pos";
+    return "neg";
+  }
+  if (prev === "(") return next === ")" ? "neg" : "amb";
+  if (prev === "" || /\s/.test(prev)) {
+    if (isSignChar(prev2)) return "amb";
+    return "pos";
+  }
+  return "pos";
+}
+
+/**
+ * Signed scan: every MONEY_RE match keeps the sign the paper wrote. Values keep
+ * duplicates (an owner sheet may state $42.15 twice — each occurrence backs
+ * one row); one ambiguous sign makes the WHOLE scan ambiguous, so the caller
+ * computes no total rather than guess a positive sum that approves a wrong one.
+ */
+function scanSignedMoney(text: string): { values: string[]; ambiguous: boolean } {
+  const src = String(text ?? "");
+  const values: string[] = [];
+  let ambiguous = false;
+  const re = new RegExp(MONEY_RE.source, "gi");
+  let m = re.exec(src);
+  while (m) {
+    const state = signedMoneyState(src, m.index, m[0]);
+    const cleaned = m[0].replace(/\b(?:dollars?|usd)\b/gi, "").replace(/[$,\s]/g, "");
+    const n = Number(cleaned);
+    if (state === "amb" || cleaned === "" || !Number.isFinite(n)) {
+      ambiguous = true;
+    } else {
+      const num = n.toFixed(2);
+      values.push(state === "neg" ? `-${num}` : num);
+    }
+    m = re.exec(src);
+  }
+  return { values, ambiguous };
+}
+
 // Mirror of money-check.js computedOwnerRowTotalCents: exact integer-cents sum
 // of line-item rows whose money figures the owner supplied, only when the text
 // carries a total cue and at least two such rows. Pure and reload-independent.
-function computedOwnerRowTotalCents(draft: string, ownerSet: Set<string>): number {
+// #21120 item 2: rows and owner words are read WITH their credit signs and each
+// computed row spends a DISTINCT owner-stated occurrence, so a duplicated row
+// can never inflate a new approved total. Returns null when a sign is unclear
+// (approves nothing) instead of guessing a positive sum.
+function computedOwnerRowTotalCents(draft: string, ownerText: string): number | null {
   if (!/\btotal\b/i.test(draft)) return 0;
-  const lines = draft.split(/\r?\n/);
+  const owner = scanSignedMoney(ownerText);
+  if (owner.ambiguous) return null;
+  const remaining = new Map<string, number>();
+  for (const value of owner.values) remaining.set(value, (remaining.get(value) ?? 0) + 1);
   let sum = 0;
   let count = 0;
-  for (const line of lines) {
+  for (const line of draft.split(/\r?\n/)) {
     if (!line.trim() || /^\s*\|[\s:|-]+\|\s*$/.test(line) || /\btotals?\b/i.test(line)) continue;
-    const found = line.match(MONEY_RE) || [];
-    if (!found.length) continue;
-    const vals = found.map((t) => Number(t.replace(/\b(?:dollars?|usd)\b/gi, "").replace(/[$,\s]/g, "")).toFixed(2));
-    if (!vals.every((v) => v !== "NaN" && ownerSet.has(v))) continue;
-    sum += Math.round(Number(vals[vals.length - 1]) * 100);
+    const scan = scanSignedMoney(line);
+    if (scan.ambiguous) return null;
+    if (!scan.values.length) continue;
+    const need = new Map<string, number>();
+    for (const value of scan.values) need.set(value, (need.get(value) ?? 0) + 1);
+    let backed = true;
+    for (const [value, n] of need) {
+      if ((remaining.get(value) ?? 0) < n) { backed = false; break; }
+    }
+    if (!backed) continue;
+    for (const [value, n] of need) remaining.set(value, (remaining.get(value) ?? 0) - n);
+    sum += Math.round(Number(scan.values[scan.values.length - 1]) * 100);
     count++;
   }
   return count >= 2 ? sum : 0;
@@ -77,7 +161,9 @@ export function mentionsInventedAmount(value: string, source: string): boolean {
   // #21002 item 2: admit the exact integer-cents total of the owner's own sheet
   // rows (never an invented row or mismatched total). Slot callers pass single
   // values with no total row and are unaffected.
-  const rowCents = computedOwnerRowTotalCents(value, ownerValues);
+  // #21120 item 2: read with credit signs, one row per DISTINCT owner-stated
+  // occurrence; an unclear sign or a duplicated row yields no computed total.
+  const rowCents = computedOwnerRowTotalCents(value, source);
   if (rowCents) ownerValues.add((rowCents / 100).toFixed(2));
   return amounts.some((amount) => !ownerValues.has(amount));
 }
