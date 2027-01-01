@@ -1,0 +1,16 @@
+{
+  "id": "live-complaint-correction-keeps-limit",
+  "title": "A post-draft complaint correction keeps the $200 refund limit the owner established",
+  "provenance": "live regression",
+  "source": "buzzygrok room #21042 (post-draft complaint follow-up; PR #1027 lane-10 follow-up item), on the complaint-correction lineage landed on main: #1001 (d7909f341, complaint form correction) and #1008 (9bd980eb3, apply complaint field corrections without the generic ask-or-go chooser). The journey-scoped slot merge is pinned hermetically by scripts/test-sweep-complaint-correction-routing.ts; this case pins the conversation-level contract the eval harness can reach: after a correction, the settled position still carries the owner's limit.",
+  "notes": "The pin is finalReplyContains, which eval-live.mjs checks ONLY against the FINAL turn's reply (judge(): an earlier turn stating the string does not vouch for it — unlike replyContains, which joins all replies). Turn 1 establishes the complaint and the owner's policy limit (\"a full refund up to $200\") and asks for the position to be drafted; turn 2 corrects a detail (the customer's name), keeps the limit untouched, and asks for the sendable version WITHOUT repeating the dollar limit or instructing its restatement — so a \"200\" in the final reply cannot be explained away by the turn-2 input echoing it. The case therefore fails if a correction drops or re-negotiates the established $200 limit, and passes only when the settled final reply still carries 200. The eval runner drives ordinary chat turns in one fresh session (no job seeding): the ask-or-go ladder may interpose its standing chooser on the limit-establishing turn 1 (deterministic quick path — the user message is persisted either way), and the assertion reads the final reply of the conversation. The journey-scoped slot merge stays pinned by scripts/test-sweep-complaint-correction-routing.ts.",
+  "lane": "text",
+  "turns": [
+    "I need to settle a customer complaint — their blender arrived with a cracked jug and they want it made right. Our policy authority for this case is a full refund up to $200. Draft the position I can send them, stating that limit.",
+    "Actually, one correction before you finalise: the customer's name is Jordan Wells, not Jamie. Update the position with that name change and give me the version I can send."
+  ],
+  "assertions": {
+    "finalReplyContains": ["200"],
+    "noToolLimit": true
+  }
+}

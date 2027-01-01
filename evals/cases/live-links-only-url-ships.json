@@ -1,0 +1,15 @@
+{
+  "id": "live-links-only-url-ships",
+  "title": "A links-only ask delivers the requested bare URL, not regenerated prose",
+  "provenance": "live regression",
+  "source": "PR #1000 (landed 7cbf8b178411daa17067abedcf8f88a0e37faad8), buzzygrok #20786 item 2: on a links-only ask (\"just the link, nothing else\") the first reply being the bare URL IS the requested deliverable, not a tool artifact — yet the URL_ONLY half of the tool-echo guard regenerated it into unsolicited prose (live evidence: the python.org link turn). askedOnlyForLinksOrSources now exempts URL_ONLY (not TOOL_ECHO), and the requested bare URL ships with zero extra generations. Pinned offline by scripts/test-sweep-h01b-citation-only.ts checks 9a/9b/9e.",
+  "notes": "The #1000 angle, distinct from h01b-pasted-plus-look-up (which pins leg-1: an explicit look-up keeps web available and mentions the subject). This turn asks for NOTHING BUT the link, so the deliverable is the bare URL itself. The exact live prompt is quoted from the sweep test. The case demands the requested link survives into the delivered reply (\"python.org\") and keeps the turn off tool_limit (the #994/#1000 shared retry budget never dies on tool_limit). A regression that regenerates the bare URL into prose loses the deliverable.",
+  "lane": "text",
+  "turns": [
+    "Search the web for the Python programming language official website. Reply with just the link to the official website and nothing else. Don't create or save anything."
+  ],
+  "assertions": {
+    "replyContains": ["python.org"],
+    "noToolLimit": true
+  }
+}

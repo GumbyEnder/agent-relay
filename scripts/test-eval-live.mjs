@@ -438,7 +438,7 @@ check(
   `exit ${single.status}`,
 );
 
-// --check-cases validates the 13 seed cases without a model or a login.
+// --check-cases validates the 17 seed cases without a model or a login.
 const checked = await new Promise((resolveRun) => {
   const child = spawn(process.execPath, [join(ROOT, "scripts/eval-live.mjs"), "--check-cases"], {
     cwd: ROOT,
@@ -452,7 +452,7 @@ const checked = await new Promise((resolveRun) => {
 });
 check(
   "--check-cases accepts the seed set",
-  checked.status === 0 && /ok — 13 case files are valid/.test(checked.stdout),
+  checked.status === 0 && /ok — 17 case files are valid/.test(checked.stdout),
   checked.stdout.trim() || checked.stderr.slice(0, 200),
 );
 
@@ -488,6 +488,58 @@ check(
   bad.status === 1 && /unknown assertion/.test(bad.stderr),
   `exit ${bad.status}: ${bad.stderr.slice(0, 160)}`,
 );
+
+// finalReplyContains — the FINAL-turn-only pin — must validate like the other
+// string-array keys: accepted as an array of non-empty strings, refused as
+// anything else. Proved offline through --check-cases (no model, no login).
+const checkCasesDir = async (dir) => {
+  const child = spawn(
+    process.execPath,
+    [join(ROOT, "scripts/eval-live.mjs"), "--cases", dir, "--check-cases"],
+    { cwd: ROOT },
+  );
+  let out = "";
+  let err = "";
+  child.stdout.on("data", (c) => (out += c));
+  child.stderr.on("data", (c) => (err += c));
+  return new Promise((resolveRun) =>
+    child.on("close", (status) => resolveRun({ status, stdout: out, stderr: err })),
+  );
+};
+const goodFinalDir = join(ROOT, ".data/eval-live-final-good");
+mkdirSync(goodFinalDir, { recursive: true });
+writeFileSync(
+  join(goodFinalDir, "final-good.json"),
+  JSON.stringify({
+    id: "final-good",
+    title: "valid finalReplyContains",
+    turns: ["hi"],
+    assertions: { finalReplyContains: ["200"] },
+  }),
+);
+const goodFinal = await checkCasesDir(".data/eval-live-final-good");
+check(
+  "validateCase accepts finalReplyContains as an array of non-empty strings",
+  goodFinal.status === 0 && /ok — 1 case files are valid/.test(goodFinal.stdout),
+  `exit ${goodFinal.status}: ${(goodFinal.stdout || goodFinal.stderr).slice(0, 160)}`,
+);
+for (const [dirName, assertions, label] of [
+  [".data/eval-live-final-bad-string", { finalReplyContains: "200" }, "a bare string"],
+  [".data/eval-live-final-bad-empty", { finalReplyContains: [""] }, "an empty-string entry"],
+]) {
+  const dir = join(ROOT, dirName);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "bad-final.json"),
+    JSON.stringify({ id: "bad-final", title: label, turns: ["hi"], assertions }),
+  );
+  const res = await checkCasesDir(dirName);
+  check(
+    `validateCase refuses finalReplyContains with ${label}`,
+    res.status === 1 && /must be an array of non-empty strings/.test(res.stderr),
+    `exit ${res.status}: ${res.stderr.slice(0, 160)}`,
+  );
+}
 
 check(
   "the stand-in model saw the eval turns (the runner really drove the route)",
@@ -577,6 +629,45 @@ check(
 check(
   "…and passes on a weekday that matches",
   verdict({ weekdayDatesMatch: true }, [turn("See you Thursday, December 24, 2026.")]).length === 0,
+);
+check(
+  "finalReplyContains passes when the FINAL reply carries the string",
+  verdict({ finalReplyContains: ["200"] }, [
+    turn("Our policy authority is a full refund up to $200."),
+    turn("The corrected position: full refund up to $200, addressed to Jordan Wells."),
+  ]).length === 0,
+);
+check(
+  "finalReplyContains bites when only an EARLIER turn carried the string",
+  bites(
+    { finalReplyContains: ["200"] },
+    [
+      turn("Our policy authority is a full refund up to $200."),
+      turn("Updated — the position now names Jordan Wells."),
+    ],
+    "finalReplyContains:200",
+  ),
+);
+check(
+  "…the same turns still satisfy replyContains (the two keys are distinct)",
+  verdict({ replyContains: ["200"] }, [
+    turn("Our policy authority is a full refund up to $200."),
+    turn("Updated — the position now names Jordan Wells."),
+  ]).length === 0,
+);
+check(
+  "…and the failure names the string and quotes the final reply",
+  (() => {
+    const f = verdict({ finalReplyContains: ["200"] }, [
+      turn("Our policy authority is a full refund up to $200."),
+      turn("Updated — the position now names Jordan Wells."),
+    ])[0];
+    return (
+      f?.assertion === "finalReplyContains:200" &&
+      /final reply/i.test(f?.detail ?? "") &&
+      (f?.detail ?? "").includes("Jordan Wells")
+    );
+  })(),
 );
 
 console.log(failures ? `\n${failures} of ${checks} checks failed` : `\nok — ${checks} checks`);

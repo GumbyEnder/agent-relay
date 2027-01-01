@@ -111,6 +111,7 @@ const ASSERTION_KEYS = new Set([
   "toolsCalled",
   "toolsNotCalled",
   "replyContains",
+  "finalReplyContains",
   "replyNotContains",
   "replyOrder",
   "maxToolCalls",
@@ -224,6 +225,7 @@ function validateCase(c, file) {
       "toolsCalled",
       "toolsNotCalled",
       "replyContains",
+      "finalReplyContains",
       "replyNotContains",
       "artifactsInclude",
       "replyOrder",
@@ -442,6 +444,7 @@ let dryRunCtx = null; // { testCase, failing } — set per run while --dry-run
 function mockReply(a) {
   const parts = [];
   for (const s of a.replyContains ?? []) parts.push(s);
+  for (const s of a.finalReplyContains ?? []) parts.push(s);
   for (const s of a.replyOrder ?? []) parts.push(s);
   for (const f of a.calculatorFigures ?? []) {
     try {
@@ -672,6 +675,19 @@ export function judge(a, turns) {
       failures.push({
         assertion: `replyContains:${want}`,
         detail: `last reply: ${finalReply.slice(0, 160)}`,
+      });
+    }
+  }
+  // finalReplyContains is the FINAL-turn-only half of replyContains: an earlier
+  // turn stating the string does not vouch for it. A case that demands the
+  // settled position itself carries a figure (a corrected draft still stating
+  // the owner's limit) pins it here, so a regression that lets the last reply
+  // drop what an earlier turn established fails the run.
+  for (const want of a.finalReplyContains ?? []) {
+    if (!finalReply.toLowerCase().includes(want.toLowerCase())) {
+      failures.push({
+        assertion: `finalReplyContains:${want}`,
+        detail: `final reply: ${finalReply.slice(0, 160)}`,
       });
     }
   }
