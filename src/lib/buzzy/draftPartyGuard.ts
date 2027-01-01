@@ -333,21 +333,100 @@ const CLAIM_VERB_STEMS: Record<string, string> = {
   confirmed: "confirm\\w*",
 };
 
+/** Object nouns an action claim can target (#21120 item 6). */
+const CLAIM_NOUN_RE = /\b(accounts?|files?|records?|cases?)\b/gi;
+
 /**
- * Remove affirmative first-person COMPLETED-action claims ("I have reviewed
- * your account.", "I checked the account records.", "I verified your file.",
- * "I looked into your case and confirmed...") from an outbound draft when the
- * claimed action+object is NOT stated by the owner in the message or in the
- * conversation context. Runs independently of settleDraftNegativeFacts: it
- * fires on a clean draft with zero negative facts and alongside one without
- * disturbing negative-fact sentences ("hasn't shipped", "no confirmed delivery
- * date", "No 20% discount has been approved.").
+ * #21120 item 6: a sentence is removable ONLY when it is PURELY a first-person
+ * affirmative completed review/check/verify/confirm claim — starts with `I`
+ * (or `I've`/`I have`/`I had`), one verb, an optional short possessive/noun-
+ * phrase object, an optional short adverbial, and a terminal `.`. Everything
+ * compound (", and ...", "and confirmed ...", "If ...", "whether ...", a
+ * question, a negation, a promise, words before `I`) is left byte-identical:
+ * preserving a borderline sentence is always preferred over corrupting text
+ * ('If' or 'Could you tell me whether?' must never happen).
+ */
+const TIGHT_CLAIM_RE = new RegExp(
+  String.raw`^I(?:'ve|\s+have|\s+had)?(?:\s+(?:just|already|really|simply|actually))?` +
+    String.raw`\s+(?:reviewed|checked|verified|confirmed|looked\s+into)\b` +
+    String.raw`(?:\s+(?!(?:and|but|or|because|when|if|whether|since|that|which|who|whose|will|would|can|could|should)\b)[A-Za-z][A-Za-z-]*){0,2}` +
+    String.raw`\s+\b(?:accounts?|files?|records?|cases?)\b` +
+    String.raw`(?:\s+(?:already|just\s+now|yesterday|today|earlier|so\s+far))?` +
+    String.raw`\.$`,
+  "i",
+);
+
+/** Hard blocklist on top of the anchored regex (defense in depth). */
+const CLAIM_BLOCKLIST_RE =
+  /\?|,[A-Za-z]|\bnot\b|\bn't\b|[A-Za-z]n't\b|\bnever\b|\bno\b|\bwill\b|\bwould\b|\bcan\b|\bcould\b|\bshould\b|\bmay\b|\bmight\b|\bwhether\b|\bif\b|\bwhen\b|\bbecause\b|\bsince\b|\band\b|\bbut\b|\bor\b/i;
+
+/** Context clauses that DENY or frame the action non-assertively never ground it. */
+const GROUND_DENIAL_RE = /\bnot\b|\bnever\b|\bno\b|\bnor\b|[A-Za-z]n't\b/i;
+const GROUND_NONASSERTIVE_RE =
+  /(?:^|\s)(?:if|whether|when|whenever|because|since|unless|although|though|while)\b|\?|\b(?:could|would|should|can|did|does|do|may|might|will|shall)\s+(?:i|you|we|they|he|she|it)\b|\b(?:i|you|we|they)\s+(?:will|would|can|could|should|may|might)\b/i;
+
+/**
+ * Split text into sentence spans on `.`/`!`/`?`/newline, keeping decimals
+ * ("5.2") and common abbreviations ("Mr.", "etc.") intact. Spans include the
+ * terminating punctuation; leading/trailing whitespace stays outside the
+ * trimmed content.
+ */
+function sentenceSpans(text: string): Array<[number, number]> {
+  const ABBREV = new Set(["mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "inc", "ltd", "co", "fig", "approx", "etc", "al"]);
+  const spans: Array<[number, number]> = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === "\n") {
+      if (/[A-Za-z0-9]/.test(text.slice(start, i))) spans.push([start, i]);
+      start = i + 1;
+      continue;
+    }
+    if (ch !== "." && ch !== "!" && ch !== "?") continue;
+    if (ch === ".") {
+      const prev = text[i - 1] ?? "";
+      const next = text[i + 1] ?? "";
+      if (/\d/.test(prev) && /\d/.test(next)) continue; // decimal point
+      const word = text.slice(0, i).match(/([A-Za-z]+)$/);
+      if (word && ABBREV.has(word[1]!.toLowerCase())) continue;
+    }
+    spans.push([start, i + 1]);
+    start = i + 1;
+  }
+  if (/[A-Za-z0-9]/.test(text.slice(start))) spans.push([start, text.length]);
+  return spans;
+}
+
+/** True when an owner/context sentence affirmatively asserts verb+noun in first person. */
+function groundsClaimInSentence(sent: string, verbStem: string, nounGroup: string): boolean {
+  if (!new RegExp(`\\b(?:${verbStem})\\b`, "i").test(sent)) return false;
+  if (!new RegExp(`\\b(?:${nounGroup})\\b`, "i").test(sent)) return false;
+  if (!/\bI\b/i.test(sent)) return false; // owner/assistant first-person statement only
+  if (GROUND_DENIAL_RE.test(sent)) return false; // "I have not reviewed ...", "haven't", "never"
+  if (GROUND_NONASSERTIVE_RE.test(sent)) return false; // "If I checked", "whether I confirmed", "Could you ...", promises
+  return true;
+}
+
+/**
+ * Remove STANDALONE AFFIRMATIVE UNGROUNDED claims from an outbound draft —
+ * only whole sentences that are purely a first-person completed
+ * review/check/verify/confirm statement ("I have reviewed your account.",
+ * "I checked your file.", "I looked into your case."), and only when the
+ * claimed action+object is NOT affirmatively stated by the owner in the
+ * message or in the conversation context. A context clause grounds the claim
+ * only when it asserts the action positively in first person — a DENIED
+ * action ("I have not reviewed the account yet.") never grounds it, and
+ * neither does a conditional/question frame ("If I checked ...",
+ * "Could you tell me whether I confirmed ...").
  *
- * Never touches promises ("I will check this"), negations ("I haven't shipped
- * the order yet."), owner-sourced recaps ("I reviewed the notes you gave me and
- * drafted this reply from them."), translations, explanations or non-draft
- * replies — the isOutboundDraftAsk gate excludes the latter already, and the
- * tight verb+object match excludes the former.
+ * Compound sentences are always preserved byte-identical: "I reviewed your
+ * account, and your order hasn't shipped." keeps the order fact, and
+ * borderline text is never corrupted into fragments. A claim that occupies a
+ * whole line (optionally a "- "/"* " bullet) removes the entire bullet line
+ * cleanly; leftover runs of >2 newlines collapse to 2, only where a removal
+ * happened. Runs independently of settleDraftNegativeFacts and never touches
+ * promises, negations, owner-sourced recaps, translations, explanations or
+ * non-draft replies (the isOutboundDraftAsk gate excludes the latter).
  */
 export function settleDraftActionClaims(text: string, message: string, contextText = ""): DraftSettle {
   const body = String(text || "");
@@ -355,31 +434,59 @@ export function settleDraftActionClaims(text: string, message: string, contextTe
   if (!isOutboundDraftAsk(m)) return { text: body, fired: [] };
   if (!body.trim()) return { text: body, fired: [] };
   const ownerText = normalizeTypographicApostrophes(`${m}\n${String(contextText || "")}`);
-  const re = /\bI\s+(?:have\s+|had\s+|just\s+|already\s+)?(reviewed|checked|verified|looked\s+into|confirmed)\b[^.!?\n]*\.?/gi;
-  const spans: Array<[number, number]> = [];
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(body)) !== null) {
-    const sent = match[0];
-    const verb = match[1]!.toLowerCase().replace(/\s+/g, " ");
-    const objHit = sent.match(/\b(accounts?|records?|files?|cases?)\b/i);
-    if (!objHit) continue; // tight: only claims against records/account/file/case
-    const noun = objHit[1]!.toLowerCase().replace(/s$/, "");
-    const stem = CLAIM_VERB_STEMS[verb];
-    if (!stem) continue;
-    const nounRe = noun === "record" ? "records?" : noun === "file" ? "files?" : noun === "case" ? "cases?" : "accounts?";
-    const grounded =
-      new RegExp(`\\b${stem}\\b[^.!?\n]{0,48}\\b${nounRe}\\b|\\b${nounRe}\\b[^.!?\n]{0,48}\\b${stem}\\b`, "i").test(ownerText);
-    if (grounded) continue; // the owner stated it, or it appears in the conversation context
-    spans.push([match.index, match.index + sent.length]);
+  const ownerSentences = sentenceSpans(ownerText)
+    .map(([s, e]) => ownerText.slice(s, e).trim())
+    .filter(Boolean);
+
+  let removedAny = false;
+  let firstLineRemoved = false;
+  const outLines: string[] = [];
+  const lines = body.split("\n");
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li]!;
+    const spans = sentenceSpans(line).filter(([s, e]) => /[A-Za-z0-9]/.test(line.slice(s, e)));
+    const claims = spans
+      .map(([s, e]) => {
+        const bare = line.slice(s, e).trim().replace(/^[-*]\s+/, "");
+        if (!TIGHT_CLAIM_RE.test(bare) || CLAIM_BLOCKLIST_RE.test(bare)) return null;
+        const verbHit = bare.match(/\b(reviewed|checked|verified|confirmed|looked\s+into)\b/i);
+        const nounHits = [...bare.matchAll(CLAIM_NOUN_RE)].map((h) => h[1]!.toLowerCase());
+        if (!verbHit || !nounHits.length) return null;
+        const stem = CLAIM_VERB_STEMS[verbHit[1]!.toLowerCase().replace(/\s+/g, " ")];
+        if (!stem) return null;
+        const grounded = nounHits.some((noun) => {
+          const nounGroup = /record/.test(noun) ? "records?" : /file/.test(noun) ? "files?" : /case/.test(noun) ? "cases?" : "accounts?";
+          return ownerSentences.some((sent) => groundsClaimInSentence(sent, stem, nounGroup));
+        });
+        return grounded ? null : { s, e };
+      })
+      .filter((c): c is { s: number; e: number } => c !== null);
+    if (spans.length && claims.length === spans.length) {
+      // The whole line (possibly a "- " bullet) is one bare claim: drop the line.
+      removedAny = true;
+      if (li === 0) firstLineRemoved = true;
+      continue;
+    }
+    let out = line;
+    for (const c of claims.slice().reverse()) {
+      removedAny = true;
+      let e = c.e;
+      if (out.slice(0, c.s).trim() === "") {
+        // Claim is the first content on the line: eat the separator space after it.
+        while (e < out.length && (out[e] === " " || out[e] === "\t")) e++;
+      }
+      out = out.slice(0, c.s) + out.slice(e);
+    }
+    outLines.push(out);
   }
-  if (!spans.length) return { text: body, fired: [] };
-  let out = body;
-  for (const [start, end] of spans.reverse()) out = out.slice(0, start) + out.slice(end);
+
+  if (!removedAny) return { text: body, fired: [] };
+  let out = outLines.join("\n");
   out = out
     .replace(/[ \t]{2,}/g, " ")
-    .replace(/[ \t]+([.,;:!?\n])/g, "$1")
-    .replace(/\n{3,}/g, "\n\n")
     .replace(/[ \t]+$/gm, "")
-    .replace(/\s+$/, "");
+    .replace(/\n{3,}/g, "\n\n");
+  if (firstLineRemoved) out = out.replace(/^\n+/, "");
+  out = out.replace(/\s+$/, "");
   return out === body ? { text: body, fired: [] } : { text: out, fired: ["draft_action_claims"] };
 }

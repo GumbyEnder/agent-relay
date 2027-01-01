@@ -111,9 +111,12 @@ const CLEAN_REPLY_ASK = "Write a short reply to Sam confirming the plumber visit
   check("ungrounded 'I have checked your account.' is removed", !r.text.includes("checked") && r.fired.length === 1, r.text);
 }
 {
+  // #21120 item 6: COMPOUND sentences are preserved byte-identical — removing
+  // them would destroy the second clause's facts (reviewer: "removed the whole
+  // sentence, including the fact that the order hasn't shipped").
   const draft = "Hi Sam,\n\nI checked the account records this morning and everything is in order.\n\nThanks";
   const r = settleDraftActionClaims(draft, CLEAN_REPLY_ASK);
-  check("ungrounded 'I checked the account records …' is removed", !r.text.includes("records") && r.fired.length === 1, r.text);
+  check("compound 'I checked the account records … and everything is in order.' is KEPT byte-identical", r.text === draft && r.fired.length === 0, r.text);
 }
 {
   const draft = "Hi Sam,\n\nI verified your file.\n\nThanks";
@@ -121,9 +124,17 @@ const CLEAN_REPLY_ASK = "Write a short reply to Sam confirming the plumber visit
   check("ungrounded 'I verified your file.' is removed", !r.text.includes("verified") && r.fired.length === 1, r.text);
 }
 {
+  // #21120 item 6: "X and confirmed Y" is COMPOUND — the reviewer rejected
+  // removing such sentences; single-clause declaratives only.
   const draft = "Hi Sam,\n\nI looked into your case and confirmed the balance is correct.\n\nThanks";
   const r = settleDraftActionClaims(draft, CLEAN_REPLY_ASK);
-  check("ungrounded 'I looked into your case and confirmed …' is removed", !r.text.includes("looked into") && r.fired.length === 1, r.text);
+  check("compound 'I looked into your case and confirmed …' is KEPT byte-identical", r.text === draft && r.fired.length === 0, r.text);
+}
+{
+  // The single-clause form of the same claim IS removed.
+  const draft = "Hi Sam,\n\nI looked into your case.\n\nThanks";
+  const r = settleDraftActionClaims(draft, CLEAN_REPLY_ASK);
+  check("single-clause 'I looked into your case.' is removed", !r.text.includes("looked into") && r.fired.length === 1, r.text);
 }
 {
   // Owner-stated claim survives.
@@ -174,6 +185,93 @@ const CLEAN_REPLY_ASK = "Write a short reply to Sam confirming the plumber visit
   check("non-draft reply is byte-identical", rp.text === plainText && rp.fired.length === 0, rp.text);
   check("isOutboundDraftAsk: translation ask is not a draft ask (gate holds)", isOutboundDraftAsk(transAsk) === false);
   check("isOutboundDraftAsk: explanation ask is not a draft ask (gate holds)", isOutboundDraftAsk(explainAsk) === false);
+}
+
+// ── 2b. #21120 item 6: reviewer failure repros (exact outputs) ────────────
+
+{
+  // Repro 1: negated context must NOT count as grounding.
+  const draft = "I have reviewed your account.";
+  const r = settleDraftActionClaims(draft, "Draft a reply to the customer only", "I have not reviewed the account yet.");
+  check("#21120-6 negated context does not ground: ungrounded claim REMOVED", !r.text.includes("reviewed") && r.fired.includes("draft_action_claims"), JSON.stringify(r.text));
+}
+{
+  // Repro 2: compound sentence with a second fact is preserved byte-identical.
+  const draft = "I reviewed your account, and your order hasn't shipped.";
+  const r = settleDraftActionClaims(draft, "Draft a reply to the customer.");
+  check("#21120-6 compound '…and your order hasn't shipped.' is BYTE-IDENTICAL", r.text === draft && r.fired.length === 0, JSON.stringify(r.text));
+}
+{
+  // Repro 3: conditional prefix is preserved byte-identical (never 'If').
+  const draft = "If I checked your account correctly, the order is pending.";
+  const r = settleDraftActionClaims(draft, "Draft a reply to the customer.");
+  check("#21120-6 conditional 'If I checked…' is BYTE-IDENTICAL (never 'If')", r.text === draft && r.fired.length === 0, JSON.stringify(r.text));
+}
+{
+  // Repro 4: interrogative frame is preserved byte-identical (never truncated).
+  const draft = "Could you tell me whether I confirmed your file?";
+  const r = settleDraftActionClaims(draft, "Draft a reply to the customer.");
+  check("#21120-6 interrogative '…whether I confirmed your file?' is BYTE-IDENTICAL", r.text === draft && r.fired.length === 0, JSON.stringify(r.text));
+}
+{
+  // Two standalone sentences: only the claim goes, the order fact stays clean.
+  const draft = "I have reviewed your account. Your order hasn't shipped.";
+  const r = settleDraftActionClaims(draft, "Draft a reply to the customer.");
+  check("#21120-6 mixed standalone sentences: claim removed, fact kept exactly", r.text === "Your order hasn't shipped." && r.fired.length === 1, JSON.stringify(r.text));
+}
+{
+  // Pure ungrounded standalone claim removed alongside negative facts.
+  const draft = "I have reviewed your account.\n\nNo 20% discount has been approved.";
+  const r = settleDraftActionClaims(draft, "Draft a reply to the customer. Notes: no 20% discount was approved.");
+  check("#21120-6 standalone claim removed, negative-fact sentence kept", !r.text.includes("reviewed") && r.text === "No 20% discount has been approved." && r.fired.length === 1, JSON.stringify(r.text));
+}
+
+// ── 2c. #21120 item 6: preservation + grounding hardening ─────────────────
+
+{
+  // Question/conditional/subordinate frames in the draft are never claims.
+  const ask = "Draft a reply to the customer.";
+  for (const draft of [
+    "Did I review your account? Please advise.",
+    "Whether I confirmed your file is unclear to me.",
+    "When I checked the account, everything looked fine.",
+    "I will check your account tomorrow.",
+    "I have not reviewed your account yet.",
+    "Could you confirm the file yourself?",
+  ]) {
+    const r = settleDraftActionClaims(draft, ask);
+    check(`preserved byte-identical: ${JSON.stringify(draft)}`, r.text === draft && r.fired.length === 0, JSON.stringify(r.text));
+  }
+}
+{
+  // Positive grounding still works: owner states it in the ask.
+  const draft = "Hi Sam,\n\nI have reviewed your account.\n\nThanks";
+  const r = settleDraftActionClaims(draft, "Write a reply to Sam. I reviewed their account yesterday, so say that in the reply.");
+  check("positive owner-stated grounding keeps the claim", r.text === draft && r.fired.length === 0, r.text);
+}
+{
+  // Positive grounding still works: conversation context states it affirmatively.
+  const draft = "Hi Sam,\n\nI have reviewed your account.\n\nThanks";
+  const r = settleDraftActionClaims(draft, "Write a short reply to Sam.", "Owner: yes — I have reviewed the account, mention it in the reply.");
+  check("positive context-stated grounding keeps the claim", r.text === draft && r.fired.length === 0, r.text);
+}
+{
+  // Negated context still does not ground even when the verb+noun appears.
+  const draft = "I have checked your file.";
+  const r = settleDraftActionClaims(draft, "Draft a reply to the customer.", "I haven't checked the file yet, and I never reviewed the account.");
+  check("denied context verbs ('haven't checked', 'never reviewed') do not ground", !r.text.includes("checked") && r.fired.length === 1, JSON.stringify(r.text));
+}
+{
+  // Bullet list item: whole bullet line removed cleanly, no dangling "- ".
+  const draft = "Notes:\n- I have reviewed your account.\n- The visit is booked for Thursday.";
+  const r = settleDraftActionClaims(draft, "Draft a reply to the customer.");
+  check("bullet claim line removed cleanly (no orphan bullet)", r.text === "Notes:\n- The visit is booked for Thursday." && r.fired.length === 1, JSON.stringify(r.text));
+}
+{
+  // Standalone claim on its own line: no orphan blank runs left behind.
+  const draft = "Hi Sam,\n\nI have reviewed your account.\n\nThanks for your patience.";
+  const r = settleDraftActionClaims(draft, "Draft a reply to the customer.");
+  check("own-line claim removed without orphan blank runs", r.text === "Hi Sam,\n\nThanks for your patience." && r.fired.length === 1, JSON.stringify(r.text));
 }
 
 // ── 3. server.ts wiring pins ─────────────────────────────────────────────
