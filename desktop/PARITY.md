@@ -1,5 +1,12 @@
 # Desktop ↔ web parity — what is shared, what is deliberately different
 
+> **Mirror note.** Desktop builds and ships from `feat/local-runtime`, not from
+> `main`. The `desktop/` directory on `main` is a non-shipping mirror and can lag
+> the shipping line (for example, `desktop/main.mjs` here still opens
+> `/buzzy/settings.html`, while the shipping line opens `/buzzy/settings`). For
+> parity truth, read `scripts/parity-check.mjs` and `docs/parity/` — not this
+> mirror.
+
 The desktop branch (`feat/local-runtime`) and `main` are the same product with two
 runtimes underneath. Most divergence so far has not been a decision, it was drift —
 so this file is the decision, and the parity gate should read it rather than
