@@ -122,7 +122,7 @@ import { SLOT_IDS, STATEMENT_IDS, REQUIRED_SLOTS, DEEPENING_IDS, classifyJobType
 import { getSql, type Sql } from "@/lib/db";
 import { getBrandKit, getProfile, brandForRender, type RenderBrand } from "./profile";
 import { settleDraftAddressee, settleDraftNegativeFacts } from "./draftPartyGuard";
-import { looksLikeInvoice, settleInvoiceDraft, underSpecifiedInvoiceMissing, invoiceMissingQuestion } from "./invoiceGuard";
+import { looksLikeInvoice, settleInvoiceDraft, underSpecifiedInvoiceMissing, invoiceMissingQuestion, isInvoiceMissingFactsAsk, isInvoiceCancelOrRefusal, invoiceFollowUpMissing } from "./invoiceGuard";
 import { DbMemory } from "./memory";
 import {
   extractRememberedFact,
@@ -2514,16 +2514,45 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // active draft plus the recent user turns — so a client/work/amount already
   // stated ("Create an invoice from the details above", a follow-up after the
   // facts were given) is not asked for again.
-  const invoicePriorText = [
-    previousDraft ?? "",
-    ...history.filter((h) => h.role === "user").slice(-6).map((h) => String(h.content ?? "")),
-  ].join("\n");
+  const invoicePriorUserTurns = history.filter((h) => h.role === "user").slice(-6).map((h) => String(h.content ?? ""));
+  const invoicePriorText = [previousDraft ?? "", ...invoicePriorUserTurns].join("\n");
   const invoiceMissing = !req.passedDown ? underSpecifiedInvoiceMissing(message, { priorText: invoicePriorText }) : [];
-  const invoiceStop: string[] | null = invoiceMissing.length ? invoiceMissing : null;
+  // #21048 item 3 (live #1003 follow-up bug): when the last assistant turn was
+  // THIS guard's own missing-facts ask, the next owner turn is read as its
+  // ANSWER, not as a cold new request. Read cold, a fact-answering follow-up
+  // that also states a delivery prohibition ("draft only; send nothing")
+  // sizes as large multi-part work and stops for the generic interview
+  // opener — the exact question this guard exists to keep off invoice turns.
+  // Facts still missing → the same targeted ask, naming only what the answer
+  // left out; every fact present → the turn goes and the draft is written
+  // from the owner's own words. A turn that is not an answer (the predicate
+  // returns null) keeps the ordinary ladder. PR #1030 review (buzzygrok):
+  // the prior turns are passed PER TURN as well as joined, so facts stated
+  // across several answers (client in one, work in another, amount in the
+  // last) are all kept; and a cancellation or a refusal to CREATE the
+  // invoice ("Don't write the invoice…", "Cancel that.") never reaches the
+  // follow-up branch — it falls through to the ordinary path instead of
+  // forcing invoice_followup_go and drafting anyway. A don't-SEND-only
+  // prohibition ("do not send anything") is untouched and still answers.
+  const invoiceFollowUp =
+    !req.passedDown &&
+    !invoiceMissing.length &&
+    !isInvoiceCancelOrRefusal(message) &&
+    isInvoiceMissingFactsAsk(lastReplyText)
+      ? invoiceFollowUpMissing(message, { priorText: invoicePriorText, priorTurns: invoicePriorUserTurns })
+      : null;
+  const invoiceStop: string[] | null = invoiceMissing.length
+    ? invoiceMissing
+    : invoiceFollowUp && invoiceFollowUp.length
+      ? invoiceFollowUp
+      : null;
   if (invoiceStop) {
     step = { kind: "offer" };
     oneState = null;
     noteGuard(trace, "invoice_missing_facts_ask");
+  } else if (invoiceFollowUp) {
+    [step, oneState] = [{ kind: "go", how: "fresh" }, null];
+    noteGuard(trace, "invoice_followup_go");
   }
 
   // #20926: a complaint field correction does the same. The ladder read the words
