@@ -363,6 +363,10 @@ export async function myUsageHistory(sql: Sql, userId: string, w: UsageWindow = 
            CASE WHEN u.code IN ('ask_bzilla', 'ask_agent') THEN NULL ELSE u.cost_usd::float8 END AS cost_usd,
            NULL AS turn_id,
            NULL AS session_id,
+           -- bz_usage (0051) has NO job_id column — capability uses are metered at
+           -- account scope. NULL here is honest ("no job attribution exists for
+           -- this kind"), never a dropped one: the model_call half above carries the
+           -- ledger's own l.job_id. Do not "fix" this by inventing a job_id.
            NULL AS job_id,
            NULL AS wallet_entry_id
       FROM bz_usage u
