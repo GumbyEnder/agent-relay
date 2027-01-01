@@ -111,6 +111,7 @@ import { compactHistory, normalizeToolResult, estimateTokens, conversationWindow
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
 import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, blankInventedDates, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, flagUnresolvedCounts, isCitationOnlyOrEmptyReply, askedOnlyForLinksOrSources, hasArtifactThisTurn, degenerateReplyFailureMessage, researchOpenerSettled, applyReplyDateGuards, settleUnsourcedPercentages, type SearchWorkFoundHit } from "./replyGuards";
+import { buildFreshnessBlock } from "./freshness";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { settleExpenseDedupReply } from "./expenseDedup";
 import { markJobStarted } from "./jobLifecycle";
@@ -3086,28 +3087,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   const agentParts = agentPromptParts(req.agent, ONE_PERSONA, readyForRoster, req.agent ? hive.askBzilla : hive.askAgent, peers);
   // (agentParts.section rides with the persona, so the system prompt below is built as before.)
   const persona = agentParts.persona + agentParts.section + (hive.makeAgent ? MAKE_AGENT_SENTENCE : "") + audioRule + scheduleRule + scheduleJobRule + runFlowRule + playbookBlock + resumeRecap;
-  // Freshness: without a date the model cannot tell a superseded price from the
-  // current one. It answered "78 cents" the day USPS's own page said 82. The owner's
-  // day is Eastern Time: between UTC midnight and 5am the UTC day is already tomorrow
-  // for them, so a UTC "TODAY IS" would name the wrong date five hours a day.
-  const todayISO = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/New_York",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
-  const freshnessBlock =
-    `\n\nTODAY IS ${todayISO}. When the request says current, now, today, latest or how much, ` +
-    "prefer the most recent source you read and state the date it was published. " +
-    "If a page shows an old price or an old deadline, look for a newer official page before stating it — " +
-    "a superseded figure is worse than 'I could not confirm'. " +
-    // CR-41 follow-up (room 14364, case G): the turn read a page and still answered with a
-    // number the page never stated. Reading is not quoting: the figure has to be the one
-    // in the body, with the page's own unit and date.
-    "When you quote a figure from a page you read, it must be the figure that page states, " +
-    "with its currency or unit and the date the page gives it. If the page does not state the " +
-    "figure that was asked for, say the page did not show it — never substitute a number from " +
-    "memory, from a search snippet, or from a different page.";
+  // Freshness (freshness.ts, Option A #21073): without a date the model cannot
+  // tell a superseded price from the current one. It answered "78 cents" the day
+  // USPS's own page said 82. The owner's day is Eastern Time: between UTC midnight
+  // and 5am the UTC day is already tomorrow for them, so a UTC "TODAY IS" would
+  // name the wrong date five hours a day. The block also grounds business-day
+  // counting: no invented closures (New Year's Eve and friends), weekends plus
+  // owner-stated closures only, and every counted day enumerated with weekday+date.
+  const freshnessBlock = buildFreshnessBlock(new Date());
   // Research that ends in a file must carry its receipts.
   const wantsSources = wantsLibraryFile || /\b(research|look ?up|find out|sources?|cite|verify|current|latest)\b/i.test(message);
   const sourcesBlock = wantsSources
