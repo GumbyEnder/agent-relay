@@ -57,6 +57,15 @@
     return c === "-" || c === "\u2212";
   }
 
+  // #21140 item 2 (buzzygrok #1017): a hyphen list marker at the START of a
+  // line ("- $42.15 paper") is a bullet, not a credit sign — the amount after
+  // it reads positive. A detached minus AFTER an item name ("paper - $42.15")
+  // is not at a line start and keeps the existing ambiguous reading.
+  // Mirrors isBulletMarkerAtLineStart() in src/lib/buzzy/amounts.ts.
+  function isBulletMarkerAtLineStart(text, signIndex) {
+    return signIndex <= 0 || text.charAt(signIndex - 1) === "\n";
+  }
+
   // Sign state of one money match in its surrounding text. "neg" covers the
   // credit forms a paper writes: -$12.50, $-12.50, the Unicode minus −$12.50,
   // the accounting paren ($12.50) and a bare -12.50. "pos" is no sign at all
@@ -77,7 +86,7 @@
       }
       if (prev === "(") return next === ")" ? "neg" : "amb";
       if (prev === "" || /\s/.test(prev)) {
-        if (isSignChar(prev2)) return "amb";
+        if (isSignChar(prev2) && !isBulletMarkerAtLineStart(text, index - 2)) return "amb";
         return "pos";
       }
       return "pos";
@@ -90,7 +99,7 @@
     }
     if (prev === "(") return next === ")" ? "neg" : "amb";
     if (prev === "" || /\s/.test(prev)) {
-      if (isSignChar(prev2)) return "amb";
+      if (isSignChar(prev2) && !isBulletMarkerAtLineStart(text, index - 2)) return "amb";
       return "pos";
     }
     return "pos";

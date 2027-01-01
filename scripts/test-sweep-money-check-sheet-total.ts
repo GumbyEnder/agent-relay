@@ -323,5 +323,41 @@ for (const v of [
   check("8e server: word sign 'minus' in owner words agrees TRUE", mentionsInventedAmount(wordDraft, ownerWord) === true);
 }
 
+// 8f. #21140 item 2 (buzzygrok #1017): a hyphen LIST MARKER at the START of
+// a line ("- $42.15 paper") is a bullet, not a credit sign — the amount reads
+// positive and the computed total accepts. A detached minus AFTER an item
+// name ("paper - $42.15") is NOT a bullet: it stays ambiguous, approving
+// nothing. Both layers must agree on every string below.
+{
+  const bulletOwner = "- $42.15 paper\n- $10.00 courier";
+  const bulletDraft = "- $42.15 paper\n- $10.00 courier\nTotal: $52.15";
+  const cBoth = pageCheck(bulletOwner, bulletDraft);
+  check("8f page: owner bullets + draft bullets accept Total $52.15", cBoth?.blocksApproval === false, JSON.stringify(cBoth?.items));
+  check("8f page: bullet total is reported as the row sum", saysRowSum(cBoth), JSON.stringify(cBoth?.items));
+  check("8f server: owner bullets + draft bullets agree FALSE", mentionsInventedAmount(bulletDraft, bulletOwner) === false);
+
+  const plainOwner = "Paper $42.15\nCourier $10.00";
+  const cOwnerPlain = pageCheck(plainOwner, bulletDraft);
+  check("8f page: owner plain + draft bullets accept Total $52.15", cOwnerPlain?.blocksApproval === false, JSON.stringify(cOwnerPlain?.items));
+  check("8f server: owner plain + draft bullets agree FALSE", mentionsInventedAmount(bulletDraft, plainOwner) === false);
+
+  const plainDraft = "Paper $42.15\nCourier $10.00\nTotal: $52.15";
+  const cDraftPlain = pageCheck(bulletOwner, plainDraft);
+  check("8f page: owner bullets + draft plain accept Total $52.15", cDraftPlain?.blocksApproval === false, JSON.stringify(cDraftPlain?.items));
+  check("8f server: owner bullets + draft plain agree FALSE", mentionsInventedAmount(plainDraft, bulletOwner) === false);
+
+  // A wrong total on a bullet sheet still blocks in both layers.
+  const wrongBullet = bulletDraft.replace("$52.15", "$52.16");
+  check("8f page: bullet sheet wrong Total $52.16 still blocks", pageCheck(bulletOwner, wrongBullet)?.blocksApproval === true);
+  check("8f server: bullet sheet wrong $52.16 agrees TRUE", mentionsInventedAmount(wrongBullet, bulletOwner) === true);
+
+  // A detached minus AFTER an item name is not a bullet marker: it stays an
+  // unclear sign, so the sheet total is never computed and $29.65 blocks.
+  const detachedOwner = "purchase $42.15; refund paper - $12.50";
+  const detachedDraft = creditSheet([sheetRow("2026-11-20", "purchase", "$42.15"), sheetRow("2026-11-21", "refund", "-$12.50")], "$29.65");
+  check("8f page: detached minus after item name stays ambiguous; $29.65 blocks", pageCheck(detachedOwner, detachedDraft)?.blocksApproval === true);
+  check("8f server: detached minus after item name agrees TRUE", mentionsInventedAmount(detachedDraft, detachedOwner) === true);
+}
+
 console.log(failures ? `\nFAIL: ${failures} check(s) failed` : "\nall money-check sheet-total sweep checks passed");
 if (failures) process.exit(1);

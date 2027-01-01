@@ -33,6 +33,14 @@ function isSignChar(c: string): boolean {
   return c === "-" || c === "\u2212";
 }
 
+// #21140 item 2 (buzzygrok #1017): a hyphen list marker at the START of a
+// line ("- $42.15 paper") is a bullet, not a credit sign — the amount after
+// it reads positive. A detached minus AFTER an item name ("paper - $42.15")
+// is not at a line start and keeps the existing ambiguous reading.
+function isBulletMarkerAtLineStart(text: string, signIndex: number): boolean {
+  return signIndex <= 0 || text[signIndex - 1] === "\n";
+}
+
 function signedMoneyState(text: string, index: number, match: string): "pos" | "neg" | "amb" {
   const prev = index > 0 ? text[index - 1] : "";
   const prev2 = index > 1 ? text[index - 2] : "";
@@ -46,7 +54,7 @@ function signedMoneyState(text: string, index: number, match: string): "pos" | "
     }
     if (prev === "(") return next === ")" ? "neg" : "amb";
     if (prev === "" || /\s/.test(prev)) {
-      if (isSignChar(prev2)) return "amb";
+      if (isSignChar(prev2) && !isBulletMarkerAtLineStart(text, index - 2)) return "amb";
       return "pos";
     }
     return "pos";
@@ -59,7 +67,7 @@ function signedMoneyState(text: string, index: number, match: string): "pos" | "
   }
   if (prev === "(") return next === ")" ? "neg" : "amb";
   if (prev === "" || /\s/.test(prev)) {
-    if (isSignChar(prev2)) return "amb";
+    if (isSignChar(prev2) && !isBulletMarkerAtLineStart(text, index - 2)) return "amb";
     return "pos";
   }
   return "pos";
