@@ -112,6 +112,7 @@ import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } fr
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
 import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, blankInventedDates, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, flagUnresolvedCounts, isCitationOnlyOrEmptyReply, askedOnlyForLinksOrSources, hasArtifactThisTurn, degenerateReplyFailureMessage, researchOpenerSettled, applyReplyDateGuards, settleUnsourcedPercentages, type SearchWorkFoundHit } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
+import { applyReasoningGuards } from "./reasoningGuards";
 import { settleExpenseDedupReply } from "./expenseDedup";
 import { markJobStarted } from "./jobLifecycle";
 import { resolveJobTitle } from "./jobTitle";
@@ -7284,6 +7285,18 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       }
     }
   }
+  // CR-62 / GAP-39 (room 21323): interval-overlap and multi-turn money arithmetic
+  // on plain chat turns. Pure over the person's own messages; leaves correct
+  // replies and document-surface turns untouched. Also runs after the late retry
+  // below because a retry replaces cleanReply wholesale.
+  if (renderedDocText === null && !turnMakesSomething) {
+    const reasoned = applyReasoningGuards(cleanReply, {
+      ownerMessages: [...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")), message],
+      message,
+    });
+    for (const g of reasoned.fired) noteGuard(trace, g);
+    if (reasoned.text !== cleanReply) cleanReply = reasoned.text;
+  }
   if (!turnMakesSomething) {
     // H-01 (room 15720): the invented list still goes, but a relative date the
     // reply resolved from their words ("next wed" → Wednesday, December 23)
@@ -7579,6 +7592,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       const dated = applyReplyDateGuards(cleanReply, { message, ownerWords: userWords, hasEvidence });
       for (const g of dated.fired) noteGuard(trace, g);
       cleanReply = dated.text;
+    }
+    if (renderedDocText === null && !turnMakesSomething) {
+      const reasoned = applyReasoningGuards(cleanReply, {
+        ownerMessages: [...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")), message],
+        message,
+      });
+      for (const g of reasoned.fired) noteGuard(trace, g);
+      if (reasoned.text !== cleanReply) cleanReply = reasoned.text;
     }
     if (surface === "text") {
       const webRanOnRetry = webToolsRanThisTurn({ webCitation, readPages, searchedWithSources });
