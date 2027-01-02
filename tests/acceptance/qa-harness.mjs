@@ -37,6 +37,8 @@
  */
 
 import { writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { resolve as pathResolve } from "node:path";
 
 const BZ = "https://beezilla.net";
 const DB = "https://app.devboards.ai";
@@ -55,7 +57,7 @@ const nowIso = () => new Date().toISOString();
 /* Scenario registry — all 20, verbatim acceptance text from issue #210 */
 /* ------------------------------------------------------------------ */
 
-const SCENARIOS = [
+export const SCENARIOS = [
   {
     id: "QA-01",
     title: "Interview discovery: four statements plus reader/output/success discovered only as needed",
@@ -611,11 +613,11 @@ async function runChecks() {
   return results;
 }
 
-function checksFor(scenarioId, checkResults) {
+export function checksFor(scenarioId, checkResults) {
   return checkResults.filter((r) => r.scenarios.includes(scenarioId));
 }
 
-function computeScenario(scenario, checkResults) {
+export function computeScenario(scenario, checkResults) {
   const mine = checksFor(scenario.id, checkResults);
   const failed = mine.filter((r) => r.status === "fail");
   const passed = mine.filter((r) => r.status === "pass");
@@ -712,18 +714,7 @@ function usage() {
   console.error("  --json  emit the JSON report on stdout (in addition to the markdown table)");
 }
 
-async function main() {
-  const args = process.argv.slice(2);
-  if (args.includes("--list")) {
-    printList();
-    return 0;
-  }
-  if (!args.includes("--run")) {
-    usage();
-    return 2;
-  }
-
-  const checkResults = await runChecks();
+export function buildReport(checkResults, { generatedAt = nowIso() } = {}) {
   const scenarios = SCENARIOS.map((s) => {
     const computed = computeScenario(s, checkResults);
     return {
@@ -737,7 +728,7 @@ async function main() {
       evidenceSummary: computed.evidenceSummary,
       deferred: s.deferred || null,
       humanEvidence: s.humanEvidence || null,
-      timestamp: nowIso(),
+      timestamp: generatedAt,
     };
   });
 
@@ -747,7 +738,7 @@ async function main() {
   const exitCode = fail > 0 ? 1 : 0;
 
   const report = {
-    generatedAt: nowIso(),
+    generatedAt,
     issue: "https://github.com/GumbyEnder/agent-relay/issues/210",
     mode: "read-only (unauthenticated HTTPS GET only — no writes, no spend, no ops keys, no credentials)",
     hosts: [BZ, DB],
@@ -757,6 +748,22 @@ async function main() {
     scenarios,
     checks: checkResults,
   };
+  return { report, exitCode };
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  if (args.includes("--list")) {
+    printList();
+    return 0;
+  }
+  if (!args.includes("--run")) {
+    usage();
+    return 2;
+  }
+
+  const checkResults = await runChecks();
+  const { report, exitCode } = buildReport(checkResults);
 
   const markdown = renderMarkdown(report);
   console.log(markdown);
@@ -773,10 +780,19 @@ async function main() {
   return exitCode;
 }
 
-main().then(
-  (code) => process.exit(code),
-  (err) => {
-    console.error(`harness fatal error: ${err.stack || err.message}`);
-    process.exit(1);
-  }
-);
+/* Only execute when run directly as a script (node tests/acceptance/qa-harness.mjs).
+ * Importing this module for its pure grading/report functions must never touch
+ * the network or write qa-report.json. */
+const isMainModule =
+  typeof process.argv[1] === "string" &&
+  fileURLToPath(import.meta.url) === pathResolve(process.argv[1]);
+
+if (isMainModule) {
+  main().then(
+    (code) => process.exit(code),
+    (err) => {
+      console.error(`harness fatal error: ${err.stack || err.message}`);
+      process.exit(1);
+    }
+  );
+}
