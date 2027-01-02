@@ -260,6 +260,41 @@ export const STARTERS: Starter[] = [
       "Draft only — sending it, and granting any refund or credit, are separate, separately approved actions. No invented admission, promise or compensation. Not legal advice.",
     firstQuestion: "What did the customer say, and what are you willing to offer?",
   },
+  // #204 (BZ-J06, umbrella #165): the weekly operations meeting action pack
+  // through the starter door. It shares the sealed recipe's id, so both start
+  // routes resolve one journey with no route edits — the pattern #203 set for
+  // complaint-resolution. It complements meeting-capture (#601), not it: that
+  // starter is the minutes-and-board-cards journey; this one is the data-only
+  // pack (summary, recorded decisions apart from proposed actions, owners,
+  // follow-up agenda) on the presentation playbook.
+  {
+    id: "meeting-action-pack",
+    name: "Weekly operations / meeting action pack",
+    outcome: "Turn notes into decisions, owners and a follow-up agenda.",
+    playbook: "presentation",
+    discovery: [
+      "Which notes or transcript this comes from",
+      "Who attended — only if actually recorded",
+      "What decisions were actually made",
+      "What needs to happen before the next meeting",
+    ],
+    outputs: [
+      "A summary of what the meeting covered",
+      "A decision list — recorded decisions kept apart from proposed actions",
+      "An action list with the owner and date each was given",
+      "A follow-up agenda and an open-questions list",
+    ],
+    requiredChecks: [
+      "Every action carries the owner the notes name — an ownerless action is flagged, never assigned to a guess",
+      "Every date traces to the notes; a date nobody stated stays a bracketed placeholder or an open question",
+      "Recorded decisions are listed apart from proposed actions — a proposal is never written as a decision",
+      "No attendance asserted absent from the source, and names come only from the notes",
+      "Open questions are listed, not answered with invented facts",
+    ],
+    boundary:
+      "Draft pack only — it never sends messages, never books the calendar and never invites anyone; sending and booking are separate, separately approved actions.",
+    firstQuestion: "Whose notes are these, and what was decided?",
+  },
 ];
 
 export function getStarter(id: string): Starter | undefined {
