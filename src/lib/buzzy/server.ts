@@ -122,7 +122,7 @@ import { SLOT_IDS, STATEMENT_IDS, REQUIRED_SLOTS, DEEPENING_IDS, classifyJobType
 import { getSql, type Sql } from "@/lib/db";
 import { getBrandKit, getProfile, brandForRender, type RenderBrand } from "./profile";
 import { settleDraftAddressee, settleDraftNegativeFacts } from "./draftPartyGuard";
-import { looksLikeInvoice, settleInvoiceDraft, underSpecifiedInvoiceMissing, invoiceMissingQuestion, isInvoiceMissingFactsAsk, isInvoiceCancelOrRefusal, invoiceFollowUpMissing } from "./invoiceGuard";
+import { looksLikeInvoice, settleInvoiceDraft, underSpecifiedInvoiceMissing, invoiceMissingQuestion, isInvoiceMissingFactsAsk, isInvoiceCancelOrRefusal, invoiceFollowUpMissing, invoiceFollowupDraftReply, invoiceReplyCarriesDraftBody, type InvoiceFollowupDraft } from "./invoiceGuard";
 import { DbMemory } from "./memory";
 import {
   extractRememberedFact,
@@ -2546,6 +2546,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     : invoiceFollowUp && invoiceFollowUp.length
       ? invoiceFollowUp
       : null;
+  // #21212 item 1 (live #1030 follow-up failure): the completed follow-up
+  // must DELIVER the invoice, not merely claim it. Build the deterministic
+  // draft from the owner's own facts here; after the reply model answers, a
+  // reply that only claims a draft (no Bill-to/work/total body — the live
+  // broken-claim + SKYX/Net 30 reply) is replaced by this draft, which can
+  // carry nothing the owner did not state.
+  let invoiceFollowupDraftBuilt: InvoiceFollowupDraft | null = null;
   if (invoiceStop) {
     step = { kind: "offer" };
     oneState = null;
@@ -2553,6 +2560,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   } else if (invoiceFollowUp) {
     [step, oneState] = [{ kind: "go", how: "fresh" }, null];
     noteGuard(trace, "invoice_followup_go");
+    invoiceFollowupDraftBuilt = invoiceFollowupDraftReply(message, { priorText: invoicePriorText, priorTurns: invoicePriorUserTurns });
   }
 
   // #20926: a complaint field correction does the same. The ladder read the words
@@ -7167,6 +7175,25 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // saveTurnNoDelivery so no draft banner, job row, document version or file
   // card is persisted for an invoice the guard refused to write.
   let invoiceUnderSpecifiedAsk = false;
+  // ── #21212 item 1 (live #1030 follow-up failure): DELIVER, never claim.
+  // On a completed follow-up (invoiceFollowupDraftBuilt), the reply must carry
+  // the actual invoice body — Bill-to line, the work, the total. A reply that
+  // only claims a draft (the live broken sentence "…in the amount of $1,200.
+  // is ready for your review…" with unstated SKYX branding and Net 30 terms)
+  // is replaced by the deterministic draft built from the owner's own facts.
+  // One clean builder produces the whole reply: no template can be appended
+  // onto a half-sentence, and no unstated sender/branding/terms can ride along.
+  // Draft-only: this is chat text; nothing is sent, approved or emailed.
+  if (invoiceFollowupDraftBuilt && renderedDocText === null) {
+    if (!invoiceReplyCarriesDraftBody(cleanReply, invoiceFollowupDraftBuilt.facts)) {
+      console.warn(
+        "[buzzy/invoice] follow-up reply carried no invoice body — the deterministic draft replaces the claim:",
+        JSON.stringify(cleanReply.slice(0, 160)),
+      );
+      noteGuard(trace, "invoice_followup_claim_replaced");
+      cleanReply = invoiceFollowupDraftBuilt.text;
+    }
+  }
   // ── H-23: an invoice's From line is the owner's words or their confirmed
   // profile — never a title search_my_work recalled — and an under-specified
   // invoice asks for the missing job/client details instead of printing

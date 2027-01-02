@@ -29,6 +29,14 @@
  * `customerProposalChecks` and the reminder's checks.
  */
 
+// #21228 item 3 (PR #1035 round 2): the follow-up fact extractor must resolve
+// the amount the owner SETTLED on — a correction supersedes the superseded
+// figure, and a deposit is never the amount due — and must capture the client
+// name in full. The money helpers below are the same integer-cents pair the
+// dedup path already uses (expenseDedup.ts is import-free, so this adds no
+// cycle): parse "$1,200" to cents, format cents back as "$1,200.00".
+import { formatCents, parseAmountToCents } from "./expenseDedup";
+
 // ── sender lines ─────────────────────────────────────────────────────────
 
 /**
@@ -822,6 +830,715 @@ export function underSpecifiedInvoiceMissing(message: string, context?: InvoiceA
 /** Deterministic ask for the missing invoice facts; nothing is sent without approval. */
 const INVOICE_MISSING_ASK_PREFIX = "Before I write the invoice, tell me ";
 const INVOICE_MISSING_ASK_SUFFIX = "Nothing is sent until you approve it.";
+
+// ── #21212 item 1 (live #1030 follow-up failure): the deterministic draft ────
+//
+// The live failure on 752091b0: the follow-up answer supplied every fact and
+// the turn went (invoice_followup_go), but the reply the owner received ONLY
+// CLAIMED a draft — no client line, no work line, no total — and the sentence
+// was broken ("…in the amount of $1,200. is ready for your review…", a
+// template tacked onto a model sentence ending in a period) while unstated
+// SKYX Platforms Corp. branding and Net 30 terms leaked in from memory. The
+// guard never verified the reply carried an invoice BODY, and nothing
+// deterministic produced one from the owner's own facts.
+//
+// These builders produce the whole reply from the owner's stated facts only:
+// a labelled Bill-to line, the work as its own line, the amount as a total
+// line, and a draft-only boundary sentence. No From/sender line, no branding,
+// no payment terms — a fact the owner did not state is a fact that is absent.
+
+export interface InvoiceFollowupFacts {
+  /** The client's name in the owner's own words — in FULL (#21228 item 3:
+   *  "Acme Building Supply Company", never truncated at three words). */
+  client: string;
+  /** The work being billed, as the owner described it. */
+  work: string;
+  /** The amount, exactly as stated ($1,200 stays $1,200) — or, when the owner
+   *  stated a deposit against a total (#21228 item 3), the resolved BALANCE
+   *  due ($1,000.00), never the deposit itself. */
+  amount: string;
+  /** #21228 item 3: the resolved deposit breakdown when the owner stated a
+   *  deposit against a total; `amount` is then the balance. */
+  deposit?: { total: string; paid: string; balance: string };
+}
+
+export interface InvoiceFollowupDraft {
+  /** The full, clean draft reply — the invoice body IS the reply. */
+  text: string;
+  /** The facts it was built from, for the body check. */
+  facts: InvoiceFollowupFacts;
+}
+
+/** All money amounts in a turn, scanned globally. #21228 item 3: the old
+ *  single-`exec` capture took the FIRST amount found, so a deposit ($200)
+ *  shipped as the amount due when the total ($1,200) came later, and a
+ *  superseded figure ("$1,200,") kept its trailing clause comma.
+ *  #21289 item 3 (PR #1035 round 4): the dollar branch must never ABSORB a
+ *  trailing clause comma either — "$1,200, not $1,500" scanned as "$1,200,"
+ *  put the token's end PAST the `, not` comparison cue, so the settled total
+ *  was excluded from the figures before the cue and the DEPOSIT ($200) won.
+ *  `\d(?:[\d,]*\d)?` keeps an interior comma ("$1,200") but stops before a
+ *  trailing one. */
+const INVOICE_AMOUNT_SCAN_RE = /([$£€]\s?\d(?:[\d,]*\d)?(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s?(?:dollars?|bucks?|usd|eur|gbp)\b)/gi;
+
+/** Money already paid against the total — never the amount due (#21228 item 3). */
+const INVOICE_DEPOSIT_CUE_RE =
+  /\b(?:deposits?|down\s*-?\s*payments?|downpayments?|prepaid|pre-?\s*paid|prepayments?|advances?|part\s*-?\s*payments?|partial\s*payments?|initial\s*payments?)\b/i;
+/** The whole-price cue ("the total is", "grand total", "amount due"). */
+const INVOICE_TOTAL_CUE_RE = /\b(?:grand\s+)?totals?\b|\btotal\s+amount\b|\bamount\s+due\b/i;
+/** A figure stated after these SUPERSEDES the earlier ones (#21228 item 3):
+ *  "It was $1,200, correction, it was $1,500" settles on the $1,500.
+ *  #21264 item 3 (PR #1035 round 3): `rather` is NOT a correction cue —
+ *  "A rather than B" compares the NEW figure (A, before the cue) to the old
+ *  one (B, after), the opposite order from "correction, it was $X"; it is
+ *  handled by `INVOICE_COMPARISON_CUE_RE` below instead. */
+const INVOICE_CORRECTION_CUE_RE =
+  /\b(?:corrections?|corrected|actually|i\s+mean(?:t)?|make\s+it|make\s+that|should\s+(?:be|have\s+been)|scratch\s+(?:that|it)|no\s+wait|correct\s+(?:that|it)|change\s+(?:that|it)|i\s+meant)\b/i;
+/**
+ * #21264 item 3 (PR #1035 round 3): the COMPARISON cue — "A rather than B"
+ * and "A, not B" settle on A, the figure BEFORE the cue ("$1,500 rather than
+ * $1,200" bills $1,500). Requiring a figure on BOTH sides keeps an unresolved
+ * pile ("$300 or maybe $400, not sure.") from settling on the first figure.
+ */
+const INVOICE_COMPARISON_CUE_RE = /\brather\s+than\b|,\s*not\b/i;
+/**
+ * #21264 item 3 (PR #1035 round 3): a deposit is deducted ONLY when the owner
+ * says it was actually PAID ("already paid a $200 deposit", "paid $200
+ * deposit", "we received a $200 deposit"). An UNPAID deposit ("haven't paid
+ * the $200 deposit") or a REQUESTED one ("please include a $200 deposit") is
+ * never deducted — the full total stays due.
+ * #21289 item 3 (PR #1035 round 4): the bare present/future `pay|pays` is GONE
+ * — "They will pay a $200 deposit", "They are going to pay a $200 deposit"
+ * and "They still need to pay a $200 deposit" state NO money received yet and
+ * were wrongly deducted. Only affirmative COMPLETED-payment cues count here;
+ * a future/necessity marker before `pay` is vetoed by
+ * `INVOICE_DEPOSIT_FUTURE_RE` below.
+ */
+const INVOICE_DEPOSIT_PAID_RE = /\b(?:paid|received|remitted|made\s+a\s+payment|put\s+down)\b/i;
+/**
+ * #21289 item 3 (PR #1035 round 4): a future or necessity marker before `pay`
+ * ("will pay", "would pay", "'ll pay", "going to pay", "need to pay",
+ * "have to pay", "supposed to pay") means the deposit is NOT yet paid, even
+ * when the word `paid` never appears. Checked BEFORE the affirmative cue.
+ */
+const INVOICE_DEPOSIT_FUTURE_RE =
+  /\b(?:will|would|shall|going\s+to|need\s+to|needs\s+to|have\s+to|has\s+to|supposed\s+to|'ll)\b[^.;\n]{0,40}?\bpay\b/i;
+const INVOICE_DEPOSIT_UNPAID_RE =
+  /\b(?:haven'?t|hasn'?t|have\s+not|has\s+not|never|didn'?t|did\s+not|not)\s+(?:yet\s+)?(?:paid|received|made)\b|\bunpaid\b|\byet\s+to\s+(?:pay|receive|be\s+paid)\b/i;
+const INVOICE_DEPOSIT_REQUESTED_RE = /\b(?:include|including|includes|request|requested|require[sd]?|add|added)\b/i;
+
+/** Was THIS deposit figure stated as already paid by the owner? The clause
+ *  carrying the figure is the evidence window (capped at 120 characters):
+ *  a future/necessity phrasing, an unpaid phrasing or a requested phrasing
+ *  vetoes, and an affirmative COMPLETED paid/received verb is required.
+ *  No explicit paid statement -> not deducted. */
+function invoiceDepositWasPaid(turn: string, token: InvoiceAmountToken): boolean {
+  const clauseStart =
+    Math.max(
+      turn.lastIndexOf(".", token.start - 1),
+      turn.lastIndexOf(";", token.start - 1),
+      turn.lastIndexOf("!", token.start - 1),
+      turn.lastIndexOf("?", token.start - 1),
+    ) + 1;
+  const before = turn.slice(Math.max(clauseStart, token.start - 120), token.start);
+  if (INVOICE_DEPOSIT_UNPAID_RE.test(before)) return false;
+  if (INVOICE_DEPOSIT_REQUESTED_RE.test(before)) return false;
+  if (INVOICE_DEPOSIT_FUTURE_RE.test(before)) return false;
+  if (INVOICE_DEPOSIT_PAID_RE.test(before)) return true;
+  // #21320 (PR #1035 round 6): the LABEL form — "Deposit: $200 paid.",
+  // "The $200 deposit was paid." — states the paid verb AFTER the figure.
+  // Scan the bounded clause tail for it; the unpaid/future vetoes still
+  // apply to the tail first, so "The $200 deposit remains unpaid" never
+  // counts as paid.
+  let clauseEnd = turn.length;
+  for (let i = token.end; i < turn.length; i++) {
+    if (".!?;\n".includes(turn[i])) {
+      clauseEnd = i;
+      break;
+    }
+  }
+  const after = turn.slice(token.end, Math.min(clauseEnd, token.end + 60));
+  if (INVOICE_DEPOSIT_UNPAID_RE.test(after)) return false;
+  if (INVOICE_DEPOSIT_FUTURE_RE.test(after)) return false;
+  return INVOICE_DEPOSIT_PAID_RE.test(after);
+}
+
+interface InvoiceAmountToken {
+  raw: string;
+  start: number;
+  end: number;
+}
+
+function scanInvoiceAmountTokens(turn: string): InvoiceAmountToken[] {
+  const out: InvoiceAmountToken[] = [];
+  const re = new RegExp(INVOICE_AMOUNT_SCAN_RE.source, "gi");
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(turn)) !== null) {
+    out.push({ raw: m[1], start: m.index, end: m.index + m[0].length });
+    if (re.lastIndex === m.index) re.lastIndex += 1;
+  }
+  return out;
+}
+
+/** Strip trailing clause punctuation — "$1,200," must never ship (#21228). */
+function cleanInvoiceAmount(raw: string): string {
+  return String(raw ?? "").replace(/\s+/g, " ").replace(/[\s.,;:]+$/g, "").trim();
+}
+
+/** Distance from a token to its NEAREST cue occurrence (0 when adjacent). */
+function nearestCueDistance(turn: string, token: InvoiceAmountToken, cue: RegExp): number {
+  let best = Number.POSITIVE_INFINITY;
+  const re = new RegExp(cue.source, "gi");
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(turn)) !== null) {
+    const cs = m.index;
+    const ce = cs + m[0].length;
+    const d = token.end <= cs ? cs - token.end : ce <= token.start ? token.start - ce : 0;
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+function lastCueIndex(turn: string, cue: RegExp): number | null {
+  let last: number | null = null;
+  const re = new RegExp(cue.source, "gi");
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(turn)) !== null) last = m.index;
+  return last;
+}
+
+/**
+ * #21299 item 3 (PR #1035 round 5): an UNMODELED monetary adjustment — a
+ * credit, discount, coupon, gift card, voucher, rebate, refund, write-off,
+ * allowance, or a `deduct`/`deduction` that is NOT a deposit — is something
+ * the deterministic builder cannot account for. The round-4 head wrongly
+ * resolved "The total is $1,200, not $1,500; please deduct the $300 credit."
+ * to a confident `Amount due: $1,200` that silently dropped the $300 credit
+ * (the pre-round-4 head correctly returned NO draft). `credit card` is a
+ * payment METHOD, not an adjustment, and `deduct ... deposit` is the modeled
+ * deposit path — both are excluded. When such an adjustment is stated
+ * alongside invoice amounts, `resolveInvoiceAmount` returns "ambiguous" so
+ * `invoiceFollowupFacts` yields NO deterministic draft and the ordinary
+ * reply / clean ask / correct model invoice stands.
+ */
+const INVOICE_UNMODELED_ADJUSTMENT_RE =
+  /\b(?:credits?(?!\s+cards?)|discounts?|coupons?|gift\s+cards?|vouchers?|rebates?|refunds?|write[\s-]?offs?|allowances?)\b|\b(?:deduct|deducts|deducted|deduction)(?![^.;]{0,30}\bdeposits?\b)\b/i;
+
+/**
+ * #21320 (PR #1035 round 6): a DETERMINISTIC invoice is single-currency and
+ * bills THIS customer only. A non-USD currency symbol or code anywhere in the
+ * turn ("They paid a €200 deposit", "The total is £300", "200 EUR as a
+ * deposit") means the figures cannot be reconciled into one currency — the
+ * builder must stand down (NO deterministic draft) rather than emit a
+ * `$0.00`/wrong-currency invoice. Checked turn-wide so a mixed-currency turn
+ * is rejected even when the foreign figure sits in its own clause.
+ */
+const INVOICE_NON_USD_CURRENCY_RE = /[€£¥]|(?:^|[^A-Za-z])(?:EUR|GBP|JPY|CAD|AUD)(?:[^A-Za-z]|$)|\b(?:euros?|pounds?|yen|francs?)\b/i;
+/** A monetary clause paid by ANOTHER customer is not this invoice's money —
+ *  "another customer paid a $300 deposit" must never be summed into THIS
+ *  customer's deposit (#21320). */
+const INVOICE_OTHER_CUSTOMER_RE = /\b(?:another|other|different)\s+(?:customer|client|party|person|company|account)\b|\bsomeone\s+else\b/i;
+/**
+ * #21320: a monetary clause that states DEBT, a FEE, or a COST the builder
+ * cannot model ("They also owe $300 for materials", "Take off $100", "There
+ * is a $50 delivery fee", "Add $40 tax", "The parts cost $400") is an
+ * UNRECOGNIZED invoice clause — the whole turn resolves to NO deterministic
+ * draft so the ordinary reply / clean ask / correct model invoice stands.
+ * (`credit`/`discount`/`deduct` are already caught by the adjustment guard.)
+ */
+const INVOICE_DEBT_FEE_MONEY_RE =
+  /\b(?:owe|owes|owing|owed|take\s+off|takeoff|fee|fees|tax|taxes|materials?|cost|costs|shipping|surcharge|charge|charges|charged)\b/i;
+/**
+ * #21320: a deposit RETRACTION — a correction that negates payment of the
+ * deposit ("Correction, they did not pay the $200 deposit", "Correction, they
+ * haven't paid the deposit") clears the paid flag, so the deposit is NOT
+ * deducted and the FULL total is due with no "Deposit paid:" line.
+ */
+const INVOICE_DEPOSIT_RETRACTION_RE =
+  /\b(?:did\s+not|didn'?t|has\s+not|hasn'?t|have\s+not|haven'?t|never|was\s+not|were\s+not|is\s+not|are\s+not)\s+(?:yet\s+|ever\s+)?(?:pay|paid|received|remitted|made)\b/i;
+
+/** Split a turn into clauses on `. ! ? ;` and newlines. A `.` followed by a
+ *  digit is a DECIMAL POINT inside an amount ("$1,200.50"), not a clause
+ *  break; a `.` ending a sentence ("Acme Corp. I did") IS. #21320. */
+function segmentInvoiceClauses(turn: string): string[] {
+  const parts: string[] = [];
+  let cur = "";
+  for (let i = 0; i < turn.length; i++) {
+    const ch = turn[i];
+    if (ch === "." && !/\d/.test(turn[i + 1] ?? "")) {
+      parts.push(cur);
+      cur = "";
+    } else if (ch === ";" || ch === "!" || ch === "?" || ch === "\n") {
+      parts.push(cur);
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  parts.push(cur);
+  return parts.map((p) => p.trim()).filter(Boolean);
+}
+
+/**
+ * #21320 clause-level allowlist: EVERY clause that mentions money must be a
+ * recognized invoice clause (a clear total, or a deposit clearly paid/unpaid
+ * for THIS customer). A clause that states another customer's money, a
+ * foreign currency, or debt/fee/cost the builder cannot model makes the whole
+ * turn unrecognized → NO deterministic draft. Non-monetary clauses (client
+ * name, work description, framing) are ignored.
+ */
+function invoiceMonetaryClausesRecognized(turn: string): boolean {
+  for (const clause of segmentInvoiceClauses(turn)) {
+    if (scanInvoiceAmountTokens(clause).length === 0) continue; // non-monetary
+    if (INVOICE_OTHER_CUSTOMER_RE.test(clause)) return false;
+    if (INVOICE_DEBT_FEE_MONEY_RE.test(clause)) return false;
+  }
+  return true;
+}
+
+/** Clause (sentence/`;`-delimited segment) bounds around `idx`. */
+function clauseBounds(turn: string, idx: number): [number, number] {
+  let start = 0;
+  for (let i = 0; i < idx && i < turn.length; i++) {
+    if (".!?;\n".includes(turn[i])) start = i + 1;
+  }
+  let end = turn.length;
+  for (let i = idx; i < turn.length; i++) {
+    if (".!?;\n".includes(turn[i])) {
+      end = i;
+      break;
+    }
+  }
+  return [start, end];
+}
+
+/** Is a TOTAL cue stated in the SAME clause as this token? A figure whose
+ *  nearest `total` cue lives in a DIFFERENT clause ("The parts cost $400.
+ *  Correction, the total is $1,500.") is a stray figure, not a stated total
+ *  (#21299 item 3 accounting guard). */
+function isTotalStatedInClause(turn: string, token: InvoiceAmountToken): boolean {
+  const [s, e] = clauseBounds(turn, token.start);
+  return INVOICE_TOTAL_CUE_RE.test(turn.slice(s, e));
+}
+
+/** The resolved amount the owner SETTLED on — or "ambiguous" when several
+ *  amounts carry no clear resolution (the caller then builds NO draft: it
+ *  never guesses, the ordinary reply or a clean ask stands), or null when the
+ *  turn names no amount at all. #21228 item 3: a correction supersedes the
+ *  superseded figure; a deposit against a total resolves to the BALANCE due,
+ *  never to the deposit itself.
+ *  #21264 item 3 (PR #1035 round 3): only a deposit the owner says was
+ *  actually PAID is deducted; a correction may target the DEPOSIT; "A rather
+ *  than B" / "A, not B" settles on A.
+ *  #21289 item 3 (PR #1035 round 4): a cue-settled TOTAL still deducts an
+ *  already-PAID deposit stated anywhere in the turn (any clause).
+ *  #21299 item 3 (PR #1035 round 5): (a) an unmodeled credit/discount/...
+ *  adjustment → "ambiguous" (no draft); (b) corrections are applied IN TEXT
+ *  ORDER, each target-aware — a `deposit` + payment verb ("they paid a $300
+ *  deposit") targets the DEPOSIT and sets it PAID, an amount-only deposit
+ *  correction ("the deposit was $300") targets the DEPOSIT and INHERITS the
+ *  existing paid flag, `the total`/untargeted ("it was $1,500") targets the
+ *  TOTAL; (c) MULTIPLE paid deposits SUM; (d) an amount-only correction never
+ *  converts an UNPAID deposit to paid; (e) an accounting guard returns
+ *  "ambiguous" when a stated dollar figure cannot be explained as a total, a
+ *  rejected alternate, a deposit amount, or a corrected-old amount. */
+type InvoiceAmountResolution =
+  | { amount: string; deposit?: { total: string; paid: string; balance: string } }
+  | "ambiguous"
+  | null;
+
+interface CorrectionPlan {
+  cueIdx: number;
+  figure: InvoiceAmountToken | null;
+  target: "deposit" | "total";
+  explicitPaid: boolean;
+  /** #21320: the correction RETRACTS payment ("Correction, they did not pay
+   *  the $200 deposit") — the deposit is cleared to unpaid, never deducted. */
+  retraction: boolean;
+}
+
+function resolveInvoiceAmount(turn: string): InvoiceAmountResolution {
+  const tokens = scanInvoiceAmountTokens(turn);
+  if (tokens.length === 0) return null;
+  // #21299 item 3: an unmodeled credit/discount/... adjustment is never guessed.
+  if (INVOICE_UNMODELED_ADJUSTMENT_RE.test(turn)) return "ambiguous";
+  // #21320 (PR #1035 round 6): a deterministic invoice is single-currency —
+  // any non-USD symbol/code ("€200", "£300", "200 EUR") stands the builder
+  // down rather than emitting a $0.00/wrong-currency invoice.
+  if (INVOICE_NON_USD_CURRENCY_RE.test(turn)) return "ambiguous";
+  // #21320: clause-level allowlist — every monetary clause must be a
+  // recognized invoice clause; another customer's money or debt/fee/cost
+  // money makes the whole turn unrecognized → NO deterministic draft.
+  if (!invoiceMonetaryClausesRecognized(turn)) return "ambiguous";
+  if (tokens.length === 1) return { amount: cleanInvoiceAmount(tokens[0].raw) };
+
+  // ── correction cues, in text order, each claiming the figure after it ──
+  const correctionCues: number[] = [];
+  {
+    const re = new RegExp(INVOICE_CORRECTION_CUE_RE.source, "gi");
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(turn)) !== null) correctionCues.push(m.index);
+  }
+  const correctionPlans: CorrectionPlan[] = [];
+  const correctionFigures = new Set<InvoiceAmountToken>();
+  for (const cueIdx of correctionCues) {
+    const cueClauseEnd = clauseBounds(turn, cueIdx)[1];
+    const clauseText = turn.slice(cueIdx, cueClauseEnd);
+    // #21320: a correction that NEGATES payment of the deposit retracts it.
+    const retraction =
+      INVOICE_DEPOSIT_RETRACTION_RE.test(clauseText) && INVOICE_DEPOSIT_CUE_RE.test(clauseText);
+    const figure = tokens.find((t) => t.start >= cueIdx && t.start < cueClauseEnd) ?? null;
+    if (!figure) {
+      // A figure-less correction is only recognized when it retracts payment
+      // ("Correction, they haven't paid the deposit") — otherwise do not guess.
+      if (retraction) {
+        correctionPlans.push({ cueIdx, figure: null, target: "deposit", explicitPaid: false, retraction: true });
+        continue;
+      }
+      return "ambiguous";
+    }
+    correctionFigures.add(figure);
+    const [, ce] = clauseBounds(turn, figure.start);
+    const between = turn.slice(cueIdx, figure.start);
+    const clauseTail = turn.slice(figure.end, ce);
+    const window = `${between} ${clauseTail}`;
+    const dd = nearestCueDistance(turn, figure, INVOICE_DEPOSIT_CUE_RE);
+    const td = nearestCueDistance(turn, figure, INVOICE_TOTAL_CUE_RE);
+    const target: "deposit" | "total" =
+      INVOICE_DEPOSIT_CUE_RE.test(window) && dd < td ? "deposit" : "total";
+    correctionPlans.push({
+      cueIdx,
+      figure,
+      target,
+      explicitPaid: target === "deposit" && !retraction && invoiceDepositWasPaid(turn, figure),
+      retraction: target === "deposit" && retraction,
+    });
+  }
+
+  // ── comparison cue: settles the figure BEFORE it, rejects the rest ──
+  // #21299 item 3: an ALREADY-PAID deposit-classified figure after the cue is
+  // the deposit, not a rejected alternate, and must stay deductible ("...
+  // rather than $1,200; they paid a $200 deposit" — the $200 sits in a
+  // FOLLOWING clause and may even sit closer to the `deposit` cue than to
+  // `total`); every other figure after the cue is a rejected alternate
+  // (#21289 item 3 keeps the cross-clause paid deposit deducting).
+  let totalTok: InvoiceAmountToken | null = null;
+  let totalSettledByCue = false;
+  const rejected = new Set<InvoiceAmountToken>();
+  const isDepositClassified = (t: InvoiceAmountToken): boolean =>
+    nearestCueDistance(turn, t, INVOICE_DEPOSIT_CUE_RE) <
+    nearestCueDistance(turn, t, INVOICE_TOTAL_CUE_RE);
+  const cmpIdx = lastCueIndex(turn, INVOICE_COMPARISON_CUE_RE);
+  if (cmpIdx !== null) {
+    const cmpClauseEnd = clauseBounds(turn, cmpIdx)[1];
+    const before = tokens.filter((t) => t.end <= cmpIdx && !correctionFigures.has(t));
+    // #21320 (PR #1035 round 6): a figure AFTER the comparison cue inside the
+    // SAME clause is a rejected alternate — never a payment ("They paid $200,
+    // not $300, as a deposit" counts ONLY the affirmed $200). A figure in a
+    // FOLLOWING clause keeps the round-4/5 cross-clause exemption: an
+    // already-PAID deposit-classified figure there is THIS customer's deposit,
+    // not a rejected alternate ("... rather than $1,200; they paid a $200
+    // deposit").
+    const after = tokens.filter((t) => {
+      if (t.start < cmpIdx || correctionFigures.has(t)) return false;
+      if (t.start < cmpClauseEnd) return true; // same clause → rejected alternate
+      return !(isDepositClassified(t) && invoiceDepositWasPaid(turn, t));
+    });
+    const beforeSettle = before.filter((t) => !isDepositClassified(t));
+    if ((beforeSettle.length || before.length) && after.length) {
+      totalTok = (beforeSettle.length ? beforeSettle : before)[
+        (beforeSettle.length ? beforeSettle : before).length - 1
+      ];
+      totalSettledByCue = true;
+      for (const t of after) rejected.add(t);
+    }
+  }
+
+  // ── base tokens (neither a correction figure nor a rejected alternate) ──
+  const baseTokens = tokens.filter((t) => !correctionFigures.has(t) && !rejected.has(t));
+  const baseDeposits = baseTokens.filter(
+    (t) =>
+      nearestCueDistance(turn, t, INVOICE_DEPOSIT_CUE_RE) <
+      nearestCueDistance(turn, t, INVOICE_TOTAL_CUE_RE),
+  );
+  const baseTotalStated = baseTokens.filter((t) => isTotalStatedInClause(turn, t));
+
+  // ── apply corrections IN ORDER: deposit corrections set the deposit, total
+  //    corrections supersede the running total (#21299 item 3). A deposit
+  //    RETRACTION (#21320) clears the paid flag — the deposit is never
+  //    deducted, full total due. ──
+  let depositTok: InvoiceAmountToken | null = null;
+  let depositPaidExplicit = false;
+  let depositRetracted = false;
+  let priorTotal = totalTok;
+  for (const plan of correctionPlans) {
+    if (plan.target === "deposit") {
+      if (plan.retraction) {
+        depositRetracted = true;
+        depositTok = null; // the retracted deposit is not deducted
+        continue;
+      }
+      depositTok = plan.figure;
+      depositRetracted = false; // a later affirmative deposit correction wins
+      if (plan.explicitPaid) depositPaidExplicit = true;
+    } else {
+      if (priorTotal) rejected.add(priorTotal); // superseded old total
+      totalTok = plan.figure;
+      totalSettledByCue = true;
+      priorTotal = plan.figure;
+    }
+  }
+
+  // ── settle the total when no cue did: exactly one clause-stated total ──
+  if (!totalTok) {
+    if (baseTotalStated.length !== 1) return "ambiguous";
+    totalTok = baseTotalStated[0];
+  }
+
+  // ── resolve the deposit. A retraction (#21320) forces NO deduction.
+  //    Otherwise a correction replaces the deposit; failing that the PAID
+  //    base deposits SUM THEIR PAYMENT EVENTS (#21320 — "$100 yesterday and
+  //    another $100 today" = $200 paid; distinct amounts no longer dedupe
+  //    into one event), skipping any deposit a later retraction cleared. ──
+  let depositPaidCents: number | null = null;
+  if (depositRetracted) {
+    depositPaidCents = null;
+  } else if (depositTok) {
+    const inheritedPaid = baseDeposits.some((t) => invoiceDepositWasPaid(turn, t));
+    const depositPaid = depositPaidExplicit || inheritedPaid;
+    const paidC = parseAmountToCents(cleanInvoiceAmount(depositTok.raw));
+    if (depositPaid && paidC !== null) depositPaidCents = paidC;
+  } else if (baseDeposits.length) {
+    let sum = 0;
+    let anyPaid = false;
+    for (const t of baseDeposits) {
+      if (!invoiceDepositWasPaid(turn, t)) continue;
+      anyPaid = true;
+      const c = parseAmountToCents(cleanInvoiceAmount(t.raw));
+      if (c !== null) sum += c;
+    }
+    if (anyPaid) depositPaidCents = sum;
+  }
+
+  const totalC = parseAmountToCents(cleanInvoiceAmount(totalTok.raw));
+  if (totalC === null) return "ambiguous";
+
+  // ── accounting guard (#21299 item 3): every stated dollar figure must be
+  //    explained as a total, a rejected alternate, a deposit amount, or a
+  //    corrected-old amount — an unexplained stray figure means NO draft ──
+  const explained = new Set<InvoiceAmountToken>();
+  explained.add(totalTok);
+  for (const t of rejected) explained.add(t);
+  for (const t of correctionFigures) explained.add(t);
+  for (const t of baseDeposits) explained.add(t);
+  if (totalSettledByCue) for (const t of baseTotalStated) explained.add(t); // superseded
+  // a bare/total correction also supersedes an unclassified figure stated in
+  // the SAME clause just before its cue ("It was $1,200, correction, ...")
+  for (const plan of correctionPlans) {
+    if (plan.target !== "total") continue;
+    const [cs] = clauseBounds(turn, plan.cueIdx);
+    for (const t of tokens) {
+      if (t.start >= cs && t.start < plan.cueIdx && !explained.has(t)) {
+        if (!isTotalStatedInClause(turn, t) && !baseDeposits.includes(t)) explained.add(t);
+      }
+    }
+  }
+  for (const t of tokens) {
+    if (!explained.has(t)) return "ambiguous"; // a stray, unexplained figure
+  }
+
+  // ── resolve the balance ──
+  if (depositPaidCents !== null) {
+    if (totalC > depositPaidCents) {
+      const balanceC = totalC - depositPaidCents;
+      return {
+        amount: formatCents(balanceC),
+        deposit: {
+          total: formatCents(totalC),
+          paid: formatCents(depositPaidCents),
+          balance: formatCents(balanceC),
+        },
+      };
+    }
+    // A paid deposit that is not smaller than the total: do not guess.
+    return "ambiguous";
+  }
+  return { amount: cleanInvoiceAmount(totalTok.raw) };
+}
+
+/** The client as a copula/label ("The client is Acme Corp", "client: Acme Corp").
+ *  #21228 item 3: capture the FULL name — the greedy run of capitalized words
+ *  stops at the first non-capital word (a period, newline, semicolon, comma,
+ *  or the next clause), so "Acme Building Supply Company" is no longer
+ *  truncated at three words while "Acme Corp" keeps working. */
+const CLIENT_COPULA_CAPTURE_RE =
+  /\b(?:[Cc]lient|[Cc]ustomer)(?:\s+is\s+|:)\s*(?!the\b|a\b|an\b|our\b|my\b|your\b|someone\b|somebody\b|anyone\b|TBD\b|TBC\b|\[)([A-Z][\w'.-]*(?:\s+[A-Z][\w'-]+)*)/;
+/** The client as a capitalized to/for party ("for Acme Corp", "to Acme Corp").
+ *  #21228 item 3: same full-name capture, no three-word cap. */
+const CLIENT_PREP_CAPTURE_RE =
+  /\b(?:to|for)\s+(?!the\b|a\b|an\b|our\b|my\b|your\b|the\s+client\b|them\b|us\b|me\b|you\b)([A-Z][\w'.-]{2,}(?:\s+[A-Z][\w'-]+)*)/;
+
+function trimClientCapture(raw: string): string {
+  // #21228 item 3: trim trailing clause punctuation and filler words cleanly
+  // ("Acme Corp." / "Acme Corp For" → "Acme Corp").
+  return String(raw ?? "").replace(/[\s.,;]+$/g, "").replace(/\s+(?:for|and|to|of)$/i, "").trim();
+}
+
+function extractClientFact(turn: string): string | null {
+  const copula = CLIENT_COPULA_CAPTURE_RE.exec(turn);
+  if (copula) return trimClientCapture(copula[1]);
+  const prep = CLIENT_PREP_CAPTURE_RE.exec(turn);
+  if (prep && !/\b(?:Client|Customer|Boss|Someone|Somebody|Anyone|Everybody)\b/i.test(prep[0])) return trimClientCapture(prep[1]);
+  return null;
+}
+
+function extractWorkFact(turn: string): string | null {
+  // A generic pointer ("for the job we finished") names no work — the same
+  // gate `namesWorkIn` applies, or the extractor would harvest "last week".
+  const genericJob =
+    /\bfor\s+(?:the\s+|a\s+)?job(?:\s+(?:we|i|they)\b|\s*(?:[.,!?]|$))/i.test(turn) ||
+    /\b(?:the|this|that)\s+job\s+(?:we|i|they)\b/i.test(turn);
+  if (genericJob) return null;
+  const verb = WORK_VERB_RE.exec(turn);
+  if (verb && isWorkPhrase(verb[1]) && !UNCERTAINTY_WORK_RE.test(verb[1])) return verb[1].trim();
+  const forPhrase = /\bfor\s+(?:(?:the|a|an)\s+)?([a-z][a-z'-]{2,}(?:\s+[a-z][a-z'-]{2,}){0,2})/i.exec(turn);
+  if (forPhrase && isWorkPhrase(forPhrase[1]) && !UNCERTAINTY_WORK_RE.test(forPhrase[1])) return forPhrase[1].trim();
+  // The near-amount form ("Scrap metal cleanup, $1,200.") — the same capture
+  // and edge/uncertainty gates `namesWorkIn` applies to it.
+  const nearAmount = WORK_NEAR_AMOUNT_RE.exec(turn);
+  if (nearAmount) {
+    const words = nearAmount[1].split(/\s+/);
+    const before = turn.slice(0, nearAmount.index).trimEnd();
+    const lastBefore = /([A-Za-z'’]+)\s*$/.exec(before)?.[1] ?? "";
+    const phraseWithLead = lastBefore ? `${lastBefore} ${nearAmount[1]}` : nearAmount[1];
+    if (
+      isWorkPhrase(nearAmount[1]) &&
+      !FUNCTION_EDGE_RE.test(words[0]) &&
+      !FUNCTION_EDGE_RE.test(words[words.length - 1]) &&
+      !UNCERTAINTY_WORK_RE.test(nearAmount[1]) &&
+      !UNCERTAINTY_WORK_RE.test(phraseWithLead)
+    ) {
+      return nearAmount[1].trim();
+    }
+  }
+  return null;
+}
+
+/**
+ * Pull the three invoice facts out of the follow-up answer and the prior
+ * turns (newest first — a fact stated in the answer wins over an older one).
+ * Returns null when any fact is missing: the caller then keeps the ordinary
+ * model reply untouched — this builder never guesses a fact.
+ */
+export function invoiceFollowupFacts(message: string, context?: InvoiceAskContext): InvoiceFollowupFacts | null {
+  const turns: string[] = [normalizeApostrophes(String(message ?? ""))];
+  for (const raw of [...(context?.priorTurns ?? [])].reverse()) turns.push(normalizeApostrophes(String(raw ?? "")));
+  for (const raw of [...String(context?.priorText ?? "").split("\n")].reverse()) {
+    const t = raw.trim();
+    if (t) turns.push(normalizeApostrophes(t));
+  }
+  let client: string | null = null;
+  let work: string | null = null;
+  let amount: string | null = null;
+  let deposit: InvoiceFollowupFacts["deposit"];
+  let amountAmbiguous = false;
+  for (const turn of turns) {
+    if (!client) client = extractClientFact(turn);
+    if (!work) work = extractWorkFact(turn);
+    // #21228 item 3: the amount is RESOLVED, not first-found — a correction
+    // supersedes the superseded figure, a deposit against a total resolves to
+    // the balance due, and several amounts with no clear resolution make the
+    // whole fact set null (no draft, no overwrite — the ordinary reply or a
+    // clean ask stands). An ambiguous turn also blocks older figures: the
+    // owner's latest uncertainty supersedes what they said earlier.
+    if (!amount && !amountAmbiguous) {
+      const resolved = resolveInvoiceAmount(turn);
+      if (resolved === "ambiguous") amountAmbiguous = true;
+      else if (resolved) {
+        amount = resolved.amount;
+        deposit = resolved.deposit;
+      }
+    }
+    if (client && work && (amount || amountAmbiguous)) break;
+  }
+  if (!client || !work || !amount) return null;
+  return deposit ? { client, work, amount, deposit } : { client, work, amount };
+}
+
+function capitalizeFirst(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/**
+ * Build the whole draft reply from the owner's facts. One clean builder, one
+ * set of complete sentences: no template can be appended onto a half-sentence
+ * (the live ". is ready for your review" fragment), and nothing unstated —
+ * no sender, no branding (SKYX…), no payment terms (Net 30…) — can ride along.
+ */
+export function buildInvoiceFollowupDraft(facts: InvoiceFollowupFacts): InvoiceFollowupDraft {
+  // #21228 item 3: a deposit against a total prints the owner's OWN figures —
+  // total, deposit paid, and the balance due — so "Amount due" is never the
+  // deposit. The no-deposit path is byte-identical to before.
+  const money = facts.deposit
+    ? `Total: ${facts.deposit.total}\nDeposit paid: ${facts.deposit.paid}\nAmount due: ${facts.deposit.balance}\n`
+    : `Amount due: ${facts.amount}\n`;
+  const text =
+    "**Draft invoice** — for your review, and nothing has been sent.\n\n" +
+    `Bill to: ${facts.client}\n` +
+    `${capitalizeFirst(facts.work)}\n` +
+    money +
+    "\n" +
+    "This is a draft only. Nothing has been sent, and I will not send or email it until you tell me to.";
+  return { text, facts };
+}
+
+/**
+ * Does `reply` actually CARRY the invoice body? A claim ("I have drafted the
+ * invoice for Acme Corp. … in the amount of $1,200 …") names the facts in
+ * prose but has no invoice content: the check requires the client and the
+ * amount to appear AND the reply to be structured — a labelled invoice field
+ * line (Bill to / Total / Amount due / Description …) or at least three
+ * distinct content lines. The live broken single-paragraph claim fails; the
+ * real draft (heading + Bill-to + work + total lines) passes.
+ */
+export function invoiceReplyCarriesDraftBody(reply: string, facts: InvoiceFollowupFacts): boolean {
+  const r = String(reply ?? "");
+  if (!r.trim()) return false;
+  const lower = r.toLowerCase();
+  const clientOk = lower.includes(String(facts.client).toLowerCase());
+  const carries = (value: string): boolean => {
+    const v = String(value ?? "");
+    const norm = v.replace(/[$£€]\s?/g, "").replace(/,/g, "");
+    return lower.includes(v.toLowerCase()) || lower.includes(norm.toLowerCase());
+  };
+  // #21228 item 3: for a resolved deposit the reply carries the body when it
+  // shows the BALANCE due — or the owner's own total AND deposit pair (a
+  // correct breakdown invoice is never overwritten by a stale draft).
+  const amountOk = facts.deposit
+    ? carries(facts.deposit.balance) || (carries(facts.deposit.total) && carries(facts.deposit.paid))
+    : carries(facts.amount);
+  const workOk = String(facts.work)
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((w) => w.length >= 4)
+    .every((w) => lower.includes(w));
+  if (!clientOk || !amountOk || !workOk) return false;
+  const lines = r.split("\n").map((l) => l.trim()).filter(Boolean);
+  const labelled = lines.some((l) =>
+    /^\**\s*(?:bill\s+to|invoice\s+to|client|customer|to|total|subtotal|amount(?:\s+due)?|description|item|itemi[sz]ed|service|job|line\s+item)\**\s*[:\-–—]/i.test(l),
+  );
+  return labelled || lines.length >= 3;
+}
+
+/**
+ * The one call the server makes on a forced follow-up: extract the facts and,
+ * when all three are present, build the deterministic draft. null when any
+ * fact is missing — the ordinary model reply then stands untouched.
+ */
+export function invoiceFollowupDraftReply(message: string, context?: InvoiceAskContext): InvoiceFollowupDraft | null {
+  const facts = invoiceFollowupFacts(message, context);
+  return facts ? buildInvoiceFollowupDraft(facts) : null;
+}
 
 export function invoiceMissingQuestion(missing: string[]): string {
   const items = missing.length ? missing : ["which client it's for", "which job or work it bills for", "what amount to charge"];
