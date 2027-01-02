@@ -253,7 +253,44 @@
     var t = String(line || "");
     if (!/\b(?:budget|budgeted)\b/i.test(t)) return false;
     if (/\bbudgeted\b/i.test(t)) return true;
-    return /\bbudget\b\s*(?:(?:is|was|were|are|will\s+be|should\s+be|of|for|about|around)\b|:|[-\u2212(]?\$?\s?[\d,]|$)/i.test(t);
+    // #21313 item 2 (buzzygrok): a budget LIMIT / REMAINING statement is
+    // context too — "budget limit", "budget remains", "remaining budget",
+    // "budget of $", "budget is". The follow-word set below recognises those
+    // phrasings BEFORE isStandaloneExpenseStatement() runs, so they never
+    // become expense rows and never hit the ambiguous fallback. A
+    // merchant/label modifier ("Budget rental car", "Budget hotel cost $80.00")
+    // has a NOUN after "budget", so it stays a candidate expense row.
+    return /\bbudget\b\s*(?:(?:is|was|were|are|will\s+be|should\s+be|of|for|about|around|limit|remains|remaining|left|max|min|cap|amount|available)\b|:|[-\u2212(]?\$?\s?[\d,]|$)/i.test(t);
+  }
+
+  // #21313 item 2 (buzzygrok): an AMBIGUOUS prose line states NO clear actual
+  // expense. It is a question ("Was the taxi $25.00?"), a negation ("The taxi
+  // was not $25.00."), a hypothetical/future/plan/estimate ("The taxi will
+  // cost $25.00.", "... is expected to be ...", "... might be ...", "... is
+  // estimated at ..."), a summary/restatement ("The combined amount is
+  // $300.00.", "... the total ...", "... in all ..."), or a discount/rebate
+  // subject ("The discount was $25.00."). Such lines are never clear expense
+  // rows AND, in the prose-only loop, they trigger the conservative null
+  // (block) instead of being silently skipped. Bullet rows, CSV date rows and
+  // budget-context lines are handled BEFORE this gate, so "- refund deducted
+  // from total, -$50.00" stays a signed row and "My budget limit of $1,000.00."
+  // stays context. Mirrored in src/lib/buzzy/amounts.ts.
+  function isAmbiguousProseLine(line) {
+    var t = String(line || "").trim();
+    if (!t) return false;
+    // Question: a trailing "?" (checked before any punctuation is stripped) or
+    // a leading question word with a copula (copula inversion).
+    if (/\?\s*$/.test(t)) return true;
+    if (/^(?:was|were|is|are|am|be|did|does|how|what|when|where|why|which|who)\b/i.test(t) && /\b(?:was|were|is|are|am|be|been|being|did|does)\b/i.test(t)) return true;
+    // Negation.
+    if (/\b(?:not|never|no)\b|n['\u2019]t\b/i.test(t)) return true;
+    // Hypothetical / future / plan / estimate.
+    if (/\b(?:expected\s+to|expect\s+to|will|would|could|might|plan\s+to|planning\s+to|going\s+to|supposed\s+to|estimat\w*|hypothetically|if)\b/i.test(t)) return true;
+    // Summary / restatement.
+    if (/\b(?:combined|altogether|overall|in\s+all|grand\s+total|subtotals?|totals?|sum|so\s+far)\b/i.test(t)) return true;
+    // Discount / rebate subject.
+    if (/\b(?:discount\w*|rebate\w*)\b/i.test(t)) return true;
+    return false;
   }
 
   // #21289 item 2 (buzzygrok): a STANDALONE expense statement is a short
@@ -269,6 +306,10 @@
     if (!t) return false;
     var scan = scanSignedMoney(t);
     if (scan.ambiguous || scan.values.length !== 1) return false;
+    // #21313 item 2 (buzzygrok): ONLY clear affirmative actual-expense
+    // statements qualify — negated, hypothetical, question, summary and
+    // discount/rebate lines are ambiguous and never standalone rows.
+    if (isAmbiguousProseLine(t)) return false;
     if (/\b(?:make|making|sheet|remember|remind|reminder|note|noted|listed|please|total|subtotal|summary)\b/i.test(t)) return false;
     var bare = t.replace(/\s*[.!?]\s*$/, "");
     if (/[,;]/.test(bare)) return false;
@@ -284,6 +325,13 @@
     // "- taxi, $25.00.", "- St. Louis trip, $25.00", "- fuel was $25.00".
     if (/^[-*+\u2022](?:\s|$)/.test(t)) return true;
     if (/^\d{4}-\d{2}-\d{2}\s*,/.test(t)) return true;
+    // #21313 item 2 (buzzygrok): an AMBIGUOUS prose line (question, negation,
+    // hypothetical, summary restatement, discount/rebate subject) states no
+    // clear actual expense — it is never an identifiable row. Bullets, CSV
+    // date rows and budget-context lines were handled above, so signed refund
+    // rows and budget limits are unaffected; the prose-only fallback turns
+    // these amount-bearing lines into the conservative null (block).
+    if (isAmbiguousProseLine(t)) return false;
     if (/\b(?:am|is|was|were|are|be|been|being)\b/i.test(t)) {
       // #21264 item 2: a copula sentence stating a SIGNED refund/credit is
       // still an identifiable row ("The refund was -$50.00."); an unsigned
@@ -416,10 +464,13 @@
       // classified as an expense/refund row OR recognizable non-expense
       // context (budget line, copula restatement preamble) blocks the
       // prose-only total: compute NOTHING (null) so a stale figure can never
-      // pass while the line's amount stays hidden. Mirrored in
+      // pass while the line's amount stays hidden. #21313 item 2: an AMBIGUOUS
+      // line (question, negation, hypothetical, summary restatement,
+      // discount/rebate subject) blocks EVEN WHEN it carries a copula — the
+      // copula exemption only covers clean restatement preambles. Mirrored in
       // src/lib/buzzy/amounts.ts computedOwnerRowTotalCents().
       var oProbe = scanSignedMoney(oLine);
-      if (!isIdentifiableExpenseLine(oLine) && oProbe.values.length && !isBudgetContextLine(oLine) && !/\b(?:am|is|was|were|are|be|been|being)\b/i.test(oLine)) {
+      if (!isIdentifiableExpenseLine(oLine) && oProbe.values.length && !isBudgetContextLine(oLine) && (isAmbiguousProseLine(oLine) || !/\b(?:am|is|was|were|are|be|been|being)\b/i.test(oLine))) {
         return null;
       }
       // #21241 item 2 (buzzygrok): sum IDENTIFIABLE expense rows ONLY —

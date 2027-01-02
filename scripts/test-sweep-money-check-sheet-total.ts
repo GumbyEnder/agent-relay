@@ -949,5 +949,128 @@ for (const wrong of ["Total: $2,500.50", "Total: $2,499.99"]) {
   }
 }
 
+// ── 17. #21313 item 2 (buzzygrok): the round-7 standalone-expense rule must
+// count ONLY clear actual-expense statements. Budget-limit / remaining-budget
+// lines are CONTEXT (never expense rows, never ambiguous-blocked). Negated,
+// hypothetical, question, summary-restatement and discount lines are
+// AMBIGUOUS: they never count as expense rows AND they block the prose-only
+// total via the existing null no-computed-total signal. All three layers
+// (page checkMoney, server VM checkMoney, server mentionsInventedAmount) must
+// agree on every vector.
+{
+  const base = "- lunch, $100.00\n- parking, $200.00";
+
+  // 17A. Budget-limit / remaining-budget CONTEXT: $300 passes, $1,300 blocks.
+  const ctxLines = [
+    "I have a budget limit of $1,000.00.",
+    "My monthly budget remains $1,000.00.",
+    "I have a budget of $1,000.00.",
+    "My budget limit is $1,000.00.",
+    "Remaining budget is $1,000.00.",
+  ];
+  for (const ctx of ctxLines) {
+    const owner = `${base}\n${ctx}`;
+    const rightPage = pageCheck(owner, "Total: $300.00");
+    const wrongPage = pageCheck(owner, "Total: $1,300.00");
+    check(`17A page: context "${ctx}" → Total: $300.00 passes`, rightPage?.blocksApproval === false, JSON.stringify(rightPage?.items));
+    check(`17A server checkMoney: context "${ctx}" → Total: $300.00 agrees FALSE`, checkMoney({ draft: "Total: $300.00", facts: [], brief: [], kind: "", ownerWords: owner }).blocksApproval === false);
+    check(`17A mentions: context "${ctx}" → $300.00 vouched`, mentionsInventedAmount("Total: $300.00", owner) === false);
+    check(`17A page: context "${ctx}" → Total: $1,300.00 blocks`, wrongPage?.blocksApproval === true, JSON.stringify(wrongPage?.items));
+    check(`17A server checkMoney: context "${ctx}" → Total: $1,300.00 agrees TRUE`, checkMoney({ draft: "Total: $1,300.00", facts: [], brief: [], kind: "", ownerWords: owner }).blocksApproval === true);
+    check(`17A mentions: context "${ctx}" → $1,300.00 invented`, mentionsInventedAmount("Total: $1,300.00", owner) === true);
+  }
+
+  // 17B. AMBIGUOUS lines: the wrong prose-only total blocks on all 3 layers.
+  // Under the null no-computed-total signal NO total is vouched by the owner
+  // rows — a total still passes only when the owner typed that exact figure
+  // somewhere (the combined-amount $300.00 case, which the owner stated).
+  const ambiguous: Array<[string, string, string, boolean]> = [
+    // [extra owner line, wrong total, owner-stated total, does it pass?]
+    ["The combined amount is $300.00.", "Total: $600.00", "Total: $300.00", true],
+    ["The taxi was not $25.00.", "Total: $325.00", "Total: $300.00", false],
+    ["The taxi is expected to be $25.00.", "Total: $325.00", "Total: $300.00", false],
+    ["The taxi will cost $25.00.", "Total: $325.00", "Total: $300.00", false],
+    ["The taxi would be $25.00.", "Total: $325.00", "Total: $300.00", false],
+    ["Was the taxi $25.00?", "Total: $325.00", "Total: $300.00", false],
+    ["The discount was $25.00.", "Total: $325.00", "Total: $300.00", false],
+    ["The taxi might be $25.00.", "Total: $325.00", "Total: $300.00", false],
+    ["The taxi is estimated at $25.00.", "Total: $325.00", "Total: $300.00", false],
+  ];
+  for (const [extra, wrong, right, rightPasses] of ambiguous) {
+    const owner = `${base}\n${extra}`;
+    const wrongPage = pageCheck(owner, wrong);
+    const rightPage = pageCheck(owner, right);
+    check(`17B page: ambiguous "${extra}" → ${wrong} blocks`, wrongPage?.blocksApproval === true, JSON.stringify(wrongPage?.items));
+    check(`17B server checkMoney: ambiguous "${extra}" → ${wrong} agrees TRUE`, checkMoney({ draft: wrong, facts: [], brief: [], kind: "", ownerWords: owner }).blocksApproval === true);
+    check(`17B mentions: ambiguous "${extra}" → ${wrong} invented`, mentionsInventedAmount(wrong, owner) === true);
+    const rightVerdict = rightPasses ? "passes (owner-typed figure under the null path)" : "blocks (the null path vouches nothing)";
+    check(`17B page: ambiguous "${extra}" → ${right} ${rightVerdict}`, rightPage?.blocksApproval === !rightPasses, JSON.stringify(rightPage?.items));
+    check(`17B server checkMoney: ambiguous "${extra}" → ${right} agrees`, checkMoney({ draft: right, facts: [], brief: [], kind: "", ownerWords: owner }).blocksApproval === !rightPasses);
+    check(`17B mentions: ambiguous "${extra}" → ${right} agrees`, mentionsInventedAmount(right, owner) === !rightPasses);
+  }
+
+  // 17C. Regression spot-checks: every must-stay-green row from #21289 item
+  // 2, #21241, #21264 and the live pin, re-verified on all 3 layers next to
+  // the new #21313 cases.
+  const green: Array<[string, string, string, string]> = [
+    // [label, extra owner line, passing total, blocking total]
+    ["#21289 taxi copula", "The taxi was $25.00.", "Total: $325.00", "Total: $300.00"],
+    ["#21289 there-were tolls", "There were airport tolls of $25.00.", "Total: $325.00", "Total: $300.00"],
+    ["#21289 budget-merchant bullet", "- Budget rental car, $25.00", "Total: $325.00", "Total: $300.00"],
+    ["#21289 budget-merchant copula", "Budget hotel cost $80.00.", "Total: $380.00", "Total: $300.00"],
+    ["#21289 budget-merchant bullet 2", "- Budget hotel, $80.00", "Total: $380.00", "Total: $300.00"],
+    ["#21264 taxi bullet", "- taxi, $25.00.", "Total: $325.00", "Total: $300.00"],
+    ["#21264 St. Louis bullet", "- St. Louis trip, $25.00", "Total: $325.00", "Total: $300.00"],
+    ["#21264 fuel bullet", "- fuel was $25.00", "Total: $325.00", "Total: $300.00"],
+    ["#21264 paid sentence", "I also paid $25.00 for a taxi.", "Total: $325.00", "Total: $300.00"],
+    ["#21241 signed refund sentence", "I received a refund of -$50.00.", "Total: $250.00", "Total: $300.00"],
+    ["#21241 budget preamble no-is", "My budget $1,000.00", "Total: $300.00", "Total: $1,300.00"],
+    ["#21241 budget preamble with-is", "My budget is $1,000.00.", "Total: $300.00", "Total: $1,300.00"],
+    ["#21241 signed refund row w/ total", "- refund deducted from total, -$50.00", "Total: $250.00", "Total: $300.00"],
+    ["#21241 lunch restatement", "Make a sheet, and remember lunch was $100.00.", "Total: $300.00", "Total: $400.00"],
+  ];
+  for (const [label, extra, pass, block] of green) {
+    const owner = `${base}\n${extra}`;
+    const passPage = pageCheck(owner, pass);
+    const blockPage = pageCheck(owner, block);
+    check(`17C page: ${label} → ${pass} passes`, passPage?.blocksApproval === false, JSON.stringify(passPage?.items));
+    check(`17C server checkMoney: ${label} → ${pass} agrees FALSE`, checkMoney({ draft: pass, facts: [], brief: [], kind: "", ownerWords: owner }).blocksApproval === false);
+    check(`17C page: ${label} → ${block} blocks`, blockPage?.blocksApproval === true, JSON.stringify(blockPage?.items));
+    check(`17C server checkMoney: ${label} → ${block} agrees TRUE`, checkMoney({ draft: block, facts: [], brief: [], kind: "", ownerWords: owner }).blocksApproval === true);
+    check(`17C mentions: ${label} → ${pass} vouched / ${block} invented`, mentionsInventedAmount(pass, owner) === false && mentionsInventedAmount(block, owner) === true);
+  }
+
+  // 17C extras: the unsigned ambiguous refund still blocks, the asserted-total
+  // pin still blocks the budget figure asserted as the sheet total, and the
+  // live verified-by-calculator $2,500.49 prose total still passes.
+  {
+    const unsignedOwner = `${base}\n- refund, $50.00`;
+    check("17C page: unsigned refund row → Total: $350.00 blocks", pageCheck(unsignedOwner, "Total: $350.00")?.blocksApproval === true);
+    check("17C server checkMoney: unsigned refund row → $350.00 agrees TRUE", checkMoney({ draft: "Total: $350.00", facts: [], brief: [], kind: "", ownerWords: unsignedOwner }).blocksApproval === true);
+    check("17C mentions: unsigned refund row → $350.00 invented", mentionsInventedAmount("Total: $350.00", unsignedOwner) === true);
+
+    const assertOwner = `My budget is $1,000.00.\n${base}`;
+    check("17C page: asserted $1,000.00 over $300.00 rows blocks", pageCheck(assertOwner, "Total: $1,000.00")?.blocksApproval === true);
+    check("17C mentions: asserted $1,000.00 invented (no brief)", mentionsInventedAmount("Total: $1,000.00", assertOwner) === true);
+
+    const liveDraft = "Total: **$2,500.49** (verified by calculator: 1,240.00 + 860.50 + 399.99).";
+    check("17C page: live $2,500.49 prose total passes", pageCheck(PROSE_OWNER, liveDraft)?.blocksApproval === false);
+    check("17C mentions: live $2,500.49 agrees FALSE", mentionsInventedAmount(liveDraft, PROSE_OWNER) === false);
+  }
+
+  // 17D. Mirror parity (structural): both copies define the #21313 gate, both
+  // wire it into isIdentifiableExpenseLine and isStandaloneExpenseStatement,
+  // and both prose-only loops consult it. Behavioral parity is already proven
+  // by 17A/17B/17C, which run every vector through the page money-check.js VM
+  // AND the amounts.ts server mirror on all three layers.
+  const amountsSrc = readFileSync("src/lib/buzzy/amounts.ts", "utf8");
+  for (const [name, src] of [["money-check.js", moneyJs], ["amounts.ts", amountsSrc]] as Array<[string, string]>) {
+    check(`17D parity: ${name} defines isAmbiguousProseLine`, sliceFunction(src, "isAmbiguousProseLine").length > 0);
+    check(`17D parity: ${name} gates isIdentifiableExpenseLine`, /isAmbiguousProseLine/.test(sliceFunction(src, "isIdentifiableExpenseLine")));
+    check(`17D parity: ${name} standalone rejects ambiguous lines`, /isAmbiguousProseLine/.test(sliceFunction(src, "isStandaloneExpenseStatement")));
+    check(`17D parity: ${name} prose loop consults the gate`, /isAmbiguousProseLine\(oLine\)/.test(sliceFunction(src, "computedOwnerRowTotalCents")));
+  }
+}
+
 console.log(failures ? `\nFAIL: ${failures} check(s) failed` : "\nall money-check sheet-total sweep checks passed");
 if (failures) process.exit(1);
