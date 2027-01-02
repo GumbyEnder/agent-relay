@@ -120,6 +120,50 @@ function ownerRowsAmbiguous(ownerText: string): boolean {
   return false;
 }
 
+// #21241 item 2 (buzzygrok): exact mirror of money-check.js summary-row and
+// identifiable-expense-row helpers — the prose-only fallback sums ONLY
+// identifiable expense rows and never skips a refund row merely because its
+// label mentions "total" mid-phrase.
+function rowLabel(line: string): string {
+  return String(line ?? "").trim().replace(/^[\s|*+\u2022-]+/, "");
+}
+
+function isSummaryTotalLine(line: string): boolean {
+  return /^(?:sub)?totals?\b/i.test(rowLabel(line));
+}
+
+function isIdentifiableExpenseLine(line: string): boolean {
+  const t = String(line ?? "").trim();
+  if (!t) return false;
+  const bare = t.replace(MONEY_RE, "");
+  if (/[.!?]/.test(bare)) return false;
+  if (/\b(?:am|is|was|were|are|be|been|being)\b/i.test(t)) return false;
+  if (/^[-*+\u2022](?:\s|$)/.test(t)) return true;
+  if (/^\d{4}-\d{2}-\d{2}\s*,/.test(t)) return true;
+  if ((t.match(/,/g) ?? []).length >= 2) return true;
+  return /^[A-Za-z][A-Za-z0-9 ,'()&/-]*\s+[-\u2212(]?\$?\s?[\d,]+(?:\.\d{1,2})?\s*\)?$/i.test(t);
+}
+
+// #21241 item 2 (buzzygrok): the total the DRAFT itself asserts — the first
+// money figure on a summary row (label starts with "total"/"subtotal" after
+// the bullet/pipe strip), "total" rows preferred over "subtotal" rows. ""
+// when the draft asserts no readable total (no summary row, an ambiguous
+// sign, or an amount-less row): without an assertion there is nothing to
+// pin. Mirror of money-check.js assertedDraftTotal().
+function assertedDraftTotal(draft: string): string {
+  const lines = String(draft ?? "").split(/\r?\n/);
+  let fallback = "";
+  for (const line of lines) {
+    const label = rowLabel(line);
+    if (!/^(?:sub)?totals?\b/i.test(label)) continue;
+    const scan = scanSignedMoney(line);
+    if (scan.ambiguous || !scan.values.length) continue;
+    if (/^totals?\b/i.test(label)) return scan.values[0];
+    if (!fallback) fallback = scan.values[0];
+  }
+  return fallback;
+}
+
 // Mirror of money-check.js computedOwnerRowTotalCents: exact integer-cents sum
 // of line-item rows whose money figures the owner supplied, only when the text
 // carries a total cue and at least two such rows. Pure and reload-independent.
@@ -136,7 +180,7 @@ function computedOwnerRowTotalCents(draft: string, ownerText: string): number | 
   let sum = 0;
   let count = 0;
   for (const line of draft.split(/\r?\n/)) {
-    if (!line.trim() || /^\s*\|[\s:|-]+\|\s*$/.test(line) || /\btotals?\b/i.test(line)) continue;
+    if (!line.trim() || /^\s*\|[\s:|-]+\|\s*$/.test(line) || isSummaryTotalLine(line)) continue;
     const scan = scanSignedMoney(line);
     if (scan.ambiguous) return null;
     if (!scan.values.length) continue;
@@ -170,7 +214,8 @@ function computedOwnerRowTotalCents(draft: string, ownerText: string): number | 
   let oSum = 0;
   let oCount = 0;
   for (const oLine of ownerText.split(/[\n;]+/)) {
-    if (!oLine.trim() || /\btotals?\b/i.test(oLine)) continue;
+    if (!oLine.trim() || isSummaryTotalLine(oLine)) continue;
+    if (!isIdentifiableExpenseLine(oLine)) continue;
     const oScan = scanSignedMoney(oLine);
     if (oScan.ambiguous) return null;
     if (!oScan.values.length) continue;
@@ -227,5 +272,18 @@ export function mentionsInventedAmount(value: string, source: string): boolean {
   // occurrence; an unclear sign or a duplicated row yields no computed total.
   const rowCents = computedOwnerRowTotalCents(value, source);
   if (rowCents) ownerValues.add((rowCents / 100).toFixed(2));
+  // #21241 item 2 (buzzygrok): the asserted-total pin — mirror of the one in
+  // money-check.js checkMoney(). When the draft ASSERTS a summary total that
+  // contradicts the total computed from the owner's identifiable rows, the
+  // asserted figure is not vouched by the owner having typed it somewhere
+  // ("My budget is $1,000.00." over rows summing to $300.00 must not let
+  // "Total: $1,000.00" ride the owner-typed path): drop it from the owner
+  // values so it reads as invented. This function has no paper/brief context
+  // (slot callers pass bare values with no total row and are unaffected).
+  if (rowCents) {
+    const computedTotal = (rowCents / 100).toFixed(2);
+    const asserted = assertedDraftTotal(value);
+    if (asserted && asserted !== computedTotal) ownerValues.delete(asserted);
+  }
   return amounts.some((amount) => !ownerValues.has(amount));
 }

@@ -205,15 +205,70 @@
     return false;
   }
 
+  // #21241 item 2 (buzzygrok): a SUMMARY row is one whose own label declares
+  // the total — after the leading bullets/table pipes are stripped, the label
+  // starts with "total"/"subtotal". An item row that merely mentions "total"
+  // mid-phrase ("- refund deducted from total, -$50.00") is an EXPENSE row:
+  // the old "line contains total" skip silently dropped it and vouched the
+  // refund-less sum instead. Mirrored in src/lib/buzzy/amounts.ts.
+  function rowLabel(line) {
+    return String(line || "").trim().replace(/^[\s|*+\u2022-]+/, "");
+  }
+
+  function isSummaryTotalLine(line) {
+    return /^(?:sub)?totals?\b/i.test(rowLabel(line));
+  }
+
+  // #21241 item 2 (buzzygrok): the prose-only fallback may sum ONLY
+  // IDENTIFIABLE expense rows — bullet/item rows ("- lunch, $100.00"),
+  // recognized CSV rows ("2026-11-03, printer paper, 1240.00"), or a plain
+  // label+amount row ("Purchase $42.15", "refund -$12.50"). Free-form
+  // preamble prose is never an expense row: a sentence (punctuation left
+  // once the money tokens are stripped) or a clause with a copula verb
+  // ("Make a sheet. My budget is $1,000.00.", "remember lunch was
+  // $100.00.") states context — a budget, a restatement — not a row, and
+  // its figure must not ride into the prose-only total.
+  function isIdentifiableExpenseLine(line) {
+    var t = String(line || "").trim();
+    if (!t) return false;
+    var bare = t.replace(moneyRe(), "");
+    if (/[.!?]/.test(bare)) return false;
+    if (/\b(?:am|is|was|were|are|be|been|being)\b/i.test(t)) return false;
+    if (/^[-*+\u2022](?:\s|$)/.test(t)) return true;
+    if (/^\d{4}-\d{2}-\d{2}\s*,/.test(t)) return true;
+    if ((t.match(/,/g) || []).length >= 2) return true;
+    return /^[A-Za-z][A-Za-z0-9 ,'()&/-]*\s+[-\u2212(]?\$?\s?[\d,]+(?:\.\d{1,2})?\s*\)?$/i.test(t);
+  }
+
+  // #21241 item 2 (buzzygrok): the total the DRAFT itself asserts — the first
+  // money figure on a summary row (label starts with "total"/"subtotal" after
+  // the bullet/pipe strip), "total" rows preferred over "subtotal" rows. ""
+  // when the draft asserts no readable total (no summary row, an ambiguous
+  // sign, or an amount-less row): without an assertion there is nothing to
+  // pin. Mirrored in src/lib/buzzy/amounts.ts assertedDraftTotal().
+  function assertedDraftTotal(draft) {
+    var lines = String(draft || "").split(/\r?\n/);
+    var fallback = "";
+    for (var i = 0; i < lines.length; i++) {
+      var label = rowLabel(lines[i]);
+      if (!/^(?:sub)?totals?\b/i.test(label)) continue;
+      var scan = scanSignedMoney(lines[i]);
+      if (scan.ambiguous || !scan.values.length) continue;
+      if (/^totals?\b/i.test(label)) return scan.values[0];
+      if (!fallback) fallback = scan.values[0];
+    }
+    return fallback;
+  }
+
   // Sum in exact integer cents of a sheet's own line-item rows, ONLY for rows
   // whose money figures were all supplied by the owner (never assistant-only
   // figures), read WITH their credit signs (#21120 item 2). Requires a total
   // cue in the draft and at least two rows so single slot values or ordinary
-  // prose never qualify. Returns integer cents, 0 when no computed total
-  // qualifies, or null when a credit sign is unclear: an unclear sign approves
-  // NOTHING instead of guessing a positive sum. Each computed row also spends
-  // a DISTINCT owner-stated occurrence, so one stated $42.15 can never
-  // validate two $42.15 rows summing to $84.30.
+  // prose never qualify. Returns integer cents (0 when no computed total
+  // qualifies, null when a credit sign is unclear — an unclear sign approves
+  // NOTHING instead of guessing a positive sum). Each computed row
+  // also spends a DISTINCT owner-stated occurrence, so one stated $42.15 can
+  // never validate two $42.15 rows summing to $84.30.
   function computedOwnerRowTotalCents(draft, ownerWords) {
     if (!/\btotal\b/i.test(draft)) return 0;
     var owner = scanSignedMoney(ownerWords);
@@ -230,7 +285,11 @@
       var line = lines[l];
       if (!line.trim()) continue;
       if (/^\s*\|[\s:|-]+\|\s*$/.test(line)) continue;
-      if (/\btotals?\b/i.test(line)) continue;
+      // #21241 item 2 (buzzygrok): skip ONLY genuine summary rows — the label
+      // itself declares the total. An item row that merely mentions "total"
+      // mid-phrase ("- refund deducted from total, -$50.00") is an expense
+      // row and keeps its signed amount.
+      if (isSummaryTotalLine(line)) continue;
       var scan = scanSignedMoney(line);
       if (scan.ambiguous) return null;
       if (!scan.values.length) continue;
@@ -273,7 +332,15 @@
     for (var ol = 0; ol < ownerLines.length; ol++) {
       var oLine = ownerLines[ol];
       if (!oLine.trim()) continue;
-      if (/\btotals?\b/i.test(oLine)) continue;
+      // #21241 item 2 (buzzygrok): a summary row is skipped ONLY when its own
+      // label declares the total; an item row that mentions "total"
+      // mid-phrase ("- refund deducted from total, -$50.00") is an expense row.
+      if (isSummaryTotalLine(oLine)) continue;
+      // #21241 item 2 (buzzygrok): sum IDENTIFIABLE expense rows ONLY —
+      // free-form preamble prose ("My budget is $1,000.00.", "remember lunch
+      // was $100.00.") states context, not a row, and its figure must not
+      // ride into the prose-only total.
+      if (!isIdentifiableExpenseLine(oLine)) continue;
       var oScan = scanSignedMoney(oLine);
       if (oScan.ambiguous) return null;
       if (!oScan.values.length) continue;
@@ -410,6 +477,25 @@
     var computedTotal = computedCents ? (computedCents / 100).toFixed(2) : "";
     if (computedTotal && supplied.indexOf(computedTotal) === -1) supplied.push(computedTotal);
     var computedTotalUsed = !!(computedTotal && ownerAmounts.indexOf(computedTotal) === -1 && draftAmounts.indexOf(computedTotal) !== -1);
+    // #21241 item 2 (buzzygrok): the asserted-total pin. When the draft
+    // ASSERTS its own total (a summary row) and the owner's identifiable
+    // rows compute a DIFFERENT total, the asserted figure is not vouched by
+    // the owner having typed it somewhere: "My budget is $1,000.00." plus
+    // rows summing to $300.00 must NOT let "Total: $1,000.00" ride the
+    // owner-typed path. The pin drops the asserted total from the supplied
+    // set so it reads as invented and blocks. A figure the paper or the
+    // confirmed brief supplies is an independent vouch and stays. Mirrored
+    // in src/lib/buzzy/amounts.ts mentionsInventedAmount().
+    var assertedTotal = computedTotal ? assertedDraftTotal(draft) : "";
+    if (
+      assertedTotal &&
+      assertedTotal !== computedTotal &&
+      assertedTotal !== paperAmount &&
+      briefInfo.amounts.indexOf(assertedTotal) === -1
+    ) {
+      var pinIdx = supplied.indexOf(assertedTotal);
+      if (pinIdx !== -1) supplied.splice(pinIdx, 1);
+    }
     var invented = [];
     for (var i = 0; i < draftAmounts.length; i++) {
       if (supplied.indexOf(draftAmounts[i]) === -1) invented.push(draftAmounts[i]);

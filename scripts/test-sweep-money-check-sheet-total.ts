@@ -663,5 +663,71 @@ for (const wrong of ["Total: $2,500.50", "Total: $2,499.99"]) {
   }
 }
 
+// ── 14. #21241 item 2 (buzzygrok): the prose-only owner fallback must NOT
+// silently skip a refund line because its label mentions "total", and must
+// NOT count preamble budget/restatement amounts as expenses. The prose-only
+// total is computed ONLY from identifiable expense rows (bullet/item rows or
+// recognized CSV rows); genuine summary rows (label starts with
+// total/subtotal) are the only skipped rows. Signed refund rows keep their
+// sign. All three layers must agree: page money-check.js, server checkMoney
+// (VM-runs the same file) and mentionsInventedAmount (amounts.ts mirror).
+{
+  // CASE 1: the refund row's label mentions "total" mid-phrase — it is an
+  // expense row, not a summary row, and its -$50.00 sign must survive.
+  {
+    const owner = "- item A, $100.00\n- item B, $200.00\n- refund deducted from total, -$50.00";
+    const cRight = pageCheck(owner, "Total: $250.00");
+    check("14 case1 page: signed refund row counts; Total: $250.00 passes", cRight?.blocksApproval === false, JSON.stringify(cRight?.items));
+    check("14 case1 server checkMoney: Total: $250.00 agrees FALSE", checkMoney({ draft: "Total: $250.00", facts: [], brief: [], kind: "", ownerWords: owner }).blocksApproval === false);
+    check("14 case1 server mentionsInventedAmount: Total: $250.00 agrees FALSE", mentionsInventedAmount("Total: $250.00", owner) === false);
+    const cWrong = pageCheck(owner, "Total: $300.00");
+    check("14 case1 page: Total: $300.00 (refund skipped) blocks", cWrong?.blocksApproval === true, JSON.stringify(cWrong?.items));
+    check("14 case1 server checkMoney: Total: $300.00 agrees TRUE", checkMoney({ draft: "Total: $300.00", facts: [], brief: [], kind: "", ownerWords: owner }).blocksApproval === true);
+    check("14 case1 server mentionsInventedAmount: Total: $300.00 agrees TRUE", mentionsInventedAmount("Total: $300.00", owner) === true);
+  }
+
+  // CASE 2: a preamble budget sentence is NOT an expense row. Only the two
+  // bullet rows ($300.00) may vouch a prose-only total.
+  {
+    const owner = "Make a sheet. My budget is $1,000.00.\n- lunch, $100.00\n- parking, $200.00";
+    const cRight = pageCheck(owner, "Total: $300.00");
+    check("14 case2 page: preamble budget not counted; Total: $300.00 passes", cRight?.blocksApproval === false, JSON.stringify(cRight?.items));
+    check("14 case2 server checkMoney: Total: $300.00 agrees FALSE", checkMoney({ draft: "Total: $300.00", facts: [], brief: [], kind: "", ownerWords: owner }).blocksApproval === false);
+    check("14 case2 server mentionsInventedAmount: Total: $300.00 agrees FALSE", mentionsInventedAmount("Total: $300.00", owner) === false);
+    // The budget figure $1,000.00 IS owner-typed, but the draft asserts it AS
+    // the sheet total while the owner's own identifiable rows sum to $300.00:
+    // the asserted-total pin un-voices it, so it blocks like any invented
+    // figure. Both wrong totals must block in all three layers.
+    for (const wrong of ["Total: $1,300.00", "Total: $1,000.00"]) {
+      check(`14 case2 page: ${wrong} (budget counted as expense) blocks`, pageCheck(owner, wrong)?.blocksApproval === true);
+      check(`14 case2 server checkMoney: ${wrong} agrees TRUE`, checkMoney({ draft: wrong, facts: [], brief: [], kind: "", ownerWords: owner }).blocksApproval === true);
+      check(`14 case2 server mentionsInventedAmount: ${wrong} agrees TRUE`, mentionsInventedAmount(wrong, owner) === true);
+    }
+  }
+
+  // CASE 3: a preamble restatement ("remember lunch was $100.00.") is NOT an
+  // expense row and must not double-count the bullet row.
+  {
+    const owner = "Make a sheet, and remember lunch was $100.00.\n- lunch, $100.00\n- parking, $200.00";
+    const cRight = pageCheck(owner, "Total: $300.00");
+    check("14 case3 page: preamble restatement not counted; Total: $300.00 passes", cRight?.blocksApproval === false, JSON.stringify(cRight?.items));
+    check("14 case3 server checkMoney: Total: $300.00 agrees FALSE", checkMoney({ draft: "Total: $300.00", facts: [], brief: [], kind: "", ownerWords: owner }).blocksApproval === false);
+    check("14 case3 server mentionsInventedAmount: Total: $300.00 agrees FALSE", mentionsInventedAmount("Total: $300.00", owner) === false);
+    check("14 case3 page: Total: $400.00 (restatement double-counted) blocks", pageCheck(owner, "Total: $400.00")?.blocksApproval === true);
+    check("14 case3 server checkMoney: Total: $400.00 agrees TRUE", checkMoney({ draft: "Total: $400.00", facts: [], brief: [], kind: "", ownerWords: owner }).blocksApproval === true);
+    check("14 case3 server mentionsInventedAmount: Total: $400.00 agrees TRUE", mentionsInventedAmount("Total: $400.00", owner) === true);
+  }
+
+  // The round-3 ambiguity guard still holds: an UNSIGNED ambiguous refund row
+  // ("- refund, $50.00") is not a signed expense row, so the fallback computes
+  // NOTHING and Total: $350.00 still blocks in all three layers.
+  {
+    const owner = "- item A, $100.00\n- item B, $200.00\n- refund, $50.00";
+    check("14 guard page: unsigned ambiguous refund still blocks Total: $350.00", pageCheck(owner, "Total: $350.00")?.blocksApproval === true);
+    check("14 guard server checkMoney: unsigned ambiguous refund agrees TRUE", checkMoney({ draft: "Total: $350.00", facts: [], brief: [], kind: "", ownerWords: owner }).blocksApproval === true);
+    check("14 guard server mentionsInventedAmount: unsigned ambiguous refund agrees TRUE", mentionsInventedAmount("Total: $350.00", owner) === true);
+  }
+}
+
 console.log(failures ? `\nFAIL: ${failures} check(s) failed` : "\nall money-check sheet-total sweep checks passed");
 if (failures) process.exit(1);
