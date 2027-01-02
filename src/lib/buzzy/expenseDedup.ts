@@ -98,6 +98,83 @@ const ID_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 // the old \d{1,3}(?:,\d{3})* dropped uncomma'd >=1000 rows from the sum.
 const AMOUNT_SHAPE = /^\$?\s*-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/;
 
+// ── #21141 H-44: invoices carried INLINE on one line ────────────────────────
+// The E2E message puts ALL FIVE invoices after the ask on the SAME physical
+// line ("... repeated. inv K-104 - printer ink - $46.25 inv K-105 - ...").
+// The per-line parser reads one row per physical line, so such a line parsed
+// to nothing and went to `unparsed` — the dedup guard bailed on the unread
+// line and the model's wrong total stood. This splits such a line into the
+// prose before the first invoice and the invoice segments after it. Every
+// segment must still parse as a row (id + amount); if any fails, the caller
+// keeps the fail-safe (the whole line goes to `unparsed`, the reply is never
+// rewritten). A segment starts where an `inv`/`invoice`/… keyword is followed
+// by an id token, or where an id token sits right after an amount token. A
+// bare single-row line ("K-104 printer ink $46.25") never activates this —
+// the per-line parser keeps owning it, byte-for-byte.
+
+const ROW_KEYWORD = /^(?:inv|invoice|bill|no\.?|num\.?|number|#|ref\.?)$/i;
+
+function isIdToken(token: string): boolean {
+  return ID_SHAPE.test(token) && /\d/.test(token);
+}
+
+export interface InlineInvoiceSplit {
+  /** Everything before the first invoice segment — the ask lives here. */
+  prose: string;
+  /** Each invoice segment, keyword stripped, ready for the row parser. */
+  segments: string[];
+}
+
+/**
+ * Split one line that carries its invoices inline into prose + segments.
+ * Returns null when the line is not an inline-invoice line (a bare single-row
+ * line, prose, a table row) — the caller then uses the per-line parser
+ * unchanged. Activation needs a keyword-led segment (the per-line parser never
+ * read those) or at least two segments: a lone id-after-amount pair in prose
+ * ("paid $5 K-104 and $6 K-105") stays with the per-line parser and keeps
+ * failing safe to `unparsed`.
+ */
+export function splitInlineInvoiceRows(line: string): InlineInvoiceSplit | null {
+  const tokens = String(line ?? "").split(/\s+/).filter(Boolean);
+  if (tokens.length < 4) return null;
+  const starts: number[] = [];
+  let keywordLed = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i]!;
+    const next = tokens[i + 1];
+    const bare = t.replace(/[.,;:]+$/g, "");
+    const afterKeyword = ROW_KEYWORD.test(bare) && next !== undefined && isIdToken(next);
+    const afterAmount = i > 0 && isIdToken(t) && AMOUNT_SHAPE.test(tokens[i - 1]!.replace(/[|;]+$/g, ""));
+    if (afterKeyword) keywordLed++;
+    if (afterKeyword || afterAmount) starts.push(i);
+  }
+  if (starts.length < 2 && keywordLed === 0) return null;
+  const prose = tokens.slice(0, starts[0]!).join(" ");
+  const segments: string[] = [];
+  for (let s = 0; s < starts.length; s++) {
+    const from = starts[s]!;
+    const to = s + 1 < starts.length ? starts[s + 1]! : tokens.length;
+    let seg = tokens.slice(from, to);
+    if (ROW_KEYWORD.test(seg[0]!.replace(/[.,;:]+$/g, ""))) seg = seg.slice(1);
+    if (seg.length === 0) return null;
+    segments.push(seg.join(" "));
+  }
+  return { prose, segments };
+}
+
+/** Parse one row's tokens (`<id> <desc…> <$amount>`); null when unreadable. */
+function parseRowTokens(tokens: string[]): InvoiceRow | null {
+  const amountToken = tokens[tokens.length - 1]!.replace(/[|;]+$/g, "").trim();
+  const idToken = tokens[0]!;
+  if (!ID_SHAPE.test(idToken) || !/\d/.test(idToken) || tokens.length < 2 || !AMOUNT_SHAPE.test(amountToken)) return null;
+  const cents = parseAmountToCents(amountToken);
+  if (cents === null) return null;
+  // Pure separator tokens ("-" between id and amount in the inline shape) are
+  // not part of a description.
+  const desc = tokens.slice(1, -1).filter((t) => !/^[-–—:.*•]+$/.test(t)).join(" ");
+  return { idRaw: idToken, idKey: idToken.trim().toLowerCase(), desc, cents };
+}
+
 /**
  * Parse the owner's invoice lines and also report lines that LOOK like an
  * invoice row (carry an id token with a digit or a $ amount) but could not be
@@ -134,6 +211,22 @@ export function parseInvoiceRowsChecked(message: string): { rows: InvoiceRow[]; 
       } else {
         unparsed.push(rawLine.trim());
       }
+      continue;
+    }
+
+    // #21141 H-44: invoices carried INLINE on one line — split into segments
+    // and parse each; the prose never reads as a row. Any unreadable segment
+    // fails the WHOLE line safe to `unparsed` (the reply is never rewritten).
+    const inline = splitInlineInvoiceRows(stripped);
+    if (inline) {
+      let allParsed = true;
+      for (const seg of inline.segments) {
+        const row = parseRowTokens(seg.split(/\s+/));
+        if (!row) { allParsed = false; break; }
+        rows.push(row);
+      }
+      if (allParsed) continue;
+      unparsed.push(rawLine.trim());
       continue;
     }
 
@@ -211,6 +304,16 @@ export function asksToCountRepeatedOnce(message: string): boolean {
   // invoice rows are skipped so row text can never be read as the ask.
   const instructionLines: string[] = [];
   for (const line of text.split(/\r?\n/)) {
+    // #21141 H-44: a line that carries its invoices INLINE (prose + segments)
+    // is a row line AND an ask line: the segments never read as the ask, the
+    // prose does. Without this, teaching the parser the inline shape would
+    // hide the ask from the predicate below (the row line gets skipped, ask
+    // and all) and the conditional ask would never fire.
+    const inline = splitInlineInvoiceRows(line);
+    if (inline) {
+      if (inline.prose.trim()) instructionLines.push(inline.prose);
+      continue;
+    }
     if (parseInvoiceRowsChecked(line).rows.length > 0) continue;
     instructionLines.push(line);
   }
@@ -240,6 +343,19 @@ export function asksToCountRepeatedOnce(message: string): boolean {
     const head = trimmed.replace(POLITE_PREFIX, "").replace(/^[ \t]*please[ \t]+/i, "");
     if (!/^count\b/i.test(head)) continue;
     if (REPEAT_CUE.test(trimmed) && ONCE_CUE.test(trimmed)) return true;
+  }
+  // #21141 H-44: the rule stated as a CONDITION — "if the exact same invoice
+  // shows up twice only count it once" — is not an imperative, so the `^count`
+  // head above never sees it. Sentence-bounded (split on [.!?;] and newlines
+  // ONLY, never on commas or "and"): the condition and its count-once
+  // instruction must sit in the SAME sentence. Questions about behaviour
+  // ("Is it better to count…?"), gerunds, declines and past descriptions never
+  // open a sentence with if/when/whenever/in case, so the pinned negatives
+  // above stay false.
+  const CONDITIONAL_ONCE =
+    /^\s*(?:if|when|whenever|in\s+case)\b[^.!?]*?\b(?:same\s+invoices?|repeat\w*|duplicat\w*|twice|appears?\s+twice|shows?\s+up\s+twice)\b[^.!?]*?\b(?:count|include|keep|treat|total)\w*[^.!?]*?\bonce\b/i;
+  for (const sent of instructionText.split(/[.!?;\n]+/)) {
+    if (CONDITIONAL_ONCE.test(sent.trim())) return true;
   }
   return false;
 }
