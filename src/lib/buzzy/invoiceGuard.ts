@@ -991,6 +991,48 @@ function lastCueIndex(turn: string, cue: RegExp): number | null {
   return last;
 }
 
+/**
+ * #21299 item 3 (PR #1035 round 5): an UNMODELED monetary adjustment — a
+ * credit, discount, coupon, gift card, voucher, rebate, refund, write-off,
+ * allowance, or a `deduct`/`deduction` that is NOT a deposit — is something
+ * the deterministic builder cannot account for. The round-4 head wrongly
+ * resolved "The total is $1,200, not $1,500; please deduct the $300 credit."
+ * to a confident `Amount due: $1,200` that silently dropped the $300 credit
+ * (the pre-round-4 head correctly returned NO draft). `credit card` is a
+ * payment METHOD, not an adjustment, and `deduct ... deposit` is the modeled
+ * deposit path — both are excluded. When such an adjustment is stated
+ * alongside invoice amounts, `resolveInvoiceAmount` returns "ambiguous" so
+ * `invoiceFollowupFacts` yields NO deterministic draft and the ordinary
+ * reply / clean ask / correct model invoice stands.
+ */
+const INVOICE_UNMODELED_ADJUSTMENT_RE =
+  /\b(?:credits?(?!\s+cards?)|discounts?|coupons?|gift\s+cards?|vouchers?|rebates?|refunds?|write[\s-]?offs?|allowances?)\b|\b(?:deduct|deducts|deducted|deduction)(?![^.;]{0,30}\bdeposits?\b)\b/i;
+
+/** Clause (sentence/`;`-delimited segment) bounds around `idx`. */
+function clauseBounds(turn: string, idx: number): [number, number] {
+  let start = 0;
+  for (let i = 0; i < idx && i < turn.length; i++) {
+    if (".!?;\n".includes(turn[i])) start = i + 1;
+  }
+  let end = turn.length;
+  for (let i = idx; i < turn.length; i++) {
+    if (".!?;\n".includes(turn[i])) {
+      end = i;
+      break;
+    }
+  }
+  return [start, end];
+}
+
+/** Is a TOTAL cue stated in the SAME clause as this token? A figure whose
+ *  nearest `total` cue lives in a DIFFERENT clause ("The parts cost $400.
+ *  Correction, the total is $1,500.") is a stray figure, not a stated total
+ *  (#21299 item 3 accounting guard). */
+function isTotalStatedInClause(turn: string, token: InvoiceAmountToken): boolean {
+  const [s, e] = clauseBounds(turn, token.start);
+  return INVOICE_TOTAL_CUE_RE.test(turn.slice(s, e));
+}
+
 /** The resolved amount the owner SETTLED on — or "ambiguous" when several
  *  amounts carry no clear resolution (the caller then builds NO draft: it
  *  never guesses, the ordinary reply or a clean ask stands), or null when the
@@ -998,134 +1040,200 @@ function lastCueIndex(turn: string, cue: RegExp): number | null {
  *  superseded figure; a deposit against a total resolves to the BALANCE due,
  *  never to the deposit itself.
  *  #21264 item 3 (PR #1035 round 3): only a deposit the owner says was
- *  actually PAID is deducted — an unpaid or requested deposit leaves the full
- *  total due; a correction may target the DEPOSIT ("Correction, the deposit
- *  was $300" resolves paid=$300 against the stated total); and "A rather
- *  than B" / "A, not B" settles on A, the figure BEFORE the comparison cue.
- *  #21289 item 3 (PR #1035 round 4): once a cue settles the TOTAL, an
- *  already-PAID deposit is deducted wherever it sits in the turn — including
- *  a FOLLOWING `;` clause ("The total is $1,500 rather than $1,200; they
- *  paid a $200 deposit" → $1,300 due) — and a TOTAL-targeted correction
- *  ("Correction, the total is $1,500" after a paid $200 deposit) keeps the
- *  paid deposit deducting ($1,300), while a DEPOSIT-targeted correction
- *  still resolves against the stated total ($900). */
+ *  actually PAID is deducted; a correction may target the DEPOSIT; "A rather
+ *  than B" / "A, not B" settles on A.
+ *  #21289 item 3 (PR #1035 round 4): a cue-settled TOTAL still deducts an
+ *  already-PAID deposit stated anywhere in the turn (any clause).
+ *  #21299 item 3 (PR #1035 round 5): (a) an unmodeled credit/discount/...
+ *  adjustment → "ambiguous" (no draft); (b) corrections are applied IN TEXT
+ *  ORDER, each target-aware — a `deposit` + payment verb ("they paid a $300
+ *  deposit") targets the DEPOSIT and sets it PAID, an amount-only deposit
+ *  correction ("the deposit was $300") targets the DEPOSIT and INHERITS the
+ *  existing paid flag, `the total`/untargeted ("it was $1,500") targets the
+ *  TOTAL; (c) MULTIPLE paid deposits SUM; (d) an amount-only correction never
+ *  converts an UNPAID deposit to paid; (e) an accounting guard returns
+ *  "ambiguous" when a stated dollar figure cannot be explained as a total, a
+ *  rejected alternate, a deposit amount, or a corrected-old amount. */
 type InvoiceAmountResolution =
   | { amount: string; deposit?: { total: string; paid: string; balance: string } }
   | "ambiguous"
   | null;
 
+interface CorrectionPlan {
+  cueIdx: number;
+  figure: InvoiceAmountToken;
+  target: "deposit" | "total";
+  explicitPaid: boolean;
+}
+
 function resolveInvoiceAmount(turn: string): InvoiceAmountResolution {
   const tokens = scanInvoiceAmountTokens(turn);
   if (tokens.length === 0) return null;
+  // #21299 item 3: an unmodeled credit/discount/... adjustment is never guessed.
+  if (INVOICE_UNMODELED_ADJUSTMENT_RE.test(turn)) return "ambiguous";
   if (tokens.length === 1) return { amount: cleanInvoiceAmount(tokens[0].raw) };
 
-  // #21289 item 3: the total a cue SETTLES on. A comparison cue settles the
-  // figure BEFORE it; a total-targeted (or untargeted) correction supersedes
-  // with the figure AFTER it. Neither branch returns on its own any more —
-  // the settled total still deducts an already-PAID deposit stated anywhere
-  // in the turn (any clause), which the round-3 early returns skipped.
-  let settledTotal: InvoiceAmountToken | null = null;
+  // ── correction cues, in text order, each claiming the figure after it ──
+  const correctionCues: number[] = [];
+  {
+    const re = new RegExp(INVOICE_CORRECTION_CUE_RE.source, "gi");
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(turn)) !== null) correctionCues.push(m.index);
+  }
+  const correctionPlans: CorrectionPlan[] = [];
+  const correctionFigures = new Set<InvoiceAmountToken>();
+  for (const cueIdx of correctionCues) {
+    const figure = tokens.find((t) => t.start >= cueIdx);
+    if (!figure) return "ambiguous"; // a correction with no figure: do not guess
+    correctionFigures.add(figure);
+    const [cs, ce] = clauseBounds(turn, figure.start);
+    const between = turn.slice(cueIdx, figure.start);
+    const clauseTail = turn.slice(figure.end, ce);
+    const window = `${between} ${clauseTail}`;
+    const dd = nearestCueDistance(turn, figure, INVOICE_DEPOSIT_CUE_RE);
+    const td = nearestCueDistance(turn, figure, INVOICE_TOTAL_CUE_RE);
+    const target: "deposit" | "total" =
+      INVOICE_DEPOSIT_CUE_RE.test(window) && dd < td ? "deposit" : "total";
+    correctionPlans.push({
+      cueIdx,
+      figure,
+      target,
+      explicitPaid: target === "deposit" && invoiceDepositWasPaid(turn, figure),
+    });
+  }
 
-  // #21264 item 3: the comparison cue settles on the figure BEFORE it —
-  // "$1,500 rather than $1,200" and "$1,200, not $1,500" bill the figure
-  // before the cue. A figure on BOTH sides is required; an unresolved pile
-  // ("$300 or maybe $400, not sure.") falls through and stays ambiguous.
+  // ── comparison cue: settles the figure BEFORE it, rejects the rest ──
+  // #21299 item 3: an ALREADY-PAID deposit-classified figure after the cue is
+  // the deposit, not a rejected alternate, and must stay deductible ("...
+  // rather than $1,200; they paid a $200 deposit" — the $200 sits in a
+  // FOLLOWING clause and may even sit closer to the `deposit` cue than to
+  // `total`); every other figure after the cue is a rejected alternate
+  // (#21289 item 3 keeps the cross-clause paid deposit deducting).
+  let totalTok: InvoiceAmountToken | null = null;
+  let totalSettledByCue = false;
+  const rejected = new Set<InvoiceAmountToken>();
+  const isDepositClassified = (t: InvoiceAmountToken): boolean =>
+    nearestCueDistance(turn, t, INVOICE_DEPOSIT_CUE_RE) <
+    nearestCueDistance(turn, t, INVOICE_TOTAL_CUE_RE);
   const cmpIdx = lastCueIndex(turn, INVOICE_COMPARISON_CUE_RE);
   if (cmpIdx !== null) {
-    const before = tokens.filter((t) => t.end <= cmpIdx);
-    const after = tokens.find((t) => t.start >= cmpIdx);
-    if (before.length && after) {
-      settledTotal = before[before.length - 1];
+    const before = tokens.filter((t) => t.end <= cmpIdx && !correctionFigures.has(t));
+    const after = tokens.filter(
+      (t) =>
+        t.start >= cmpIdx &&
+        !correctionFigures.has(t) &&
+        !(isDepositClassified(t) && invoiceDepositWasPaid(turn, t)),
+    );
+    const beforeSettle = before.filter((t) => !isDepositClassified(t));
+    if ((beforeSettle.length || before.length) && after.length) {
+      totalTok = (beforeSettle.length ? beforeSettle : before)[
+        (beforeSettle.length ? beforeSettle : before).length - 1
+      ];
+      totalSettledByCue = true;
+      for (const t of after) rejected.add(t);
     }
   }
 
-  // A correction supersedes: the first figure stated after the last
-  // correction cue is the settled one ("$1,200, correction, it was $1,500").
-  const cueIdx = lastCueIndex(turn, INVOICE_CORRECTION_CUE_RE);
-  if (cueIdx !== null) {
-    const after = tokens.find((t) => t.start >= cueIdx);
-    if (!after) return "ambiguous";
-    // #21264 item 3: the correction may target the DEPOSIT ("Correction, the
-    // deposit was $300") — then the corrected figure is the PAID deposit and
-    // the balance resolves against the stated total, never the deposit alone.
-    const between = turn.slice(cueIdx, after.start);
-    const afterIsDeposit =
-      INVOICE_DEPOSIT_CUE_RE.test(between) &&
-      nearestCueDistance(turn, after, INVOICE_DEPOSIT_CUE_RE) <
-        nearestCueDistance(turn, after, INVOICE_TOTAL_CUE_RE);
-    if (afterIsDeposit) {
-      const paidC = parseAmountToCents(cleanInvoiceAmount(after.raw));
-      const totalTok = tokens.find(
-        (t) =>
-          t !== after &&
-          nearestCueDistance(turn, t, INVOICE_TOTAL_CUE_RE) <
-            nearestCueDistance(turn, t, INVOICE_DEPOSIT_CUE_RE),
-      );
-      const totalC = totalTok ? parseAmountToCents(cleanInvoiceAmount(totalTok.raw)) : null;
-      if (paidC !== null && totalC !== null && totalC > paidC) {
-        const balanceC = totalC - paidC;
-        return {
-          amount: formatCents(balanceC),
-          deposit: { total: formatCents(totalC), paid: formatCents(paidC), balance: formatCents(balanceC) },
-        };
-      }
-      // A deposit correction with no resolvable total: do not guess.
-      return "ambiguous";
-    }
-    // #21289 item 3: TARGET-AWARE correction — an explicit `total` target
-    // ("Correction, the total is $1,500") or NO explicit target ("it was
-    // $1,500") settles the TOTAL; the corrected figure then still deducts
-    // any already-PAID deposit stated elsewhere in the turn.
-    settledTotal = after;
-  }
+  // ── base tokens (neither a correction figure nor a rejected alternate) ──
+  const baseTokens = tokens.filter((t) => !correctionFigures.has(t) && !rejected.has(t));
+  const baseDeposits = baseTokens.filter(
+    (t) =>
+      nearestCueDistance(turn, t, INVOICE_DEPOSIT_CUE_RE) <
+      nearestCueDistance(turn, t, INVOICE_TOTAL_CUE_RE),
+  );
+  const baseTotalStated = baseTokens.filter((t) => isTotalStatedInClause(turn, t));
 
-  // No cue settled a total: the nearest-cue deposit/total classification is
-  // the only resolution — exactly one deposit AND one total, or nothing.
-  if (!settledTotal) {
-    const deposits: InvoiceAmountToken[] = [];
-    const totals: InvoiceAmountToken[] = [];
-    for (const t of tokens) {
-      const dd = nearestCueDistance(turn, t, INVOICE_DEPOSIT_CUE_RE);
-      const td = nearestCueDistance(turn, t, INVOICE_TOTAL_CUE_RE);
-      if (dd < td) deposits.push(t);
-      else if (td < dd) totals.push(t);
-    }
-    if (deposits.length === 1 && totals.length === 1 && deposits[0] !== totals[0]) {
-      settledTotal = totals[0];
+  // ── apply corrections IN ORDER: deposit corrections set the deposit, total
+  //    corrections supersede the running total (#21299 item 3) ──
+  let depositTok: InvoiceAmountToken | null = null;
+  let depositPaidExplicit = false;
+  let priorTotal = totalTok;
+  for (const plan of correctionPlans) {
+    if (plan.target === "deposit") {
+      depositTok = plan.figure;
+      if (plan.explicitPaid) depositPaidExplicit = true;
     } else {
-      // Several amounts, no cue, no resolvable deposit pair — do not guess.
-      return "ambiguous";
+      if (priorTotal) rejected.add(priorTotal); // superseded old total
+      totalTok = plan.figure;
+      totalSettledByCue = true;
+      priorTotal = plan.figure;
     }
   }
 
-  // #21289 item 3 (PR #1035 round 4): deduct the deposit the owner says was
-  // actually PAID — searched across the WHOLE turn, because the paid-deposit
-  // statement may sit in a clause AFTER the total ("... rather than $1,200;
-  // they paid a $200 deposit") or in an earlier one. The PAID check runs on
-  // the clause carrying the DEPOSIT MENTION itself, so a future phrasing
-  // ("They will pay a $200 deposit") never deducts while "they paid a $200
-  // deposit" always does. A deposit that is not stated paid leaves the full
-  // settled total due (#21264 item 3, preserved).
+  // ── settle the total when no cue did: exactly one clause-stated total ──
+  if (!totalTok) {
+    if (baseTotalStated.length !== 1) return "ambiguous";
+    totalTok = baseTotalStated[0];
+  }
+
+  // ── resolve the deposit: a correction replaces it; otherwise the PAID base
+  //    deposits SUM (distinct amounts) (#21299 item 3) ──
+  let depositPaidCents: number | null = null;
+  if (depositTok) {
+    const inheritedPaid = baseDeposits.some((t) => invoiceDepositWasPaid(turn, t));
+    const depositPaid = depositPaidExplicit || inheritedPaid;
+    const paidC = parseAmountToCents(cleanInvoiceAmount(depositTok.raw));
+    if (depositPaid && paidC !== null) depositPaidCents = paidC;
+  } else if (baseDeposits.length) {
+    const paidCents = new Set<number>();
+    let anyPaid = false;
+    for (const t of baseDeposits) {
+      if (!invoiceDepositWasPaid(turn, t)) continue;
+      anyPaid = true;
+      const c = parseAmountToCents(cleanInvoiceAmount(t.raw));
+      if (c !== null) paidCents.add(c);
+    }
+    if (anyPaid) {
+      let sum = 0;
+      for (const c of paidCents) sum += c;
+      depositPaidCents = sum;
+    }
+  }
+
+  const totalC = parseAmountToCents(cleanInvoiceAmount(totalTok.raw));
+  if (totalC === null) return "ambiguous";
+
+  // ── accounting guard (#21299 item 3): every stated dollar figure must be
+  //    explained as a total, a rejected alternate, a deposit amount, or a
+  //    corrected-old amount — an unexplained stray figure means NO draft ──
+  const explained = new Set<InvoiceAmountToken>();
+  explained.add(totalTok);
+  for (const t of rejected) explained.add(t);
+  for (const t of correctionFigures) explained.add(t);
+  for (const t of baseDeposits) explained.add(t);
+  if (totalSettledByCue) for (const t of baseTotalStated) explained.add(t); // superseded
+  // a bare/total correction also supersedes an unclassified figure stated in
+  // the SAME clause just before its cue ("It was $1,200, correction, ...")
+  for (const plan of correctionPlans) {
+    if (plan.target !== "total") continue;
+    const [cs] = clauseBounds(turn, plan.cueIdx);
+    for (const t of tokens) {
+      if (t.start >= cs && t.start < plan.cueIdx && !explained.has(t)) {
+        if (!isTotalStatedInClause(turn, t) && !baseDeposits.includes(t)) explained.add(t);
+      }
+    }
+  }
   for (const t of tokens) {
-    if (t === settledTotal) continue;
-    const dd = nearestCueDistance(turn, t, INVOICE_DEPOSIT_CUE_RE);
-    const td = nearestCueDistance(turn, t, INVOICE_TOTAL_CUE_RE);
-    if (dd >= td) continue; // not deposit-classified
-    if (!invoiceDepositWasPaid(turn, t)) continue; // not stated paid
-    const totalC = parseAmountToCents(cleanInvoiceAmount(settledTotal.raw));
-    const paidC = parseAmountToCents(cleanInvoiceAmount(t.raw));
-    if (totalC !== null && paidC !== null && totalC > paidC) {
-      const balanceC = totalC - paidC;
+    if (!explained.has(t)) return "ambiguous"; // a stray, unexplained figure
+  }
+
+  // ── resolve the balance ──
+  if (depositPaidCents !== null) {
+    if (totalC > depositPaidCents) {
+      const balanceC = totalC - depositPaidCents;
       return {
         amount: formatCents(balanceC),
-        deposit: { total: formatCents(totalC), paid: formatCents(paidC), balance: formatCents(balanceC) },
+        deposit: {
+          total: formatCents(totalC),
+          paid: formatCents(depositPaidCents),
+          balance: formatCents(balanceC),
+        },
       };
     }
-    // A "paid" deposit that is not smaller than the total: do not guess.
+    // A paid deposit that is not smaller than the total: do not guess.
     return "ambiguous";
   }
-
-  return { amount: cleanInvoiceAmount(settledTotal.raw) };
+  return { amount: cleanInvoiceAmount(totalTok.raw) };
 }
 
 /** The client as a copula/label ("The client is Acme Corp", "client: Acme Corp").

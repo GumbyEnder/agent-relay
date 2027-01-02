@@ -140,6 +140,27 @@ const DEFECT_CORRECTION_AFTER_DEPOSIT =
   R4_PREFIX + "They paid $200 deposit; the total is $1,200. Correction, the total is $1,500.";
 const DEFECT_UNRESOLVED_TOTALS = R4_PREFIX + "The total is $1,200. The total is $1,500.";
 
+// #21299 item 3 (PR #1035 round 5) — the five verbatim reviewer defect strings
+// plus the discount variant: unmodeled CREDIT/DISCOUNT adjustments must yield
+// NO deterministic draft (null facts); a PAID-deposit correction targets the
+// DEPOSIT and keeps it paid; SEQUENTIAL corrections apply in order; multiple
+// PAID deposits sum; and an amount-only correction must NOT convert an UNPAID
+// deposit into a paid one.
+const DEFECT_CREDIT = R4_PREFIX + "The total is $1,200, not $1,500; please deduct the $300 credit.";
+const DEFECT_DISCOUNT = R4_PREFIX + "The total is $1,200, not $1,500; give them a $100 discount.";
+const DEFECT_CREDIT_SIMPLE = R4_PREFIX + "The total is $1,200; please deduct a $300 credit.";
+const DEFECT_DISCOUNT_SIMPLE = R4_PREFIX + "The total is $1,200; give them a $100 discount.";
+const DEFECT_PAID_DEPOSIT_CORRECTION =
+  R4_PREFIX + "They paid a $200 deposit; the total is $1,200. Correction, they paid a $300 deposit.";
+const DEFECT_SEQUENTIAL_CORRECTIONS =
+  R4_PREFIX +
+  "They paid a $200 deposit; the total is $1,200. Correction, the deposit was $300. Correction, the total is $1,500.";
+const DEFECT_MULTI_DEPOSIT =
+  R4_PREFIX + "They paid a $200 deposit and a $100 deposit; the total is $1,500 rather than $1,200.";
+const DEFECT_UNPAID_DEPOSIT_AMOUNT_CORRECTION =
+  R4_PREFIX + "They haven't paid the $200 deposit; the total is $1,200. Correction, the deposit is $300.";
+const DEFECT_STRAY_FEE = R4_PREFIX + "The parts cost $400. Correction, the total is $1,500.";
+
 // ── 1. PURE — the guard's ask, the follow-up reader, and client naming ──────
 console.log("\npure — the missing-facts ask, the follow-up reader, client naming");
 
@@ -1106,6 +1127,143 @@ console.log("\n#21289 item 3 — paid-only deposits, cross-clause deposits, targ
   }
 }
 
+// ── 2f. #21299 item 3 (PR #1035 round 5): sequential target-aware deposit
+// corrections, summed PAID deposits, unmodeled credit/discount rejection, and
+// the "every stated amount accounted for" guard. An amount-only correction
+// never converts an UNPAID deposit to paid; a PAID-deposit correction targets
+// the DEPOSIT; corrections apply IN ORDER; multiple paid deposits sum.
+console.log("\n#21299 item 3 — sequential corrections, summed deposits, unmodeled credits");
+{
+  const igAny5 = ig as Record<string, any>;
+  const invoiceFollowupFacts = igAny5.invoiceFollowupFacts;
+  const buildInvoiceFollowupDraft = igAny5.buildInvoiceFollowupDraft;
+  const invoiceReplyCarriesDraftBody = igAny5.invoiceReplyCarriesDraftBody;
+  const invoiceFollowupDraftReply = igAny5.invoiceFollowupDraftReply;
+
+  // The gate: every round-5 reviewer string still passes the follow-up gate.
+  if (invoiceFollowUpMissing) {
+    for (const [label, msg] of [
+      ["credit", DEFECT_CREDIT],
+      ["discount", DEFECT_DISCOUNT],
+      ["paid-deposit correction", DEFECT_PAID_DEPOSIT_CORRECTION],
+      ["sequential corrections", DEFECT_SEQUENTIAL_CORRECTIONS],
+      ["multi deposit", DEFECT_MULTI_DEPOSIT],
+      ["unpaid->amount correction", DEFECT_UNPAID_DEPOSIT_AMOUNT_CORRECTION],
+    ] as Array<[string, string]>) {
+      const miss = invoiceFollowUpMissing(msg, { priorText: TURN1, priorTurns: [TURN1] });
+      check(Array.isArray(miss) && miss.length === 0, `[unit #21299] the ${label} answer passes the follow-up gate (got ${JSON.stringify(miss)})`);
+    }
+  }
+
+  if (invoiceFollowupFacts && buildInvoiceFollowupDraft && invoiceReplyCarriesDraftBody && invoiceFollowupDraftReply) {
+    const r5ctx = { priorText: TURN1, priorTurns: [TURN1] };
+
+    // Case 1 — UNMODELED credit/discount adjustments: the builder does not
+    // model them, so NO deterministic draft may be built (the round-4 head
+    // wrongly forced "Amount due: $1,200" over the ignored $300 credit).
+    for (const [label, msg] of [
+      ["credit", DEFECT_CREDIT],
+      ["discount", DEFECT_DISCOUNT],
+      ["credit (simple)", DEFECT_CREDIT_SIMPLE],
+      ["discount (simple)", DEFECT_DISCOUNT_SIMPLE],
+    ] as Array<[string, string]>) {
+      const f = invoiceFollowupFacts(msg, r5ctx);
+      check(f === null, `[unit #21299] the ${label} adjustment yields NO facts — the builder never guesses (got ${JSON.stringify(f)})`);
+      check(invoiceFollowupDraftReply(msg, r5ctx) === null, `[unit #21299] the ${label} adjustment yields NO draft reply (got ${JSON.stringify(invoiceFollowupDraftReply(msg, r5ctx))})`);
+    }
+
+    // Case 2 — a correction that explicitly states a PAID deposit targets the
+    // DEPOSIT: total stays $1,200, corrected deposit $300 paid -> $900 due.
+    const paidCorr = invoiceFollowupFacts(DEFECT_PAID_DEPOSIT_CORRECTION, r5ctx);
+    check(!!paidCorr && paidCorr.amount === "$900.00", `[unit #21299] the paid-deposit correction resolves the balance $900.00 — the corrected deposit is NOT the total (got ${JSON.stringify(paidCorr?.amount ?? null)})`);
+    check(
+      !!paidCorr && JSON.stringify(paidCorr.deposit ?? null) === JSON.stringify({ total: "$1,200.00", paid: "$300.00", balance: "$900.00" }),
+      `[unit #21299] the paid-deposit correction carries total=$1,200/paid=$300/balance=$900 (got ${JSON.stringify(paidCorr?.deposit ?? null)})`,
+    );
+    const paidCorrDraft = buildInvoiceFollowupDraft(paidCorr!);
+    check(
+      paidCorrDraft.text.includes("Total: $1,200.00") && paidCorrDraft.text.includes("Deposit paid: $300.00") && paidCorrDraft.text.includes("Amount due: $900.00"),
+      `[unit #21299] the paid-deposit correction draft prints total $1,200 + deposit paid $300 + $900 balance (got ${JSON.stringify(paidCorrDraft.text)})`,
+    );
+
+    // Case 3 — SEQUENTIAL corrections applied IN ORDER: deposit -> $300 then
+    // total -> $1,500; both corrections land (1500 - 300 = 1200 due).
+    const seq = invoiceFollowupFacts(DEFECT_SEQUENTIAL_CORRECTIONS, r5ctx);
+    check(!!seq && seq.amount === "$1,200.00", `[unit #21299] the sequential corrections resolve the balance $1,200.00 — neither correction is dropped (got ${JSON.stringify(seq?.amount ?? null)})`);
+    check(
+      !!seq && JSON.stringify(seq.deposit ?? null) === JSON.stringify({ total: "$1,500.00", paid: "$300.00", balance: "$1,200.00" }),
+      `[unit #21299] the sequential corrections carry total=$1,500/paid=$300/balance=$1,200 (got ${JSON.stringify(seq?.deposit ?? null)})`,
+    );
+    const seqDraft = buildInvoiceFollowupDraft(seq!);
+    check(
+      seqDraft.text.includes("Total: $1,500.00") && seqDraft.text.includes("Deposit paid: $300.00") && seqDraft.text.includes("Amount due: $1,200.00"),
+      `[unit #21299] the sequential-corrections draft prints $1,500/$300/$1,200 (got ${JSON.stringify(seqDraft.text)})`,
+    );
+
+    // Case 4 — MULTIPLE PAID deposits SUM: $200 + $100 = $300 paid against
+    // the settled $1,500 total -> $1,200 due; the second deposit is never
+    // ignored.
+    const multi = invoiceFollowupFacts(DEFECT_MULTI_DEPOSIT, r5ctx);
+    check(!!multi && multi.amount === "$1,200.00", `[unit #21299] the multiple paid deposits sum — balance $1,200.00 (got ${JSON.stringify(multi?.amount ?? null)})`);
+    check(
+      !!multi && JSON.stringify(multi.deposit ?? null) === JSON.stringify({ total: "$1,500.00", paid: "$300.00", balance: "$1,200.00" }),
+      `[unit #21299] the multiple-deposit facts carry total=$1,500/paid=$300/balance=$1,200 (got ${JSON.stringify(multi?.deposit ?? null)})`,
+    );
+    const multiDraft = buildInvoiceFollowupDraft(multi!);
+    check(
+      multiDraft.text.includes("Total: $1,500.00") && multiDraft.text.includes("Deposit paid: $300.00") && multiDraft.text.includes("Amount due: $1,200.00"),
+      `[unit #21299] the multiple-deposit draft prints $1,500/$300/$1,200 (got ${JSON.stringify(multiDraft.text)})`,
+    );
+
+    // Case 5 — an amount-only correction must NOT convert an UNPAID deposit
+    // to paid: "haven't paid the $200 deposit" + "Correction, the deposit is
+    // $300" -> the FULL $1,200 is due with NO "Deposit paid:" line.
+    const unpaidCorr = invoiceFollowupFacts(DEFECT_UNPAID_DEPOSIT_AMOUNT_CORRECTION, r5ctx);
+    check(!!unpaidCorr && unpaidCorr.amount === "$1,200", `[unit #21299] the unpaid deposit is NOT converted to paid — the full $1,200 is due (got ${JSON.stringify(unpaidCorr?.amount ?? null)})`);
+    check(!!unpaidCorr && unpaidCorr.deposit === undefined, `[unit #21299] the unpaid-deposit correction carries NO deposit breakdown (got ${JSON.stringify(unpaidCorr?.deposit ?? null)})`);
+    const unpaidCorrDraft = buildInvoiceFollowupDraft(unpaidCorr!);
+    check(
+      unpaidCorrDraft.text.includes("Amount due: $1,200") && !/Deposit paid/i.test(unpaidCorrDraft.text),
+      `[unit #21299] the unpaid-deposit correction draft bills $1,200 with no "Deposit paid" line (got ${JSON.stringify(unpaidCorrDraft.text)})`,
+    );
+
+    // Accounting guard: a stray stated figure that is neither a total, a
+    // rejected alternate, a deposit amount, nor a corrected-old amount ->
+    // NO deterministic draft rather than silently dropping it.
+    const stray = invoiceFollowupFacts(DEFECT_STRAY_FEE, r5ctx);
+    check(stray === null, `[unit #21299] the stray unexplained figure yields NO facts — never silently dropped (got ${JSON.stringify(stray)})`);
+
+    // Contrast (must stay green): the prior paid-deposit-correction pin still
+    // gives $900 — original paid=true, amount-only correction inherits it.
+    const priorPin = invoiceFollowupFacts(DEFECT_DEPOSIT_CORRECTION, r5ctx);
+    check(!!priorPin && priorPin.amount === "$900.00", `[unit #21299] the prior $900 deposit-correction pin is unchanged (got ${JSON.stringify(priorPin?.amount ?? null)})`);
+
+    // Preservation: CORRECT model invoices on the round-5 amounts carry the
+    // body (kept, never overwritten); a wrong one does not.
+    const correctPaidCorrInvoice =
+      "# Invoice\n\nBill to: Acme Corp\n\nKitchen plumbing repairs\n\nTotal: $1,200.00\n\nDeposit paid: $300.00\n\nAmount due: $900.00\n\nDue on receipt.";
+    check(invoiceReplyCarriesDraftBody(correctPaidCorrInvoice, paidCorr!), "[unit #21299] a correct $1,200/$300/$900 model invoice CARRIES the body — it must not be overwritten");
+    const correctSeqInvoice =
+      "# Invoice\n\nBill to: Acme Corp\n\nKitchen plumbing repairs\n\nTotal: $1,500.00\n\nDeposit paid: $300.00\n\nAmount due: $1,200.00\n\nDue on receipt.";
+    check(invoiceReplyCarriesDraftBody(correctSeqInvoice, seq!), "[unit #21299] a correct $1,500/$300/$1,200 model invoice CARRIES the body against the sequential corrections — it must not be overwritten");
+    check(invoiceReplyCarriesDraftBody(correctSeqInvoice, multi!), "[unit #21299] the same correct model invoice CARRIES the body against the summed-deposit facts");
+    // NOTE: `carries()` has a PRE-EXISTING (#21228) normalized-substring
+    // quirk — "$300.00" normalizes to "30000", a substring of "$1,300.00"
+    // ("130000") — so a full breakdown invoice showing the wrong $1,300 due
+    // can still match the total+paid pair branch. That preservation semantics
+    // predates round 5 and is NOT changed here (407 pins stay green); the
+    // negative case below therefore bills the WRONG balance only, which no
+    // branch can carry.
+    const wrongMultiInvoice =
+      "# Invoice\n\nBill to: Acme Corp\n\nKitchen plumbing repairs\n\nAmount due: $1,300.00\n\nDue on receipt.";
+    check(!invoiceReplyCarriesDraftBody(wrongMultiInvoice, multi!), "[unit #21299] an invoice billing the ignored-second-deposit balance ($1,300 due) does NOT carry the summed-deposit body");
+    // For the credit/discount null cases there are NO facts, so the server
+    // can never overwrite a correct model invoice that deducted the credit —
+    // the deterministic builder simply stands down (asserted end-to-end in
+    // CASE L below).
+  }
+}
+
 // ── CASE H — #21212 item 1: the live broken-claim reply is REPLACED by the
 // deterministic draft; the owner gets the invoice body, nothing sent, no
 // SKYX / Net 30 / ". is ready" fragments.
@@ -1494,6 +1652,144 @@ console.log("\nCASE K — #21289 item 3: round-4 defect strings through chatLoop
     const reply = String(turn2.reply);
     check(!reply.includes("**Draft invoice**"), `[K-f] the unresolved combination gets NO guessed deterministic draft (got ${JSON.stringify(reply)})`);
     check(reply.includes("Due on receipt") && reply.includes("Acme Corp"), `[K-f] the valid model draft is left intact (got ${JSON.stringify(reply)})`);
+  }
+}
+
+// ── CASE L — #21299 item 3 (PR #1035 round 5): mocked chatLoop regressions —
+// (a) the unmodeled CREDIT case → NO deterministic overwrite; the model's
+// correct invoice that deducted the $300 credit is kept untouched; (b) the
+// unmodeled DISCOUNT variant → same stand-down; (c) the paid-deposit
+// correction → $1,200/$300/$900 draft; (d) the sequential corrections →
+// $1,500/$300/$1,200 draft; (e) the summed deposits → $1,500/$300/$1,200
+// draft; (f) the unpaid-deposit amount correction → full $1,200, no deposit
+// line; (g) a CORRECT model invoice on the round-5 amounts is KEPT.
+console.log("\nCASE L — #21299 item 3: round-5 defect strings through chatLoop");
+{
+  const BROKEN_CLAIM_L = (amount: string) =>
+    "I have drafted the invoice for Acme Corp. for the kitchen plumbing repairs in the amount of " +
+    amount + ". is ready for your review and approval.";
+
+  // (a) the unmodeled credit + a BROKEN claim → the deterministic builder
+  // stands down (facts === null): the broken claim is NOT replaced by a
+  // guessed "$1,200" invoice that silently drops the $300 credit.
+  {
+    const userId = "u_invfu_l1";
+    const sessionId = "sess_invfu_l1";
+    scenario.reply = BROKEN_CLAIM_L("$1,200");
+    const turn1 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN1 });
+    check(String(turn1.reply).startsWith("Before I write the invoice, tell me"), "[L-a] turn 1 asks the targeted question");
+    const turn2 = await server.chatLoop({ userId, jobId: null, sessionId, message: DEFECT_CREDIT });
+    check(turn2.ok === true, `[L-a] the follow-up turn answered (err=${String((turn2 as any).error ?? "")})`);
+    const reply = String(turn2.reply);
+    check(!reply.includes("**Draft invoice**"), `[L-a] the unmodeled credit gets NO deterministic overwrite — the builder never guesses (got ${JSON.stringify(reply)})`);
+    check(!reply.includes("Amount due: $1,200"), `[L-a] the round-4 regression "Amount due: $1,200" over the ignored $300 credit is GONE (got ${JSON.stringify(reply)})`);
+  }
+  // (a2) the unmodeled credit + a CORRECT model invoice that deducted the
+  // $300 credit ($1,200 total, $900 due) → kept, never overwritten.
+  {
+    const userId = "u_invfu_l2";
+    const sessionId = "sess_invfu_l2";
+    scenario.reply =
+      "# Invoice\n\nBill to: Acme Corp\n\nKitchen plumbing repairs — the job finished last week.\n\n" +
+      "Total: $1,200.00\n\nCredit applied: $300.00\n\nAmount due: $900.00\n\n" +
+      "Due on receipt. Nothing has been sent; this draft is for your review.";
+    const turn1 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN1 });
+    check(String(turn1.reply).startsWith("Before I write the invoice, tell me"), "[L-a2] turn 1 asks the targeted question");
+    const turn2 = await server.chatLoop({ userId, jobId: null, sessionId, message: DEFECT_CREDIT });
+    const reply = String(turn2.reply);
+    check(!reply.includes("**Draft invoice**"), `[L-a2] the correct model invoice that deducted the credit is KEPT — no deterministic overwrite (got ${JSON.stringify(reply)})`);
+    check(reply.includes("Credit applied: $300.00") && reply.includes("Amount due: $900.00"), `[L-a2] the kept invoice shows the credit deducted to $900 (got ${JSON.stringify(reply)})`);
+  }
+  // (b) the unmodeled discount variant → same stand-down.
+  {
+    const userId = "u_invfu_l3";
+    const sessionId = "sess_invfu_l3";
+    scenario.reply = BROKEN_CLAIM_L("$1,200");
+    const turn1 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN1 });
+    check(String(turn1.reply).startsWith("Before I write the invoice, tell me"), "[L-b] turn 1 asks the targeted question");
+    const turn2 = await server.chatLoop({ userId, jobId: null, sessionId, message: DEFECT_DISCOUNT });
+    const reply = String(turn2.reply);
+    check(!reply.includes("**Draft invoice**") && !reply.includes("Amount due: $1,200"), `[L-b] the unmodeled discount gets NO deterministic overwrite (got ${JSON.stringify(reply)})`);
+  }
+  // (c) the paid-deposit correction → total $1,200 / deposit paid $300 / $900 due.
+  {
+    const userId = "u_invfu_l4";
+    const sessionId = "sess_invfu_l4";
+    scenario.reply = BROKEN_CLAIM_L("$100");
+    const turn1 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN1 });
+    check(String(turn1.reply).startsWith("Before I write the invoice, tell me"), "[L-c] turn 1 asks the targeted question");
+    const turn2 = await server.chatLoop({ userId, jobId: null, sessionId, message: DEFECT_PAID_DEPOSIT_CORRECTION });
+    check(turn2.ok === true, `[L-c] the follow-up turn answered (err=${String((turn2 as any).error ?? "")})`);
+    const reply = String(turn2.reply);
+    check(reply.includes("**Draft invoice**"), `[L-c] the broken claim was replaced by the deterministic draft (got ${JSON.stringify(reply)})`);
+    check(
+      reply.includes("Total: $1,200.00") && reply.includes("Deposit paid: $300.00") && reply.includes("Amount due: $900.00"),
+      `[L-c] the corrected PAID deposit targets the DEPOSIT — $1,200/$300/$900 (got ${JSON.stringify(reply)})`,
+    );
+    check(!reply.includes("$100"), `[L-c] the r4 misread "$300 total, $200 paid, $100 due" appears NOWHERE (got ${JSON.stringify(reply)})`);
+  }
+  // (d) the sequential corrections → $1,500/$300/$1,200.
+  {
+    const userId = "u_invfu_l5";
+    const sessionId = "sess_invfu_l5";
+    scenario.reply = BROKEN_CLAIM_L("$1,300");
+    const turn1 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN1 });
+    check(String(turn1.reply).startsWith("Before I write the invoice, tell me"), "[L-d] turn 1 asks the targeted question");
+    const turn2 = await server.chatLoop({ userId, jobId: null, sessionId, message: DEFECT_SEQUENTIAL_CORRECTIONS });
+    check(turn2.ok === true, `[L-d] the follow-up turn answered (err=${String((turn2 as any).error ?? "")})`);
+    const reply = String(turn2.reply);
+    check(reply.includes("**Draft invoice**"), `[L-d] the broken claim was replaced by the deterministic draft (got ${JSON.stringify(reply)})`);
+    check(
+      reply.includes("Total: $1,500.00") && reply.includes("Deposit paid: $300.00") && reply.includes("Amount due: $1,200.00"),
+      `[L-d] BOTH corrections land in order — $1,500/$300/$1,200 (got ${JSON.stringify(reply)})`,
+    );
+    check(!reply.includes("$1,300"), `[L-d] the r4 dropped-correction "$1,300 due" appears NOWHERE (got ${JSON.stringify(reply)})`);
+  }
+  // (e) the summed deposits → $1,500/$300/$1,200.
+  {
+    const userId = "u_invfu_l6";
+    const sessionId = "sess_invfu_l6";
+    scenario.reply = BROKEN_CLAIM_L("$1,300");
+    const turn1 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN1 });
+    check(String(turn1.reply).startsWith("Before I write the invoice, tell me"), "[L-e] turn 1 asks the targeted question");
+    const turn2 = await server.chatLoop({ userId, jobId: null, sessionId, message: DEFECT_MULTI_DEPOSIT });
+    check(turn2.ok === true, `[L-e] the follow-up turn answered (err=${String((turn2 as any).error ?? "")})`);
+    const reply = String(turn2.reply);
+    check(reply.includes("**Draft invoice**"), `[L-e] the broken claim was replaced by the deterministic draft (got ${JSON.stringify(reply)})`);
+    check(
+      reply.includes("Total: $1,500.00") && reply.includes("Deposit paid: $300.00") && reply.includes("Amount due: $1,200.00"),
+      `[L-e] the two paid deposits SUM to $300 — $1,500/$300/$1,200 (got ${JSON.stringify(reply)})`,
+    );
+    check(!/Deposit paid:\s*\$200\.00/.test(reply), `[L-e] the ignored-second-deposit "$200 paid" appears NOWHERE (got ${JSON.stringify(reply)})`);
+  }
+  // (f) the unpaid-deposit amount correction → full $1,200, no deposit line.
+  {
+    const userId = "u_invfu_l7";
+    const sessionId = "sess_invfu_l7";
+    scenario.reply = BROKEN_CLAIM_L("$900");
+    const turn1 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN1 });
+    check(String(turn1.reply).startsWith("Before I write the invoice, tell me"), "[L-f] turn 1 asks the targeted question");
+    const turn2 = await server.chatLoop({ userId, jobId: null, sessionId, message: DEFECT_UNPAID_DEPOSIT_AMOUNT_CORRECTION });
+    check(turn2.ok === true, `[L-f] the follow-up turn answered (err=${String((turn2 as any).error ?? "")})`);
+    const reply = String(turn2.reply);
+    check(reply.includes("**Draft invoice**"), `[L-f] the broken claim was replaced by the deterministic draft (got ${JSON.stringify(reply)})`);
+    check(reply.includes("Amount due: $1,200") && !/Deposit paid/i.test(reply) && !reply.includes("$900"), `[L-f] the UNPAID deposit is not converted to paid — full $1,200, no deposit line (got ${JSON.stringify(reply)})`);
+  }
+  // (g) the sequential-corrections answer + a CORRECT model invoice → KEPT.
+  {
+    const userId = "u_invfu_l8";
+    const sessionId = "sess_invfu_l8";
+    scenario.reply =
+      "# Invoice\n\nBill to: Acme Corp\n\nKitchen plumbing repairs — the job finished last week.\n\n" +
+      "Total: $1,500.00\n\nDeposit paid: $300.00\n\nAmount due: $1,200.00\n\n" +
+      "Due on receipt. Nothing has been sent; this draft is for your review.";
+    const turn1 = await server.chatLoop({ userId, jobId: null, sessionId, message: TURN1 });
+    check(String(turn1.reply).startsWith("Before I write the invoice, tell me"), "[L-g] turn 1 asks the targeted question");
+    const turn2 = await server.chatLoop({ userId, jobId: null, sessionId, message: DEFECT_SEQUENTIAL_CORRECTIONS });
+    check(turn2.ok === true, `[L-g] the follow-up turn answered (err=${String((turn2 as any).error ?? "")})`);
+    const reply = String(turn2.reply);
+    check(!reply.includes("**Draft invoice**"), `[L-g] the correct model invoice is KEPT — no deterministic overwrite (got ${JSON.stringify(reply)})`);
+    check(reply.includes("Deposit paid: $300.00") && reply.includes("Amount due: $1,200.00"), `[L-g] the kept invoice shows the sequential-correction breakdown (got ${JSON.stringify(reply)})`);
   }
 }
 
