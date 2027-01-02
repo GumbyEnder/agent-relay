@@ -872,8 +872,14 @@ export interface InvoiceFollowupDraft {
 /** All money amounts in a turn, scanned globally. #21228 item 3: the old
  *  single-`exec` capture took the FIRST amount found, so a deposit ($200)
  *  shipped as the amount due when the total ($1,200) came later, and a
- *  superseded figure ("$1,200,") kept its trailing clause comma. */
-const INVOICE_AMOUNT_SCAN_RE = /([$£€]\s?\d[\d,]*(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s?(?:dollars?|bucks?|usd|eur|gbp)\b)/gi;
+ *  superseded figure ("$1,200,") kept its trailing clause comma.
+ *  #21289 item 3 (PR #1035 round 4): the dollar branch must never ABSORB a
+ *  trailing clause comma either — "$1,200, not $1,500" scanned as "$1,200,"
+ *  put the token's end PAST the `, not` comparison cue, so the settled total
+ *  was excluded from the figures before the cue and the DEPOSIT ($200) won.
+ *  `\d(?:[\d,]*\d)?` keeps an interior comma ("$1,200") but stops before a
+ *  trailing one. */
+const INVOICE_AMOUNT_SCAN_RE = /([$£€]\s?\d(?:[\d,]*\d)?(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s?(?:dollars?|bucks?|usd|eur|gbp)\b)/gi;
 
 /** Money already paid against the total — never the amount due (#21228 item 3). */
 const INVOICE_DEPOSIT_CUE_RE =
@@ -901,16 +907,31 @@ const INVOICE_COMPARISON_CUE_RE = /\brather\s+than\b|,\s*not\b/i;
  * deposit", "we received a $200 deposit"). An UNPAID deposit ("haven't paid
  * the $200 deposit") or a REQUESTED one ("please include a $200 deposit") is
  * never deducted — the full total stays due.
+ * #21289 item 3 (PR #1035 round 4): the bare present/future `pay|pays` is GONE
+ * — "They will pay a $200 deposit", "They are going to pay a $200 deposit"
+ * and "They still need to pay a $200 deposit" state NO money received yet and
+ * were wrongly deducted. Only affirmative COMPLETED-payment cues count here;
+ * a future/necessity marker before `pay` is vetoed by
+ * `INVOICE_DEPOSIT_FUTURE_RE` below.
  */
-const INVOICE_DEPOSIT_PAID_RE = /\b(?:paid|pay|pays|received|remitted|made\s+a\s+payment|put\s+down)\b/i;
+const INVOICE_DEPOSIT_PAID_RE = /\b(?:paid|received|remitted|made\s+a\s+payment|put\s+down)\b/i;
+/**
+ * #21289 item 3 (PR #1035 round 4): a future or necessity marker before `pay`
+ * ("will pay", "would pay", "'ll pay", "going to pay", "need to pay",
+ * "have to pay", "supposed to pay") means the deposit is NOT yet paid, even
+ * when the word `paid` never appears. Checked BEFORE the affirmative cue.
+ */
+const INVOICE_DEPOSIT_FUTURE_RE =
+  /\b(?:will|would|shall|going\s+to|need\s+to|needs\s+to|have\s+to|has\s+to|supposed\s+to|'ll)\b[^.;\n]{0,40}?\bpay\b/i;
 const INVOICE_DEPOSIT_UNPAID_RE =
   /\b(?:haven'?t|hasn'?t|have\s+not|has\s+not|never|didn'?t|did\s+not|not)\s+(?:yet\s+)?(?:paid|received|made)\b|\bunpaid\b|\byet\s+to\s+(?:pay|receive|be\s+paid)\b/i;
 const INVOICE_DEPOSIT_REQUESTED_RE = /\b(?:include|including|includes|request|requested|require[sd]?|add|added)\b/i;
 
 /** Was THIS deposit figure stated as already paid by the owner? The clause
  *  carrying the figure is the evidence window (capped at 120 characters):
- *  an unpaid or requested phrasing vetoes, an affirmative paid/received verb
- *  is required. No explicit paid statement -> not deducted. */
+ *  a future/necessity phrasing, an unpaid phrasing or a requested phrasing
+ *  vetoes, and an affirmative COMPLETED paid/received verb is required.
+ *  No explicit paid statement -> not deducted. */
 function invoiceDepositWasPaid(turn: string, token: InvoiceAmountToken): boolean {
   const clauseStart =
     Math.max(
@@ -922,6 +943,7 @@ function invoiceDepositWasPaid(turn: string, token: InvoiceAmountToken): boolean
   const before = turn.slice(Math.max(clauseStart, token.start - 120), token.start);
   if (INVOICE_DEPOSIT_UNPAID_RE.test(before)) return false;
   if (INVOICE_DEPOSIT_REQUESTED_RE.test(before)) return false;
+  if (INVOICE_DEPOSIT_FUTURE_RE.test(before)) return false;
   return INVOICE_DEPOSIT_PAID_RE.test(before);
 }
 
@@ -979,7 +1001,14 @@ function lastCueIndex(turn: string, cue: RegExp): number | null {
  *  actually PAID is deducted — an unpaid or requested deposit leaves the full
  *  total due; a correction may target the DEPOSIT ("Correction, the deposit
  *  was $300" resolves paid=$300 against the stated total); and "A rather
- *  than B" / "A, not B" settles on A, the figure BEFORE the comparison cue. */
+ *  than B" / "A, not B" settles on A, the figure BEFORE the comparison cue.
+ *  #21289 item 3 (PR #1035 round 4): once a cue settles the TOTAL, an
+ *  already-PAID deposit is deducted wherever it sits in the turn — including
+ *  a FOLLOWING `;` clause ("The total is $1,500 rather than $1,200; they
+ *  paid a $200 deposit" → $1,300 due) — and a TOTAL-targeted correction
+ *  ("Correction, the total is $1,500" after a paid $200 deposit) keeps the
+ *  paid deposit deducting ($1,300), while a DEPOSIT-targeted correction
+ *  still resolves against the stated total ($900). */
 type InvoiceAmountResolution =
   | { amount: string; deposit?: { total: string; paid: string; balance: string } }
   | "ambiguous"
@@ -990,16 +1019,23 @@ function resolveInvoiceAmount(turn: string): InvoiceAmountResolution {
   if (tokens.length === 0) return null;
   if (tokens.length === 1) return { amount: cleanInvoiceAmount(tokens[0].raw) };
 
+  // #21289 item 3: the total a cue SETTLES on. A comparison cue settles the
+  // figure BEFORE it; a total-targeted (or untargeted) correction supersedes
+  // with the figure AFTER it. Neither branch returns on its own any more —
+  // the settled total still deducts an already-PAID deposit stated anywhere
+  // in the turn (any clause), which the round-3 early returns skipped.
+  let settledTotal: InvoiceAmountToken | null = null;
+
   // #21264 item 3: the comparison cue settles on the figure BEFORE it —
-  // "$1,500 rather than $1,200" and "$1,500, not $1,200" bill $1,500. A
-  // figure on BOTH sides is required; an unresolved pile ("$300 or maybe
-  // $400, not sure.") falls through and stays ambiguous.
+  // "$1,500 rather than $1,200" and "$1,200, not $1,500" bill the figure
+  // before the cue. A figure on BOTH sides is required; an unresolved pile
+  // ("$300 or maybe $400, not sure.") falls through and stays ambiguous.
   const cmpIdx = lastCueIndex(turn, INVOICE_COMPARISON_CUE_RE);
   if (cmpIdx !== null) {
     const before = tokens.filter((t) => t.end <= cmpIdx);
     const after = tokens.find((t) => t.start >= cmpIdx);
     if (before.length && after) {
-      return { amount: cleanInvoiceAmount(before[before.length - 1].raw) };
+      settledTotal = before[before.length - 1];
     }
   }
 
@@ -1036,30 +1072,48 @@ function resolveInvoiceAmount(turn: string): InvoiceAmountResolution {
       // A deposit correction with no resolvable total: do not guess.
       return "ambiguous";
     }
-    return { amount: cleanInvoiceAmount(after.raw) };
+    // #21289 item 3: TARGET-AWARE correction — an explicit `total` target
+    // ("Correction, the total is $1,500") or NO explicit target ("it was
+    // $1,500") settles the TOTAL; the corrected figure then still deducts
+    // any already-PAID deposit stated elsewhere in the turn.
+    settledTotal = after;
   }
 
-  // Deposit against a total: classify each amount by its NEAREST cue and
-  // resolve the balance. Both figures are the owner's own; the balance is
-  // their arithmetic, formatted through the same integer-cents helpers the
-  // dedup path uses ("$1,200" total, "$200" deposit → "$1,000.00" due).
-  const deposits: InvoiceAmountToken[] = [];
-  const totals: InvoiceAmountToken[] = [];
+  // No cue settled a total: the nearest-cue deposit/total classification is
+  // the only resolution — exactly one deposit AND one total, or nothing.
+  if (!settledTotal) {
+    const deposits: InvoiceAmountToken[] = [];
+    const totals: InvoiceAmountToken[] = [];
+    for (const t of tokens) {
+      const dd = nearestCueDistance(turn, t, INVOICE_DEPOSIT_CUE_RE);
+      const td = nearestCueDistance(turn, t, INVOICE_TOTAL_CUE_RE);
+      if (dd < td) deposits.push(t);
+      else if (td < dd) totals.push(t);
+    }
+    if (deposits.length === 1 && totals.length === 1 && deposits[0] !== totals[0]) {
+      settledTotal = totals[0];
+    } else {
+      // Several amounts, no cue, no resolvable deposit pair — do not guess.
+      return "ambiguous";
+    }
+  }
+
+  // #21289 item 3 (PR #1035 round 4): deduct the deposit the owner says was
+  // actually PAID — searched across the WHOLE turn, because the paid-deposit
+  // statement may sit in a clause AFTER the total ("... rather than $1,200;
+  // they paid a $200 deposit") or in an earlier one. The PAID check runs on
+  // the clause carrying the DEPOSIT MENTION itself, so a future phrasing
+  // ("They will pay a $200 deposit") never deducts while "they paid a $200
+  // deposit" always does. A deposit that is not stated paid leaves the full
+  // settled total due (#21264 item 3, preserved).
   for (const t of tokens) {
+    if (t === settledTotal) continue;
     const dd = nearestCueDistance(turn, t, INVOICE_DEPOSIT_CUE_RE);
     const td = nearestCueDistance(turn, t, INVOICE_TOTAL_CUE_RE);
-    if (dd < td) deposits.push(t);
-    else if (td < dd) totals.push(t);
-  }
-  if (deposits.length === 1 && totals.length === 1 && deposits[0] !== totals[0]) {
-    // #21264 item 3: deduct ONLY the deposit the owner says was actually
-    // PAID — "haven't paid the $200 deposit" and "please include a $200
-    // deposit" state NO money received, so the FULL total stays due.
-    if (!invoiceDepositWasPaid(turn, deposits[0])) {
-      return { amount: cleanInvoiceAmount(totals[0].raw) };
-    }
-    const totalC = parseAmountToCents(cleanInvoiceAmount(totals[0].raw));
-    const paidC = parseAmountToCents(cleanInvoiceAmount(deposits[0].raw));
+    if (dd >= td) continue; // not deposit-classified
+    if (!invoiceDepositWasPaid(turn, t)) continue; // not stated paid
+    const totalC = parseAmountToCents(cleanInvoiceAmount(settledTotal.raw));
+    const paidC = parseAmountToCents(cleanInvoiceAmount(t.raw));
     if (totalC !== null && paidC !== null && totalC > paidC) {
       const balanceC = totalC - paidC;
       return {
@@ -1067,10 +1121,11 @@ function resolveInvoiceAmount(turn: string): InvoiceAmountResolution {
         deposit: { total: formatCents(totalC), paid: formatCents(paidC), balance: formatCents(balanceC) },
       };
     }
+    // A "paid" deposit that is not smaller than the total: do not guess.
+    return "ambiguous";
   }
 
-  // Several amounts, no cue, no resolvable deposit pair — do not guess.
-  return "ambiguous";
+  return { amount: cleanInvoiceAmount(settledTotal.raw) };
 }
 
 /** The client as a copula/label ("The client is Acme Corp", "client: Acme Corp").
