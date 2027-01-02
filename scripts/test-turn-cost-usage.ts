@@ -234,13 +234,16 @@ const usageFrame = (model: string, usage: object) => ({ model, choices: [], usag
     "a rejected request and every silent read-aloud request are counted unreported");
   check(/turnMainLedger\.push\(\.\.\.read\.usageLedger\);/.test(pin),
     "§3: every reported read-aloud chunk carries its own usage and model onto the main ledger");
-  check(count(/await priceReadout\(read\)/g) === 2 && /if \(read\.unreportedCalls \|\| !read\.usageLedger\.length\) return null;/.test(pin),
-    "both quick paths price all read-aloud chunks, or stay NULL if any failed to report usage");
+  // Quick paths: cloud-sync, one-mode pass-down and the deterministic
+  // bookkeeping-reconcile pass (#21097 item 3) — all three make no reply-model
+  // call, so each prices its own read-aloud via priceReadout(read).
+  check(count(/await priceReadout\(read\)/g) === 3 && /if \(read\.unreportedCalls \|\| !read\.usageLedger\.length\) return null;/.test(pin),
+    "all three quick paths price all read-aloud chunks, or stay NULL if any failed to report usage");
   // CR-67 (#745) adds turn_id to the MAIN row's column list so ledger rows
-  // join; the two quick paths keep the bare list.
+  // join; the three quick paths keep the bare list (so 4 full INSERTs incl. the main row).
   const quickInserts = count(/prompt_tokens, completion_tokens, total_tokens, latency_ms, model, cost_usd, attempt_id(, turn_id)?\)/g);
-  check(quickInserts === 3,
-    `§3: the cloud-sync and one-mode quick paths write the token/cost columns too (found ${quickInserts} full INSERTs incl. the main row)`);
+  check(quickInserts === 4,
+    `§3: the cloud-sync, one-mode and bookkeeping-reconcile quick paths write the token/cost columns too (found ${quickInserts} full INSERTs incl. the main row)`);
   check(/const read = surface === "voice" && !!req\.speech && voiceAvailable\(\) \? await readAloud/.test(pin),
     "the quick paths take their usage from the read-aloud — their only LLM call");
   check(/turnPromptTokens = sumReported/.test(pin) && /turnCompletionTokens = sumReported/.test(pin),
