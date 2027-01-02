@@ -78,6 +78,18 @@ function normalizeEvidence(text: string): string {
 }
 
 /**
+ * #21180 item 3 (PR #1030 round 2): curly quotes (U+2019 ’ / U+2018 ‘, as
+ * typed by mobile keyboards and macOS) carry the same meaning as the
+ * straight apostrophe in every negation/cancellation pattern here.
+ * Normalising the input ONCE at the top of the public entry points is the
+ * safest fix — every regex below then matches both spellings without a
+ * `['’]` class sprinkled through a dozen patterns.
+ */
+function normalizeApostrophes(text: string): string {
+  return String(text ?? "").replace(/[\u2018\u2019\u201A\u201B\u02BC\uFF07]/g, "'");
+}
+
+/**
  * True when the sender value traces to the evidence (the owner's own words
  * plus confirmed company/profile facts). Whole-value substring first; then
  * every significant word of the value must appear — a value whose only
@@ -358,6 +370,82 @@ const INVOICE_HOWTO_RE =
 /** (c) The send/write verb is negated or held off. */
 const INVOICE_NEGATED_RE =
   /\b(?:don't|dont|do\s+not|never|stop|hold\s+off|holding\s+off|not)\s+(?:to\s+)?(?:send|write|draft|create|make|generate|prepare|issue|bill|produce|submit)\b/i;
+/**
+ * #21131 item 1: the negation targets the CREATION of the invoice
+ * ("Don't write the invoice for Acme Corp.", "don't create/draft/make/…").
+ * Delivery verbs (send/submit) are deliberately absent — "do not send
+ * anything" scopes sending, not the writing, and stays an answer.
+ *
+ * #21164 item 3 (PR #1030 review): the refusal-to-create phrasings the
+ * verb-adjacent form missed — "I don't want you to write an invoice…",
+ * "No invoice for Acme Corp, please.", "I no longer need the invoice…",
+ * "I don't need that invoice…" — are refusals too and must leave the
+ * forced path. `send` stays OUT of every branch: "do not send the invoice
+ * to Acme Corp yet." prohibits delivery, not creation, and stays an answer.
+ *
+ * #21180 item 3 (PR #1030 round 2): "I don't want an invoice…" — the
+ * want-form with no creation verb — is a refusal too; and every regex here
+ * runs on apostrophe-normalised input, so curly quotes (U+2019) typed on
+ * mobile/macOS match exactly like straight ones (see normalizeApostrophes).
+ */
+const INVOICE_NEGATED_CREATION_RE = new RegExp(
+  "\\b(?:don't|dont|do\\s+not|never|stop)\\s+(?:to\\s+)?(?:write|draft|create|make|generate|prepare|issue|bill|produce)\\b" +
+  "|" +
+  "\\b(?:don't|dont|do\\s+not|never)\\s+want\\s+(?:you\\s+|us\\s+|anyone\\s+)?(?:to\\s+)?(?:write|draft|create|make|generate|prepare|issue|bill|produce)\\b" +
+  "|" +
+  "\\b(?:don't|dont|do\\s+not|never)\\s+want\\s+(?:an?\\s+|the\\s+|that\\s+|this\\s+|my\\s+|our\\s+|your\\s+)?invoices?\\b" +
+  "|" +
+  "\\bno\\s+invoices?\\b(?!\\s*(?:number|no\\.?|#))" +
+  "|" +
+  "\\bno\\s+longer\\s+(?:need|want)\\s+(?:an?\\s+|the\\s+|that\\s+|this\\s+|my\\s+|our\\s+|your\\s+)?invoices?\\b" +
+  "|" +
+  "\\b(?:don't|dont|do\\s+not|never)\\s+need\\s+(?:an?\\s+|the\\s+|that\\s+|this\\s+|my\\s+|our\\s+|your\\s+)?invoices?\\b",
+  "i",
+);
+/**
+ * #21131 item 1: an explicit cancellation or refusal of the invoice/ask
+ * itself ("Cancel that.", "Never mind the invoice.", "Call it off",
+ * "Scrap the invoice", "Forget it"). These are refusals to create the
+ * invoice, not answers to the missing-facts ask — they keep the ordinary
+ * path and must never force the follow-up draft.
+ *
+ * #21164 item 3 (PR #1030 review): cancellation detection is limited to
+ * ACTUAL cancellation instructions — the verb must carry an object or
+ * pronoun ("cancel that", "cancel it", "cancel the/this invoice",
+ * "cancel my invoice request", "scrap the invoice"). The bare stems
+ * (`cancel`, `scrap`) are gone: a past-tense adjective describing the JOB
+ * ("cancelled order cleanup", "scrap metal cleanup") is work content, not
+ * a cancellation, and must never cancel the ask.
+ */
+const INVOICE_CANCEL_RE = new RegExp(
+  "^(?:stop|hold\\s+off|forget\\s+(?:it|that|this)|never\\s+mind|cancel)\\b" +
+    "|" +
+    // #21180 item 3 (PR #1030 round 2): a bare `cancel` at a clause/sentence
+    // boundary — optionally behind a politeness/adverb marker ("Please
+    // cancel.", "Actually cancel.", "Go ahead and cancel.") — or `cancel`
+    // directly on `invoice` with no article ("Cancel invoice."). The
+    // boundary lookahead (punctuation, clause end, or bare `invoice`) keeps
+    // job descriptions like "cancelled order cleanup" and "cancel fees
+    // cleanup" out: neither has `cancel` at a boundary followed by nothing
+    // but punctuation or `invoice`.
+    "(?:^|[.!?]\\s+|[,;:]\\s+)(?:(?:please|actually|just)\\s+|go\\s+ahead\\s+and\\s+)?cancel\\b(?:\\s*(?:[.,!?;:]|$)|\\s+invoices?\\b)" +
+    "|" +
+    "\\b(?:" +
+    "cancel(?:s|led)?\\s+(?:it|that|this|them|off)\\b|" +
+    "cancel(?:s|led)?\\s+(?:my|our|your|the)\\s+(?:invoices?|bills?|requests?)\\b|" +
+    "never\\s*mind\\b|" +
+    "forget\\s+(?:it|that|this|the\\s+invoices?|your\\s+invoices?|our\\s+invoices?)|" +
+    "scrap(?:s|ped)?\\s+(?:it|that|this|them|off)\\b|" +
+    "scrap(?:s|ped)?\\s+(?:my|our|your|the)\\s+(?:invoices?|bills?|requests?)\\b|" +
+    "abort\\b|" +
+    "call\\s+(?:it|that|this)\\s+off\\b|call\\s+off\\b|" +
+    "drop\\s+(?:it|that|this)\\b|" +
+    "leave\\s+(?:it|that|this)(?:\\s+alone)?\\b|" +
+    "skip\\s+(?:it|that|this)\\b|" +
+    "stop\\s+(?:it|that|this)\\b" +
+  ")",
+  "i",
+);
 /** (c) A display/review-only ask ("just show me the totals"). */
 const INVOICE_SHOW_ONLY_RE = /\b(?:just|only|instead)\s+(?:show|display|give|read|tell|print|list|review|see)\b/i;
 /**
@@ -390,6 +478,42 @@ export interface InvoiceAskContext {
    * against the conversation, not the message in isolation (#20926 item 4).
    */
   priorText?: string;
+  /**
+   * PR #1030 review (buzzygrok): the prior USER turns, one entry per turn,
+   * in order. Facts are read per turn as well as across the joined
+   * `priorText`, so a generic pointer in an early turn ("…for the job we
+   * finished last week") can no longer mask a work description stated in a
+   * later turn ("I did kitchen plumbing repairs for them") when the joined
+   * text is scanned for the first match only.
+   */
+  priorTurns?: ReadonlyArray<string>;
+}
+
+/**
+ * PR #1030 review: a fact is supplied by the prior conversation when the
+ * joined `priorText` carries it (billing context only) OR any single prior
+ * USER turn carries it on its own. The server joins the recent user turns
+ * with newlines, so each line of `priorText` IS one prior turn: scanning
+ * line by line is what keeps the 3-turn case whole — turn 1's "the job we
+ * finished" trips `namesWorkIn`'s generic-job gate for the WHOLE joined
+ * string, and only a per-turn scan finds turn 2's "I did kitchen plumbing
+ * repairs". Explicit `priorTurns` entries are scanned the same way.
+ */
+function priorSuppliesFact(
+  context: InvoiceAskContext | undefined,
+  check: (text: string) => boolean,
+): boolean {
+  const prior = String(context?.priorText ?? "");
+  if (prior.trim() && BILLING_CONTEXT_RE.test(prior) && check(prior)) return true;
+  for (const raw of prior.split("\n")) {
+    const turn = raw.trim();
+    if (turn && BILLING_CONTEXT_RE.test(turn) && check(turn)) return true;
+  }
+  for (const raw of context?.priorTurns ?? []) {
+    const turn = String(raw ?? "");
+    if (turn.trim() && BILLING_CONTEXT_RE.test(turn) && check(turn)) return true;
+  }
+  return false;
 }
 
 /**
@@ -419,13 +543,25 @@ function namesClientIn(text: string): boolean {
   const t = String(text ?? "");
   if (!t.trim()) return false;
   // Capitalized name right after to/for; generic capitalized words like
-  // "to Client" still carry no identity.
-  if (/\b(?:to|for)\s+(?!the\b|a\b|an\b|our\b|my\b|your\b)([A-Z][\w'.-]*(?:\s+[A-Z][\w'.-]*){0,3})\b/.test(t) &&
+  // "to Client" still carry no identity. The preposition is matched
+  // case-insensitively (a sentence-initial "For Acme Corp." counts exactly
+  // like a mid-sentence "for Acme Corp"), but the captured NAME must still
+  // start capitalized, and the generic-word exclusions are unchanged.
+  // (JS has no inline `(?i:…)` groups, so the name's first letter is checked
+  // programmatically instead of inside one regex.)
+  const prepName = /\b(?:to|for)\s+(?!the\b|a\b|an\b|our\b|my\b|your\b)([\w'.-]+)/i.exec(t);
+  if (prepName && /^[A-Z]/.test(prepName[1]) &&
       !/\b(?:to|for)\s+(?:Client|Customer|Boss|Someone|Somebody|Anyone|Everybody)\b/i.test(t)) return true;
   // Lowercase bill-to party ("invoice to acme corp" — #20926 item 4 case 7):
   // a SPECIFIC word counts; invoice verbs and generic person placeholders do not.
   if (new RegExp(`\\bto\\s+(?!${CLIENT_NON_NAME_SRC})([a-z][\\w'.-]*)`, "i").test(t)) return true;
   if (new RegExp(`\\b(?:bill|invoice)\\s+to\\b\\s*:?\\s*(?!\\[|TBD\\b|${CLIENT_NON_NAME_SRC})([A-Za-z][\\w'.-]{2,})`, "i").test(t)) return true;
+  // #21048 item 3: the discovery answer states the party with a copula or a
+  // label — "The client is Acme Corp", "client: Acme Corp", "the customer is
+  // Northfield Homes". A capitalized name after is/: counts; a generic word,
+  // a placeholder or a description ("the client is unhappy") carries no
+  // identity.
+  if (/\b(?:[Cc]lient|[Cc]ustomer)(?:\s+is\s+|:)\s*(?!the\b|a\b|an\b|our\b|my\b|your\b|someone\b|somebody\b|anyone\b|TBD\b|TBC\b|\[)([A-Z][\w'.-]*)/.test(t)) return true;
   return false;
 }
 
@@ -468,6 +604,47 @@ function isWorkPhrase(phrase: string): boolean {
 const WORK_VERB_RE =
   /\b(?:did|doing|done|performed|performs|completed|completes|finished|finishes|worked\s+on|working\s+on|carried\s+out)\s+(?:(?:the|a|an)\s+)?([a-z][a-z'-]{2,}(?:\s+(?!for\b|to\b|and\b|with\b|of\b|at\b|in\b|on\b|by\b|from\b|that\b|which\b|who\b|they\b|he\b|she\b|we\b|you\b|it\b|them\b|us\b|me\b|my\b|our\b|your\b|his\b|her\b|their\b|is\b|was\b|are\b|were\b|has\b|have\b|had\b|but\b|or\b|so\b|as\b)[a-z][a-z'-]{2,}){0,2})/i;
 
+/**
+ * #21164 item 3 (PR #1030 review): the discovery answer states the work as a
+ * bare phrase right beside the amount ("Scrap metal cleanup, $1,200.") — no
+ * doing verb, no "for". A 1-3 word phrase sitting immediately against a
+ * punctuation-separated amount names the work when neither end is generic or
+ * a function word ("them for $1,200", "plumbing for, $300" name nothing).
+ */
+const WORK_NEAR_AMOUNT_RE = new RegExp(
+  "\\b([a-z][a-z'-]{2,}(?:\\s+[a-z][a-z'-]{2,}){0,2})\\s*[,:]\\s*" +
+    "(?:[$£€]\\s?\\d|\\b\\d[\\d,]*(?:\\.\\d+)?\\s?(?:dollars?|bucks?|usd|eur|gbp)\\b)",
+  "i",
+);
+/** Function/invoice-field words that carry no work identity at a phrase edge. */
+const FUNCTION_EDGE_RE = new RegExp(
+  "^(?:for|to|of|in|on|at|by|with|from|and|or|the|a|an|my|your|our|their|his|her|its|" +
+    "it|that|this|these|those|them|us|me|you|he|she|we|i|is|was|were|be|been|being|" +
+    "will|would|can|could|should|do|does|did|done|have|has|had|about|around|plus|less|per|via|" +
+    "due|total|amount|price|cost|balance|invoice|bills?|payment|pay|paid|owe[sd]?|owing|" +
+    "estimates?|quotes?|quotations?|clients?|customers?|charges?|charged)\\b",
+  "i",
+);
+
+/**
+ * #21180 item 3 (PR #1030 round 2): uncertainty/filler phrases name NO
+ * work. "The client is Acme Corp. Not sure, $1,200." previously matched
+ * `WORK_NEAR_AMOUNT_RE` on "Not sure" and returned [] — forcing the draft —
+ * where the honest answer is to ask which job or work it bills for. Checked
+ * against every captured work phrase (doing-verb object, "for …", and
+ * near-amount), so an uncertainty anywhere in the answer stays an ask.
+ * The curly-apostrophe class covers prior turns read straight from history.
+ */
+const UNCERTAINTY_WORK_RE = new RegExp(
+  "^(?:" +
+    "not\\s+(?:sure|certain|decided|known)(?:\\s+(?:yet|just))?|" +
+    "not\\s+sure\\s+yet|unsure|uncertain|unknown|undecided|" +
+    "tbd|tbc|idk|dunno|no\\s+idea|nothing\\s+yet|not\\s+yet|" +
+    "haven['’]?t\\s+decided|have\\s+not\\s+decided|anything|whatever" +
+  ")\\b",
+  "i",
+);
+
 function namesWorkIn(text: string): boolean {
   const t = String(text ?? "");
   if (!t.trim()) return false;
@@ -476,10 +653,37 @@ function namesWorkIn(text: string): boolean {
     /\b(?:the|this|that)\s+job\s+(?:we|i|they)\b/i.test(t);
   if (genericJob) return false;
   const workVerb = WORK_VERB_RE.exec(t);
-  if (workVerb && isWorkPhrase(workVerb[1])) return true;
+  if (workVerb && isWorkPhrase(workVerb[1]) && !UNCERTAINTY_WORK_RE.test(workVerb[1])) return true;
   const m = /\bfor\s+(?:(?:the|a|an)\s+)?([a-z][a-z'-]{2,}(?:\s+[a-z][a-z'-]{2,}){0,2})/i.exec(t);
-  if (!m) return false;
-  return isWorkPhrase(m[1]);
+  if (m && isWorkPhrase(m[1]) && !UNCERTAINTY_WORK_RE.test(m[1])) return true;
+  // #21164 item 3 (PR #1030 review): the discovery answer states the work as
+  // a bare phrase right beside the amount ("Scrap metal cleanup, $1,200.") —
+  // no doing verb, no "for". A 1-3 word phrase sitting immediately against a
+  // punctuation-separated amount names the work when neither end is generic
+  // or a function word ("them for $1,200", "plumbing for, $300" name nothing).
+  // #21180 item 3 (round 2): an uncertainty phrase ("Not sure, $1,200.")
+  // names no work either, however non-generic its edges look.
+  const nearAmount = WORK_NEAR_AMOUNT_RE.exec(t);
+  if (nearAmount) {
+    const words = nearAmount[1].split(/\s+/);
+    // #21180 item 3 (round 2): the capture can start AFTER a short leading
+    // word the pattern's `[a-z'-]{3,}` skips ("No idea, $1,200." captures
+    // only "idea"), so the uncertainty check runs on the preceding word
+    // joined to the capture — "No idea" names no work either.
+    const before = t.slice(0, nearAmount.index).trimEnd();
+    const lastBefore = /([A-Za-z'’]+)\s*$/.exec(before)?.[1] ?? "";
+    const phraseWithLead = lastBefore ? `${lastBefore} ${nearAmount[1]}` : nearAmount[1];
+    if (
+      isWorkPhrase(nearAmount[1]) &&
+      !FUNCTION_EDGE_RE.test(words[0]) &&
+      !FUNCTION_EDGE_RE.test(words[words.length - 1]) &&
+      !UNCERTAINTY_WORK_RE.test(nearAmount[1]) &&
+      !UNCERTAINTY_WORK_RE.test(phraseWithLead)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -549,7 +753,9 @@ function referencedArtifactInPrior(message: string, prior: string): boolean {
  * numbered invoice / arithmetic on an invoice.
  */
 export function underSpecifiedInvoiceMissing(message: string, context?: InvoiceAskContext): string[] {
-  const m = String(message || "").trim();
+  // #21180 item 3 (PR #1030 round 2): curly quotes normalised once, at the
+  // top — every pattern below then matches mobile/macOS apostrophes too.
+  const m = normalizeApostrophes(String(message || "")).trim();
   if (m.length < 8 || !INVOICE_WRITE_ASK_RE.test(m)) return [];
   // A leading information question ("How do I write an invoice…") is a how-to, not an invoice to produce.
   if (/^\s*(?:how|what|what's|when|where|why|which)\b/i.test(m) && !/^\s*(?:can|could|would)\s+you\b/i.test(m)) return [];
@@ -559,6 +765,14 @@ export function underSpecifiedInvoiceMissing(message: string, context?: InvoiceA
   if (EXISTING_INVOICE_RE.test(m) && INVOICE_REFINE_RE.test(m)) return [];
   // (b) A how-to/explanation question about invoices.
   if (INVOICE_HOWTO_RE.test(m)) return [];
+  // #21164 item 3 (PR #1030 review): a clear REFUSAL to create the invoice
+  // ("I don't want you to write an invoice…", "No invoice for Acme Corp,
+  // please.", "I no longer need the invoice…") is not an under-specified ask
+  // either — it leaves the ask path entirely instead of being re-asked for
+  // facts it will never supply. A delivery prohibition is NOT a refusal here
+  // (the delivery verbs stay out of the negated-creation regex), so a
+  // don't-SEND-only turn keeps its existing behaviour.
+  if (isInvoiceCancelOrRefusal(m)) return [];
   // (c) Negated, show-only, or retrieval/query turns.
   if (INVOICE_NEGATED_RE.test(m) || INVOICE_SHOW_ONLY_RE.test(m) || INVOICE_QUERY_RE.test(m)) return [];
   // (d) A template/sample/blank invoice ask.
@@ -578,32 +792,148 @@ export function underSpecifiedInvoiceMissing(message: string, context?: InvoiceA
   //     context actually exists in priorText — with empty prior context it
   //     still asks for the missing facts.
   const prior = String(context?.priorText ?? "");
-  const priorIsBilling = BILLING_CONTEXT_RE.test(prior);
   // #1003 round 4 (buzzygrok #20965 item 4): a reference to the conversation
   // ("from the details above", "use those details") may suppress the questions
   // ONLY when priorText actually carries substantive invoice/billing facts.
   // An EMPTY prior (or unrelated spending chatter) must still ask — the old
   // `!prior.trim()` branch let a conversation reference through with nothing
   // behind it and returned no missing facts at all.
+  // PR #1030 review (#21131): facts are read per prior turn as well as across
+  // the joined text, so a generic pointer in an early turn can no longer mask
+  // a fact stated in a later one.
   const priorHasFacts =
-    priorIsBilling && (namesClientIn(prior) || namesWorkIn(prior) || hasAmountIn(prior));
+    priorSuppliesFact(context, namesClientIn) ||
+    priorSuppliesFact(context, namesWorkIn) ||
+    priorSuppliesFact(context, hasAmountIn);
   // A concrete-artifact reference ("based on the estimate") additionally
   // requires that artifact to exist in prior (#20949 item 5 case 4);
   // `referencedArtifactInPrior` is a no-true for conversation-level asks.
   if (INVOICE_PRIOR_REF_RE.test(m) && priorHasFacts && referencedArtifactInPrior(m, prior)) {
     return [];
   }
-  const usePrior = priorIsBilling;
 
   const missing: string[] = [];
-  if (!namesClientIn(m) && !(usePrior && namesClientIn(prior))) missing.push("which client it's for");
-  if (!namesWorkIn(m) && !(usePrior && namesWorkIn(prior))) missing.push("which job or work it bills for");
-  if (!hasAmountIn(m) && !(usePrior && hasAmountIn(prior))) missing.push("what amount to charge");
+  if (!namesClientIn(m) && !priorSuppliesFact(context, namesClientIn)) missing.push("which client it's for");
+  if (!namesWorkIn(m) && !priorSuppliesFact(context, namesWorkIn)) missing.push("which job or work it bills for");
+  if (!hasAmountIn(m) && !priorSuppliesFact(context, hasAmountIn)) missing.push("what amount to charge");
   return missing;
 }
 
 /** Deterministic ask for the missing invoice facts; nothing is sent without approval. */
+const INVOICE_MISSING_ASK_PREFIX = "Before I write the invoice, tell me ";
+const INVOICE_MISSING_ASK_SUFFIX = "Nothing is sent until you approve it.";
+
 export function invoiceMissingQuestion(missing: string[]): string {
   const items = missing.length ? missing : ["which client it's for", "which job or work it bills for", "what amount to charge"];
-  return `Before I write the invoice, tell me ${joinList(items)}. Nothing is sent until you approve it.`;
+  return `${INVOICE_MISSING_ASK_PREFIX}${joinList(items)}. ${INVOICE_MISSING_ASK_SUFFIX}`;
+}
+
+/**
+ * #21048 item 3: is `text` THIS guard's own missing-facts ask? Matched on the
+ * invariant fragments the ask is built from (one definition — the constants
+ * above), so the server can recognise the ask in history and read the next
+ * owner turn as its answer instead of a cold new request.
+ */
+export function isInvoiceMissingFactsAsk(text: string): boolean {
+  const t = String(text ?? "").trim();
+  return t.startsWith(INVOICE_MISSING_ASK_PREFIX.trimEnd()) && t.endsWith(INVOICE_MISSING_ASK_SUFFIX);
+}
+
+/** The negated-verb phrase, global — for stripping negations before an affirmative check. */
+const INVOICE_NEGATED_VERB_G = new RegExp(INVOICE_NEGATED_RE.source, "gi");
+
+/**
+ * PR #1030 review (buzzygrok): is this turn a CANCELLATION or a refusal to
+ * CREATE/WRITE the invoice ("Don't write the invoice for Acme Corp.",
+ * "Cancel that.", "Never mind", "Scrap the invoice")? Such a turn is not an
+ * answer to the missing-facts ask and must never force the follow-up draft —
+ * it falls through to the ordinary path. A delivery prohibition is NOT this:
+ * "do not send anything" / "do not send or email anything" scopes sending,
+ * not the writing, so the delivery verbs are deliberately absent from
+ * `INVOICE_NEGATED_CREATION_RE` and a don't-send-only answer stays an answer.
+ */
+export function isInvoiceCancelOrRefusal(text: string): boolean {
+  const t = normalizeApostrophes(String(text ?? ""));
+  return INVOICE_NEGATED_CREATION_RE.test(t) || INVOICE_CANCEL_RE.test(t);
+}
+
+/**
+ * #21048 item 3 (live #1003 follow-up bug): the follow-up ANSWER to the
+ * missing-facts ask. Read cold by the ask-or-go ladder, an answer that
+ * supplies every fact and states a delivery prohibition ("draft only; send
+ * nothing") sizes as large multi-part work and stops for the generic
+ * interview opener — the exact question this guard exists to keep off invoice
+ * turns.
+ *
+ * Returns the facts STILL missing ([] when the answer completed the invoice —
+ * the caller then lets the turn go and the draft is written), or null when
+ * the turn is not an answer to the ask at all (a topic change, a how-to, a
+ * retrieval turn, a negation with no affirmative clause left) and the ordinary
+ * ladder keeps it. The fresh-ask exclusions that are also wrong in answer
+ * position are reused here; the plain negation exclusion is NOT — a delivery
+ * prohibition scopes sending, not the writing, and the live repro is exactly
+ * that shape. It only excludes a turn whose ONLY invoice verb is negated,
+ * with no affirmative creation clause left.
+ */
+export function invoiceFollowUpMissing(message: string, context?: InvoiceAskContext): string[] | null {
+  // #21180 item 3 (PR #1030 round 2): curly quotes normalised once, at the
+  // top — every pattern below (and the negation strip) matches both spellings.
+  const m = normalizeApostrophes(String(message || "")).trim();
+  if (!m || m.length > 800) return null;
+  // A leading information question is not an answer.
+  if (/^\s*(?:how|what|what's|when|where|why|which)\b/i.test(m) && !/^\s*(?:can|could|would)\s+you\b/i.test(m)) return null;
+  // The exclusions that are wrong in answer position too: a how-to, a
+  // show-only or a retrieval turn, a template ask.
+  if (INVOICE_HOWTO_RE.test(m) || INVOICE_SHOW_ONLY_RE.test(m) || INVOICE_QUERY_RE.test(m) || INVOICE_TEMPLATE_RE.test(m)) return null;
+  // PR #1030 review (#21131 item 1): a CANCELLATION or a refusal to create
+  // the invoice ("Don't write the invoice for Acme Corp.", "Cancel that.")
+  // is NOT an answer — it returns null so the ordinary path keeps the turn
+  // and `invoice_followup_go` is never forced. Returning [] here would be
+  // truthy in the caller and would force the draft the owner just refused.
+  // A delivery prohibition ("do not send anything") is deliberately NOT a
+  // cancellation: it scopes sending, not the writing, so it stays an answer.
+  if (isInvoiceCancelOrRefusal(m)) return null;
+  // A negated turn with no affirmative clause left ("don't send the invoice, I
+  // changed my mind") is a topic change. An affirmative clause alongside a
+  // prohibition ("write a draft invoice … do not send anything", or "just draft
+  // it … do not send or email anything") IS the answer — the prohibition scopes
+  // sending, not the writing. The affirmative check runs on the message with
+  // the negated verb phrases stripped, and counts a creation ask, a bare
+  // continuation ("draft it"), or any supplied fact.
+  if (INVOICE_NEGATED_RE.test(m)) {
+    const rest = m.replace(INVOICE_NEGATED_VERB_G, " ");
+    const affirmative =
+      INVOICE_WRITE_ASK_RE.test(rest) ||
+      /\b(?:write|draft|create|make|prepare|generate|issue)\s+(?:it|that|them|up|out|one)\b/i.test(rest) ||
+      namesClientIn(rest) ||
+      namesWorkIn(rest) ||
+      hasAmountIn(rest);
+    if (!affirmative) return null;
+  }
+  // An answer speaks to the invoice: it names a fact the ask wanted, it asks
+  // for the invoice, or it is a bare continuation ("go ahead", "write it").
+  // Anything else is a topic change — the ordinary ladder keeps it. The
+  // continuation gate is deliberately narrow: a bare verb with a different
+  // object ("write me a poem") is NOT a continuation.
+  const suppliesFact = namesClientIn(m) || namesWorkIn(m) || hasAmountIn(m);
+  const asksForIt = INVOICE_WRITE_ASK_RE.test(m);
+  const bareContinuation =
+    m.split(/\s+/).length <= 6 &&
+    (/\b(?:yes|yeah|yep|yup|ok|okay|sure|right|correct|exactly|go\s+ahead|do\s+it|continue|proceed)\b/i.test(m) ||
+      /\b(?:write|draft|create|make|send|issue|generate|prepare)\s+(?:it|that|them|up|out)\b/i.test(m));
+  if (!suppliesFact && !asksForIt && !bareContinuation) return null;
+  // Facts still missing — read against the message AND the prior conversation,
+  // exactly like the fresh-ask predicate (#20949 item 5: prior text fills a
+  // fact only when it is billing context). PR #1030 review (#21131 item 1):
+  // the prior conversation is read PER TURN as well — each line of the joined
+  // `priorText` (the server joins one user turn per line) and each explicit
+  // `context.priorTurns` entry is scanned on its own, so a work description
+  // stated in one answer turn survives the next turn that supplies only the
+  // amount: the joined scan alone sees the first generic pointer ("the job we
+  // finished") and loses the work.
+  const missing: string[] = [];
+  if (!namesClientIn(m) && !priorSuppliesFact(context, namesClientIn)) missing.push("which client it's for");
+  if (!namesWorkIn(m) && !priorSuppliesFact(context, namesWorkIn)) missing.push("which job or work it bills for");
+  if (!hasAmountIn(m) && !priorSuppliesFact(context, hasAmountIn)) missing.push("what amount to charge");
+  return missing;
 }
