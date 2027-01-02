@@ -175,14 +175,24 @@ export const TYPE_DRAFT_HINTS: Record<JobType, string> = {
   general: "",
 };
 
+/** One expert handoff suggestion: registry id, display name, plain-language why. */
+export type ExpertSuggestion = { id: string; name: string; reason: string };
+
 /**
  * BZ-F011 — expert suggestion from intent. Maps a confidently-classified job
- * type to a REAL entry in the Experts registry (public/buzzy/experts.html);
- * types without an honest domain mapping stay silent — a suggestion is only
- * ever surfaced when the registry actually has the specialty. The `reason`
- * is the plain-language "why" the handoff card shows the owner.
+ * type to a REAL entry in the Experts registry (public/buzzy/experts.html,
+ * rendered from public/buzzy/experts-data.js); types without an honest domain
+ * mapping stay silent — a suggestion is only ever surfaced when the registry
+ * actually has the specialty. Audited against the registry ids (legal, medical,
+ * software, technology, accounting, home, career, insurance, government,
+ * education, landlord, model3d, pictures, seeing, travel): only `legal` and
+ * `technical` have an unambiguous match. `creative` mixes copywriting with
+ * visual work (the `pictures` expert only covers half of it), and `marketing`,
+ * `operations` and `general` have no registry specialty at all — those stay
+ * unmapped rather than risk a bad handoff. The `reason` is the plain-language
+ * "why" the handoff card shows the owner.
  */
-export const EXPERT_SUGGESTIONS: Partial<Record<JobType, { id: string; name: string; reason: string }>> = {
+export const EXPERT_SUGGESTIONS: Partial<Record<JobType, ExpertSuggestion>> = {
   legal: {
     id: "legal",
     name: "Legal",
@@ -194,3 +204,21 @@ export const EXPERT_SUGGESTIONS: Partial<Record<JobType, { id: string; name: str
     reason: "A software specialist can sanity-check the approach, the risks, and the success criteria.",
   },
 };
+
+/**
+ * Server-side dispatch gate for expert suggestions. Returns the suggestion for
+ * `jobType`, or null when the type is unmapped OR the caller supplied an
+ * allow-list (`opts.allowedExpertIds`) that excludes the expert — so a
+ * suggestion is never offered for an expert the deployment can't actually hand
+ * off to. No opts means no gating (unchanged behaviour for existing callers).
+ * Pure: no I/O, no state, safe to unit-test offline.
+ */
+export function expertSuggestionFor(
+  jobType: JobType,
+  opts?: { allowedExpertIds?: readonly string[] },
+): ExpertSuggestion | null {
+  const suggestion = EXPERT_SUGGESTIONS[jobType] ?? null;
+  if (!suggestion) return null;
+  if (opts?.allowedExpertIds && !opts.allowedExpertIds.includes(suggestion.id)) return null;
+  return suggestion;
+}
