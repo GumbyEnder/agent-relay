@@ -1060,41 +1060,6 @@ const ABBREVIATION = new Set([
 ]);
 
 /**
- * #21313 item 1 (round 7): the abbreviation tokens whose period is NOT a
- * sentence end for the logical-sentence grouping layer — the live-figures
- * ABBREVIATION list plus U.A.E., LLC., Ave., Rd. Matched as the word token
- * IMMEDIATELY BEFORE the final dot, so ordinary words ("sales.", "fraud.",
- * "receipts.") are never treated as abbreviations.
- */
-const ABBREV_BOUNDARY = new Set([...ABBREVIATION, "u.a.e", "llc", "ave", "rd"]);
-
-/**
- * #21313 item 1 (round 7): does this piece end MID-SENTENCE — at an ellipsis
- * ("...", "…") or at a known abbreviation period ("U.S.", "Inc.", "e.g.", a
- * single capital initial "J.") — with optional closing quotes/brackets after
- * the mark? The piece splitter cuts at EVERY ". ", so these boundaries shatter
- * one logical sentence into pieces; settleUnsourcedPercentages merges them
- * before range removal, or the guard emits partial sentences ("Keep receipts.
- * sales.", "Bank transactions…", "3-month transactions…"). The abbreviation
- * test is precise — the word before the final dot must be a known
- * abbreviation, a multi-dot acronym (U.S / U.S.A / e.g) or a single initial;
- * "sales." / "fraud." are ordinary sentence ends and never merge.
- */
-function endsMidSentenceBoundary(piece: string): boolean {
-  const core = piece.replace(/["'’”)\]]+$/, "");
-  if (/(?:\.{3,}|…)$/.test(core)) return true;
-  // The token is the word BEFORE the final dot (the dot itself is the mark):
-  // "U.S." -> "u.s", "Inc." -> "inc", "J." -> "j". Stripping it keeps the
-  // lookup aligned with ABBREVIATION's dotless entries.
-  const token = (core.match(/[A-Za-z.]+$/)?.[0] ?? "").replace(/\.$/, "").toLowerCase();
-  return (
-    ABBREV_BOUNDARY.has(token) ||
-    /^[a-z](?:\.[a-z])+$/.test(token) ||
-    /^[a-z]$/.test(token)
-  );
-}
-
-/**
  * The line split into [sentence, separator, sentence, …] — the same alternating shape
  * `String.split` gave, so the caller's loop is unchanged, but a period inside an
  * abbreviation is not a boundary. A period followed by a lower-case word is not one
@@ -2896,9 +2861,9 @@ const DISCOUNT_WORD = /\b(?:discount|discounts|off|deal|deals|promo|promotions?)
 const PRESCRIPTIVE_BENCHMARK =
   /\b(keep|maintain|stay|stays|aim\s+for)\b((?:\s+[a-z][\w-]*){0,5}?)\s+(below|under|above|over|less than|no more than)\s+(\d+(?:\.\d+)?)\s*(?:%|per\s?cent)(?![\w])/gi;
 const GROUP_STATISTIC =
-  /\b(?:(?:about|around|roughly|nearly|almost|approximately|over|more than)\s+)?\d+(?:\.\d+)?\s*(?:%|per\s?cent)\s+of\s+(?:[a-z][a-z-]*\s+){0,4}(?:businesses|bakeries|shops|restaurants|startups|companies)\b/gi;
+  /\b(?:(?:about|around|roughly|nearly|almost|over|more than)\s+)?\d+(?:\.\d+)?\s*(?:%|per\s?cent)\s+of\s+(?:[a-z][a-z-]*\s+){0,4}(?:businesses|bakeries|shops|restaurants|startups|companies)\b/gi;
 /** The "N% of" head of a group-statistic match — the part a rewrite replaces. */
-const STAT_HEAD = /^(?:(?:about|around|roughly|nearly|almost|approximately|over|more than)\s+)?\d+(?:\.\d+)?\s*(?:%|per\s?cent)\s+of\b/i;
+const STAT_HEAD = /^(?:(?:about|around|roughly|nearly|almost|over|more than)\s+)?\d+(?:\.\d+)?\s*(?:%|per\s?cent)\s+of\b/i;
 /** The threshold tail of a prescriptive match — removed, " in check" takes its place. */
 const THRESHOLD_TAIL = /\s+(?:below|under|above|over|less than|no more than)\s+\d+(?:\.\d+)?\s*(?:%|per\s?cent)(?![\w])$/i;
 
@@ -2938,25 +2903,8 @@ function hasTrackingClause(subjectPart: string): boolean {
  */
 const TRAILING_PREP = /\s+(?:to|of|at|in|on|with|by|from)$/i;
 
-/**
- * One word of an " of <object>" tail. #21313 item 1 (round 7): an object word
- * may carry abbreviation periods — internal dots ("U.S", "e.g", "U.S.A") and
- * a trailing period when ANOTHER object word follows ("of Acme Inc. sales",
- * "of U.S. Bank transactions"). The trailing period is consumed only when
- * whitespace + a word follows it, so a sentence-final period is never eaten
- * and the clause-local remainder stays clean. Without this the tail stopped
- * at "Inc"/"U" and the clause-local removal left "sales." / ".S. …" behind.
- */
-const OF_TAIL_WORD = String.raw`[a-z0-9][\w-]*(?:\.[a-z0-9][\w-]*)*(?:\.(?=\s+[a-z0-9]))?`;
 /** Matches a trailing " of <object>" (1-6 words, digits allowed) after a percentage. */
-const OF_TAIL_RE = new RegExp(String.raw`^\s+of\s+(${OF_TAIL_WORD}(?:\s+${OF_TAIL_WORD}){0,5})`, "i");
-/**
- * Same word pattern, global — #21313 item 1: analyzeOfTail's stop-word
- * boundary scan must tokenize EXACTLY like the capture (one token per
- * whitespace-separated word, abbreviation dots included) or the stop-word
- * index lands on the wrong word.
- */
-const OF_TAIL_WORD_GLOBAL = new RegExp(OF_TAIL_WORD, "gi");
+const OF_TAIL_RE = /^\s+of\s+((?:[a-z0-9][\w-]*)(?:\s+[a-z0-9][\w-]*){0,5})/i;
 
 /**
  * Words that stop the "of" tail extension — conjunctions and relative words.
@@ -3259,9 +3207,7 @@ function analyzeOfTail(sentence: string, end: number): OfTailResult {
   if (stopIdx > 0) {
     // #20926 item 6: the tail runs into a boundary word. End the span before
     // it when it starts a new clause; noun coordination keeps the safe skip.
-    // #21313 item 1: tokenized with the SAME word pattern as the capture so
-    // abbreviation dots ("U.S.", "Inc.") keep the stop-word index aligned.
-    const boundary = [...m[1]!.matchAll(OF_TAIL_WORD_GLOBAL)][stopIdx];
+    const boundary = [...m[1]!.matchAll(/[a-z0-9][\w-]*/gi)][stopIdx];
     if (boundary) {
       const boundaryStart = end + (m[0].length - m[1].length) + boundary.index;
       const rest = sentence.slice(boundaryStart + boundary[0].length);
@@ -3310,108 +3256,6 @@ interface PercentCandidate {
   end: number;
   replacement: string;
   phrase: string;
-  /** #21083 item 6: unsourced descriptive benchmark — remove its whole sentence, never rephrase into another unsupported claim. */
-  dropSentence?: boolean;
-}
-
-/**
- * #21027 item 4 (C-02 follow-up): a percentage RANGE — "between 55% and
- * 65%", "55% to 65%". The whole range is ONE candidate span, so a rewrite
- * can never leave a half-removed endpoint ("55% and a share", "between a
- * share and a share"). The optional "between" is part of the match so the
- * prescriptive read drops it together with the figures.
- */
-const RANGE_BENCHMARK =
-  /\b(?:between\s+)?\d+(?:\.\d+)?\s*(?:%|per\s?cent)\s+(?:and|to)\s+\d+(?:\.\d+)?\s*(?:%|per\s?cent)/gi;
-
-/**
- * #21027 item 4 (C-02 follow-up): a descriptive benchmark predicated by a
- * copula — "…is generally 60% of total sales". Group 1 captures the copula
- * so the replacement keeps it ("is a share of"); the hedging/quantifying
- * adverbs are consumed INSIDE the span, so they are never stranded before
- * the replacement ("is approximately a share of" is not English).
- */
-const DESCRIPTIVE_BENCHMARK =
-  /\b(is|are)\s+(?:(?:generally|typically|usually|commonly|often|normally|approximately|roughly|about|around|nearly|almost)\s+)?\d+(?:\.\d+)?\s*(?:%|per\s?cent)\s+of\b/gi;
-
-/** The prescriptive heads, for the range pass's verb-led read (#21027 item 4). */
-const PRESCRIPTIVE_VERB_RE = /\b(?:keep|maintain|stay|stays|aim\s+for)\b/i;
-
-/**
- * #21241 item 3 (round 4): a preposition that can sit just before a
- * prescriptive range ("Keep food cost AT 28% to 35%", "… around …", "… to …").
- * The prescriptive "in check" rewrite consumes it with the range so the result
- * is "Keep food cost in check" and never "… at in check". "for" is absent for
- * the same reason as in TRAILING_PREP: it is the tail of "aim for".
- */
-const RANGE_LEAD_PREP = /\s+(?:at|around|about|near|to|of|in|on|by|with)\s*$/i;
-
-/**
- * #21241 item 3: a conjunction that can open the range's own clause right
- * after a comma ("… costs, WHILE failures are 2% to 3%.") — stripped from the
- * grounding phrase of a clause-level removal so the subject stems stay scoped.
- */
-const RANGE_CLAUSE_JOINER = /^\s*(?:while|whereas|when|whenever|although|though|since|unless|until|once|because)\b/i;
-
-/**
- * #21241 item 3: a copula — its presence in the clause AFTER the last comma
- * marks that clause as descriptive ("failures ARE 2% to 3%"), so an earlier
- * prescriptive verb ("KEEP receipts and track costs, …") governing a different
- * subject must not make the range prescriptive.
- */
-const RANGE_CLAUSE_COPULA = /\b(?:is|are|was|were|be|been)\b/i;
-
-/**
- * #21241 item 3: the prescriptive read of a range is LOCAL to the range's own
- * clause. The clause after the last comma in `before` must carry the
- * prescriptive verb itself: an earlier "keep" governing a DIFFERENT subject
- * ("KEEP receipts and track costs, WHILE FAILURES ARE 2% to 3%.") does not
- * make the range prescriptive when the range's own clause has its own subject
- * + copula ("failures ARE …"). With no comma, the whole clause-local text is
- * the range's clause, so a prescriptive verb anywhere in it governs the range
- * ("KEEP FOOD COST at 28% to 35%" — "food cost" is the direct object).
- */
-function rangeIsPrescriptive(before: string): boolean {
-  const comma = before.lastIndexOf(",");
-  if (comma === -1) return PRESCRIPTIVE_VERB_RE.test(before);
-  const local = before.slice(comma + 1);
-  // A copula in the local clause with no prescriptive verb marks it
-  // descriptive on its own, whatever verb governs an earlier clause.
-  if (RANGE_CLAUSE_COPULA.test(local) && !PRESCRIPTIVE_VERB_RE.test(local)) return false;
-  return PRESCRIPTIVE_VERB_RE.test(before);
-}
-
-/** The clause-local text before `start` — after the last sentence/clause mark. */
-function clauseBefore(sentence: string, start: number): string {
-  const head = sentence.slice(0, start);
-  const cut = Math.max(
-    head.lastIndexOf("."), head.lastIndexOf("!"), head.lastIndexOf("?"),
-    head.lastIndexOf(";"), head.lastIndexOf(":"),
-  );
-  return head.slice(cut + 1);
-}
-
-/**
- * The grounding phrase for a candidate whose match does not carry its own
- * subject (#21027 item 4): the match plus up to 4 preceding clause words, so
- * the subject stems (prime, cost, target, …) scope the grounding check the
- * same way the prescriptive and group-statistic phrases do.
- */
-function contextPhrase(sentence: string, start: number, matchText: string): string {
-  const words = clauseBefore(sentence, start).trim().split(/\s+/).filter(Boolean).slice(-4);
-  return words.length ? `${words.join(" ")} ${matchText}` : matchText;
-}
-
-/**
- * True when a discount word sits in the match, in the 3 words right before
- * it, or in the 12 characters right after it — the offer guard the
- * prescriptive pass applies, extended to the range and copula reads
- * ("The discount is 20% of the price." is an offer, never a benchmark).
- */
-function hasDiscountContext(sentence: string, start: number, end: number, matchText: string): boolean {
-  if (DISCOUNT_WORD.test(matchText)) return true;
-  if (DISCOUNT_WORD.test(sentence.slice(end, end + 12))) return true;
-  return DISCOUNT_WORD.test(clauseBefore(sentence, start).trim().split(/\s+/).slice(-3).join(" "));
 }
 
 /**
@@ -3478,104 +3322,6 @@ function collectPercentCandidates(sentence: string): PercentCandidate[] {
     const startsSentence = !before || /[.!?:]$/.test(before);
     const replacement = startsSentence || /^[A-Z]/.test(m[0]) ? "A share of" : "a share of";
     out.push({ start: m.index!, end: m.index! + head[0].length, replacement, phrase: m[0] });
-  }
-  // #21027 item 4 (C-02 follow-up): percentage RANGE benchmarks. Two reads —
-  // a prescriptive range ("Keep prime cost between 55% and 65%.") rewrites to
-  // "in check" like the threshold path (consuming a trailing " of <object>",
-  // and skipping the whole candidate when that tail cannot be consumed
-  // cleanly), while a descriptive range is an UNSOURCED CLAIM and must never
-  // be reworded into "a substantial share" (#21241 item 3: that replaces one
-  // unsupported claim with another). A descriptive range whose own clause is
-  // introduced by a comma + conjunction ("… costs, WHILE failures are 2% TO
-  // 3%.") loses just that clause and keeps the advice before it; any other
-  // descriptive range loses its whole sentence through the same dropSentence
-  // pipeline as the single-figure copula read (#21083 item 6). A range led by
-  // "from" ("rose from 40% to 50%") narrates a change, not a benchmark: left
-  // alone.
-  for (const m of sentence.matchAll(RANGE_BENCHMARK)) {
-    const start = m.index!;
-    const end = start + m[0].length;
-    const before = clauseBefore(sentence, start);
-    if (/\bfrom\s*$/i.test(before)) continue;
-    if (hasDiscountContext(sentence, start, end, m[0])) continue;
-    const phrase = contextPhrase(sentence, start, m[0]);
-    if (rangeIsPrescriptive(before)) {
-      const tail = analyzeOfTail(sentence, end);
-      if (tail.skip) continue;
-      // #21241 item 3: a preposition stranded before the range ("Keep food
-      // cost AT 28% to 35%") is consumed with the range, so the rewrite is
-      // "… in check" and never "… at in check" / "… to in check". The prep
-      // match swallows the whitespace around it, so the replacement carries
-      // its own leading space in that case.
-      let spanStart = start;
-      let replacement = "in check";
-      const prep = RANGE_LEAD_PREP.exec(before);
-      if (prep) {
-        spanStart = start - prep[0].length;
-        replacement = " in check";
-      }
-      out.push({ start: spanStart, end: tail.end, replacement, phrase });
-    } else {
-      // #21241 item 3: clause-local removal first — when the range's own
-      // clause opens with a comma + conjunction, the span runs from that
-      // comma to the end of the range (and its consumable of-tail), so
-      // "Keep receipts and track costs, WHILE failures are 2% to 3%." leaves
-      // "Keep receipts and track costs." with no dangling ", while". Without
-      // such a clause boundary the whole sentence goes.
-      const comma = before.lastIndexOf(",");
-      let clauseStart = -1;
-      let clausePhrase = phrase;
-      if (comma !== -1) {
-        const after = before.slice(comma + 1);
-        const joiner = RANGE_CLAUSE_JOINER.exec(after);
-        if (joiner) {
-          clauseStart = start - before.length + comma;
-          const body = after.slice(joiner[0].length).trim();
-          clausePhrase = body ? `${body} ${m[0]}` : phrase;
-        }
-      }
-      const tail = clauseStart === -1 ? null : analyzeOfTail(sentence, end);
-      if (clauseStart !== -1 && tail && !tail.skip) {
-        // #21264 item 4 (round 5): clause-local removal is ONLY safe when the
-        // removed clause runs cleanly to a sentence/clause boundary. Trailing
-        // text inside the clause ("of transactions AND CAN HIDE FRAUD",
-        // "EACH MONTH") would survive and reattach to the main clause,
-        // changing the meaning — so any leftover non-boundary text after the
-        // removal span drops the WHOLE sentence instead.
-        const rest = sentence.slice(tail.end);
-        // #21289 item 1 (round 6): the boundary anchors to the TRUE end of the
-        // sentence — only whitespace, final punctuation and closing quotes may
-        // remain after the span. A bare ellipsis is rejected (the piece splitter
-        // cut "2% to 3%... and can hide fraud." mid-sentence), and any leftover
-        // words (".S. transactions…") drop the whole sentence instead.
-        if (/^\s*(?!\.\.)(?:[.!?]+["'’”)\]]*\s*)?$/.test(rest)) {
-          out.push({ start: clauseStart, end: tail.end, replacement: "", phrase: clausePhrase });
-          continue;
-        }
-      }
-      out.push({ start, end, replacement: "", phrase, dropSentence: true });
-    }
-  }
-  // #21027 item 4 (C-02 follow-up): a descriptive benchmark predicated by a
-  // copula — "A typical prime cost target for restaurants is 60% of total
-  // sales." #21083 item 6: DESCRIPTIVE_BENCHMARK matches ANY percentage of a
-  // group ("failures are 3% of the total"), so rewording it to "a substantial
-  // share" replaces one unsupported claim with another ("substantial"). Mark
-  // the whole sentence for removal instead; surrounding sentences and every
-  // owner/evidence/calculated figure stay untouched. Grounded claims skip via
-  // candidateIsGrounded as before. A discount context ("The discount is 20%
-  // of the price.") is an offer, not a benchmark.
-  for (const m of sentence.matchAll(DESCRIPTIVE_BENCHMARK)) {
-    const start = m.index!;
-    const end = start + m[0].length;
-    if (hasDiscountContext(sentence, start, end, m[0])) continue;
-    out.push({
-      start,
-      end,
-      replacement: "",
-      phrase: contextPhrase(sentence, start, m[0]),
-      dropSentence: true,
-    });
   }
   // #20949 item 6: a coordinate imperative clause carries its own unsourced
   // figure ("…and avoid waste over 5%."). Its verb is not a prescriptive one,
@@ -3657,11 +3403,6 @@ const SUBJECT_STOP = new Set([
   "the", "and", "that", "with", "this", "their", "your", "from", "into", "are", "was",
   "not", "all", "each", "every", "about", "around", "roughly", "nearly", "almost",
   "small", "most", "per", "cent", "pct", "off",
-  // #21027 item 4: function words and hedging adverbs that never name the
-  // subject of a benchmark, added so the range/copula grounding phrases scope
-  // on real subject words (prime, cost, target, …) instead of these.
-  "between", "approximately", "generally", "typically", "usually", "commonly",
-  "often", "normally",
 ]);
 
 function subjectStemsOf(matchText: string): string[] {
@@ -3701,6 +3442,68 @@ function candidateIsGrounded(phrase: string, ownerSegments: string[], evidenceSe
   );
 }
 
+/**
+ * #21352 item 1 (narrow C-02 follow-up): the TWO original live unsourced
+ * descriptive benchmark sentences are removed WHOLE — line plus one adjacent
+ * newline — when they stand alone on their line (optionally as a `• `/`- `
+ * bullet) and nothing grounds them. This is deliberately narrow; every other
+ * shape keeps main's exact per-piece rewrite.
+ *
+ *   (a) the descriptive range predicate "is generally/typically between X%
+ *       and Y% of ..." — a structural copula + hedge read, so a prescriptive
+ *       imperative ("Keep food cost between 28% and 35%") never matches;
+ *   (b) the descriptive "approximately N% of <group>" claim that main would
+ *       otherwise mangle into "approximately a share of ..." — removed only
+ *       when EVERY candidate in the sentence is the group-statistic branch
+ *       ("a share" replacement) and none is grounded, so a prescriptive or
+ *       grounded figure sharing the line is never swept away.
+ */
+const DESCRIPTIVE_RANGE_PREDICATE =
+  /\bis\s+(?:generally|typically)\s+between\s+\d+(?:\.\d+)?%\s+and\s+\d+(?:\.\d+)?%\s+of\s+[^.!?]+/i;
+const APPROXIMATE_GROUP_CLAIM = /\bapproximately\s+\d+(?:\.\d+)?%\s+of\s+/i;
+const A_SHARE_REPLACEMENT = /^a share/i;
+
+function isRemovableDescriptiveBenchmarkLine(
+  line: string,
+  ownerSegments: string[],
+  evidenceSegments: string[],
+  calcKeys: Set<string>,
+): boolean {
+  const trimmed = line.trim();
+  if (!trimmed) return false;
+  // Optional bullet marker (`•` / `-`) — the reviewer's live bullet form.
+  const content = trimmed.replace(/^(?:\u2022|-)\s+/, "");
+  if (!content) return false;
+  // Standalone = exactly ONE clean sentence on the line (no internal ". "
+  // abbreviation split, no second sentence) ending in sentence punctuation.
+  // Anything else falls back to main's per-piece rewrite for that line.
+  if (content.split(/(?<=[.!?])\s+/).length !== 1) return false;
+  if (!/[.!?]$/.test(content)) return false;
+
+  // Hard rule: a line carrying ANY grounded figure or ANY non-descriptive
+  // (prescriptive / coordinate) candidate is never removed whole — those
+  // keep main's per-piece rewrite, so owner-stated targets and grounded
+  // figures can never be swept away by the new rule.
+  const candidates = collectPercentCandidates(content);
+  if (
+    candidates.some((c) => !A_SHARE_REPLACEMENT.test(c.replacement)) ||
+    candidates.some((c) => candidateIsGrounded(c.phrase, ownerSegments, evidenceSegments, calcKeys))
+  ) {
+    return false;
+  }
+
+  // (a) narrow descriptive range predicate, ungrounded.
+  const range = content.match(DESCRIPTIVE_RANGE_PREDICATE);
+  if (range && !candidateIsGrounded(range[0], ownerSegments, evidenceSegments, calcKeys)) {
+    return true;
+  }
+
+  // (b) "approximately N% of <group>" claim main mangles into
+  //     "approximately a share of ..." — standalone, with at least one
+  //     group-statistic candidate (all verified ungrounded above).
+  return APPROXIMATE_GROUP_CLAIM.test(content) && candidates.length > 0;
+}
+
 export function settleUnsourcedPercentages(text: string, opts: UnsourcedPercentOptions = {}): string {
   const body = String(text ?? "");
   if (!body || !/\d/.test(body)) return body;
@@ -3724,86 +3527,35 @@ export function settleUnsourcedPercentages(text: string, opts: UnsourcedPercentO
   }
 
   // Lines are walked as-is (line breaks survive byte-for-byte), and each line
-  // is split into sentence pieces with their separators captured, so span
-  // rewrites replace ONE phrase span and nothing else (review #20846 defect 3)
-  // and flagged ungrounded descriptive sentences (#21083 item 6) are removed
-  // whole while surviving sentences and separators stay intact.
+  // is split into sentence pieces with their separators captured, so a rewrite
+  // replaces ONE phrase span and nothing else — indentation, separators and
+  // every other character stay exactly as written (review #20846 defect 3).
+  // #21352 item 1: a line that is ONE clean standalone descriptive benchmark
+  // sentence (range predicate or "approximately N% of" claim) and is entirely
+  // ungrounded is removed whole — the line and one adjacent newline go, the
+  // neighbour lines stay byte-for-byte.
   return body
     .split("\n")
-    .map((line) => {
-      // Even entries are sentences, odd entries the exact [ \t]+ separators
-      // after them (same split as before). Sentence-level rewrites keep their
-      // exact spans; a flagged ungrounded descriptive sentence is removed
-      // whole (#21083 item 6) and the surviving sentences rejoin on the
-      // original whitespace without double or trailing spaces. Line count is
-      // always preserved.
-      const parts = line.split(/(?<=[.!?])([ \t]+)/);
-      const rawPieces: Array<{ piece: string; sep: string }> = [];
-      for (let i = 0; i < parts.length; i += 2) {
-        rawPieces.push({ piece: parts[i] ?? "", sep: parts[i + 1] ?? "" });
-      }
-      // #21313 item 1 (round 7): LOGICAL-SENTENCE GROUPING before any
-      // classification. The raw splitter above cuts at EVERY ". " — including
-      // abbreviation periods ("Acme Inc.", "U.S.") and ellipses ("2% to 3%
-      // ...") — so one logical sentence landed in several pieces: a clause-
-      // local removal left its tail behind ("Keep receipts. sales.") and a
-      // dropped sentence orphaned capitalized ("Bank transactions…") or digit
-      // ("3-month transactions…") continuations the old lowercase-only
-      // DANGLING_START sweep could never catch. An abbreviation or ellipsis is
-      // not a sentence end: merge those pieces so the range pass classifies,
-      // rewrites or drops the WHOLE sentence once, uniformly for lowercase,
-      // uppercase and digit continuations. Independent sentences (a true end
-      // mark like "sales." / "records.") never merge, so they stay intact.
-      const nodes: Array<{ piece: string; sep: string }> = [];
-      for (const raw of rawPieces) {
-        const prev = nodes[nodes.length - 1];
-        if (prev && raw.piece && endsMidSentenceBoundary(prev.piece)) {
-          prev.piece = `${prev.piece}${prev.sep}${raw.piece}`;
-          prev.sep = raw.sep;
-        } else {
-          nodes.push({ piece: raw.piece, sep: raw.sep });
-        }
-      }
-      const settled = nodes.map((n): string | null => {
-        if (!n.piece) return n.piece;
-        const candidates = collectPercentCandidates(n.piece);
-        if (!candidates.length) return n.piece;
-        const ungrounded = candidates.filter(
-          (c) => !candidateIsGrounded(c.phrase, ownerSegments, evidenceSegments, calcKeys),
-        );
-        if (ungrounded.some((c) => c.dropSentence)) {
-          console.warn(`[buzzy/percent] removed an unsourced descriptive benchmark sentence (${ungrounded[0]!.phrase})`);
-          return null;
-        }
-        let out = n.piece;
-        // Apply right-to-left so earlier spans keep their offsets.
-        for (const c of [...candidates].reverse()) {
-          if (candidateIsGrounded(c.phrase, ownerSegments, evidenceSegments, calcKeys)) continue;
-          out = out.slice(0, c.start) + c.replacement + out.slice(c.end);
-        }
-        return out;
-      });
-      // #21313 item 1 (round 7): the round-6 afterDrop + DANGLING_START sweep
-      // (drop the NEXT piece when it starts lower-case) is REPLACED by the
-      // logical-sentence grouping above — abbreviation/ellipsis continuations
-      // join their piece BEFORE classification, so a dropped sentence can
-      // never orphan a tail regardless of capitalization or digits. Keeping
-      // both would double-handle the same fragments.
-      let lastKept = -1;
-      for (let i = settled.length - 1; i >= 0; i--) {
-        if (settled[i] !== null) {
-          lastKept = i;
-          break;
-        }
-      }
-      let out = "";
-      for (let i = 0; i < nodes.length; i++) {
-        const s = settled[i];
-        if (s === null) continue;
-        out += s;
-        if (i < lastKept) out += nodes[i]!.sep;
-      }
-      return out;
-    })
+    .filter(
+      (line) =>
+        !isRemovableDescriptiveBenchmarkLine(line, ownerSegments, evidenceSegments, calcKeys),
+    )
+    .map((line) =>
+      line
+        .split(/(?<=[.!?])([ \t]+)/)
+        .map((piece, idx) => {
+          if (idx % 2 === 1) return piece; // the captured separator — never touched
+          const candidates = collectPercentCandidates(piece);
+          if (!candidates.length) return piece;
+          let out = piece;
+          // Apply right-to-left so earlier spans keep their offsets.
+          for (const c of [...candidates].reverse()) {
+            if (candidateIsGrounded(c.phrase, ownerSegments, evidenceSegments, calcKeys)) continue;
+            out = out.slice(0, c.start) + c.replacement + out.slice(c.end);
+          }
+          return out;
+        })
+        .join(""),
+    )
     .join("\n");
 }
