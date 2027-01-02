@@ -3514,6 +3514,68 @@ function candidateIsGrounded(phrase: string, ownerSegments: string[], evidenceSe
   );
 }
 
+/**
+ * #21352 item 1 (narrow C-02 follow-up): the TWO original live unsourced
+ * descriptive benchmark sentences are removed WHOLE — line plus one adjacent
+ * newline — when they stand alone on their line (optionally as a `• `/`- `
+ * bullet) and nothing grounds them. This is deliberately narrow; every other
+ * shape keeps main's exact per-piece rewrite.
+ *
+ *   (a) the descriptive range predicate "is generally/typically between X%
+ *       and Y% of ..." — a structural copula + hedge read, so a prescriptive
+ *       imperative ("Keep food cost between 28% and 35%") never matches;
+ *   (b) the descriptive "approximately N% of <group>" claim that main would
+ *       otherwise mangle into "approximately a share of ..." — removed only
+ *       when EVERY candidate in the sentence is the group-statistic branch
+ *       ("a share" replacement) and none is grounded, so a prescriptive or
+ *       grounded figure sharing the line is never swept away.
+ */
+const DESCRIPTIVE_RANGE_PREDICATE =
+  /\bis\s+(?:generally|typically)\s+between\s+\d+(?:\.\d+)?%\s+and\s+\d+(?:\.\d+)?%\s+of\s+[^.!?]+/i;
+const APPROXIMATE_GROUP_CLAIM = /\bapproximately\s+\d+(?:\.\d+)?%\s+of\s+/i;
+const A_SHARE_REPLACEMENT = /^a share/i;
+
+function isRemovableDescriptiveBenchmarkLine(
+  line: string,
+  ownerSegments: string[],
+  evidenceSegments: string[],
+  calcKeys: Set<string>,
+): boolean {
+  const trimmed = line.trim();
+  if (!trimmed) return false;
+  // Optional bullet marker (`•` / `-`) — the reviewer's live bullet form.
+  const content = trimmed.replace(/^(?:\u2022|-)\s+/, "");
+  if (!content) return false;
+  // Standalone = exactly ONE clean sentence on the line (no internal ". "
+  // abbreviation split, no second sentence) ending in sentence punctuation.
+  // Anything else falls back to main's per-piece rewrite for that line.
+  if (content.split(/(?<=[.!?])\s+/).length !== 1) return false;
+  if (!/[.!?]$/.test(content)) return false;
+
+  // Hard rule: a line carrying ANY grounded figure or ANY non-descriptive
+  // (prescriptive / coordinate) candidate is never removed whole — those
+  // keep main's per-piece rewrite, so owner-stated targets and grounded
+  // figures can never be swept away by the new rule.
+  const candidates = collectPercentCandidates(content);
+  if (
+    candidates.some((c) => !A_SHARE_REPLACEMENT.test(c.replacement)) ||
+    candidates.some((c) => candidateIsGrounded(c.phrase, ownerSegments, evidenceSegments, calcKeys))
+  ) {
+    return false;
+  }
+
+  // (a) narrow descriptive range predicate, ungrounded.
+  const range = content.match(DESCRIPTIVE_RANGE_PREDICATE);
+  if (range && !candidateIsGrounded(range[0], ownerSegments, evidenceSegments, calcKeys)) {
+    return true;
+  }
+
+  // (b) "approximately N% of <group>" claim main mangles into
+  //     "approximately a share of ..." — standalone, with at least one
+  //     group-statistic candidate (all verified ungrounded above).
+  return APPROXIMATE_GROUP_CLAIM.test(content) && candidates.length > 0;
+}
+
 export function settleUnsourcedPercentages(text: string, opts: UnsourcedPercentOptions = {}): string {
   const body = String(text ?? "");
   if (!body || !/\d/.test(body)) return body;
@@ -3540,8 +3602,16 @@ export function settleUnsourcedPercentages(text: string, opts: UnsourcedPercentO
   // is split into sentence pieces with their separators captured, so a rewrite
   // replaces ONE phrase span and nothing else — indentation, separators and
   // every other character stay exactly as written (review #20846 defect 3).
+  // #21352 item 1: a line that is ONE clean standalone descriptive benchmark
+  // sentence (range predicate or "approximately N% of" claim) and is entirely
+  // ungrounded is removed whole — the line and one adjacent newline go, the
+  // neighbour lines stay byte-for-byte.
   return body
     .split("\n")
+    .filter(
+      (line) =>
+        !isRemovableDescriptiveBenchmarkLine(line, ownerSegments, evidenceSegments, calcKeys),
+    )
     .map((line) =>
       line
         .split(/(?<=[.!?])([ \t]+)/)
