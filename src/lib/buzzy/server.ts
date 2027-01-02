@@ -239,6 +239,7 @@ import {
   type UntrustedSource,
 } from "./untrusted";
 import { parsePastedTables, stripUnverifiedTableFigures, type TablePayload } from "./dataSheet";
+import { bookkeepingFigureEvidence, runBookkeepingReconcilePass } from "./bookkeepingReconcile";
 import {
   asksToManageSchedule,
   manageSchedule,
@@ -1473,6 +1474,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // #203 (BZ-J05): the complaint journey's own interview, so a started complaint
   // asks its five questions in order instead of stalling after the first one.
   let complaintJob = false;
+  // #21097 item 3 / #21103 option B: the bookkeeping-prep journey. When THIS job
+  // carries that recipe, the turn reuses the same deterministic reconciliation
+  // pass a fresh no-job chat arms from message text alone.
+  let bookkeepingJob = false;
   // Once this turn has read a table, calculate + render_sheet stay on the table for
   // every later round (review 16728: read → calculate → build-sheet lost the renderer).
   let sheetToolsKept = false;
@@ -1530,6 +1535,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     researchJob = journey === "research-brief";
     dataSheetJob = journey === "data-sheet";
     complaintJob = journey === "complaint-resolution";
+    bookkeepingJob = journey === "bookkeeping-prep";
     journeyDiscovery = discoveryFor(journey);
     if (journeyDiscovery.length) {
       const collect = (value: unknown, into: Record<string, string>) => {
@@ -1581,6 +1587,100 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   if (complaintJob && journeyDiscovery.length) {
     const target = complaintCorrectionTarget(message);
     if (target && journeyDiscovery.some((q) => q.id === target)) complaintCorrectionSlot = target;
+  }
+  // ── #21097 item 3 / brief #21103 option B: deterministic bookkeeping reconciliation ──
+  // A turn armed as a bookkeeping reconciliation — a FRESH no-job chat whose message
+  // text alone names the bookkeeping-prep recipe (or asks for a draft worksheet that
+  // matches receipts to a bank statement) together with R#/S# entries, or an ACTIVE
+  // bookkeeping-prep job whose message supplies entries, refs or an explicit
+  // confirmation — is answered by the pure matcher in bookkeepingReconcile.ts, NEVER
+  // by model arithmetic. This is the cleanest safe point: it runs before project
+  // hydration, before the reply model, before tool selection and before any document
+  // export, so on an armed turn NO tool can fire (no create_document, no send), no
+  // job row is created, and response.document/artifacts are never set. The
+  // deterministic text reaches the client through req.onText (the streaming lane) and
+  // the returned ChatResponse.reply (the JSON lane), exactly like the pass-down and
+  // cloud-sync quick paths. The figure guard STILL runs on the final text: the
+  // worksheet's exact figures ride in as calcTexts evidence, so they are never
+  // stripped — and an invented figure in the surrounding text would still be.
+  const bookkeepingEvidenceTexts: string[] = [];
+  // #21164 item 2 defect 6: the try below wraps ONLY the pure computation —
+  // runBookkeepingReconcilePass, which is total by design and touches no DB,
+  // no stream and no model. Everything with SIDE EFFECTS (the message rows,
+  // the session touch, the streaming lane, the read-aloud and the usage
+  // ledger) runs AFTER it, outside the try: a throw in the pure computation
+  // falls through to the ordinary turn exactly once, BEFORE anything has
+  // been saved or streamed, and a throw after side effects began can never
+  // re-run the ordinary turn over the same message.
+  let bookkeepingPass: ReturnType<typeof runBookkeepingReconcilePass> | null = null;
+  try {
+    bookkeepingPass = runBookkeepingReconcilePass({
+      message,
+      historyUserTexts: history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")),
+      historyAssistantTexts: history.filter((h) => h.role === "assistant").map((h) => String(h.content ?? "")),
+      activeBookkeepingJob: bookkeepingJob,
+    });
+  } catch (err) {
+    // The pass is pure and total (parse problems become an ask-to-correct reply);
+    // a throw here is a code bug, and NOTHING has been written or streamed yet,
+    // so degrading to the ordinary turn is safe. Log it loudly.
+    console.error("[buzzy/bookkeeping] deterministic pass failed — falling through:", err instanceof Error ? err.message : err);
+  }
+  if (bookkeepingPass?.armed && bookkeepingPass.reply) {
+    bookkeepingEvidenceTexts.push(...(bookkeepingPass.evidenceTexts ?? []));
+    // The guard runs HERE, on the final deterministic text, with the same evidence
+    // construction the settle pipeline uses — the worksheet's figures are admitted
+    // as calcTexts, nothing is exempt, and a fabricated figure would be stripped.
+    const historyOwnerTexts = history.filter((h) => h.role === "user").map((h) => String(h.content ?? ""));
+    const guarded = stripUnverifiedTableFigures(bookkeepingPass.reply, bookkeepingFigureEvidence({
+      evidenceTexts: bookkeepingEvidenceTexts,
+      message,
+      historyOwnerTexts,
+      inJourney: bookkeepingJob,
+    }));
+    if (guarded.text !== bookkeepingPass.reply) {
+      console.warn("[buzzy/bookkeeping] stripped unsourced figures:", guarded.stripped.join(", "));
+      noteGuard(trace, "bookkeeping_figures_stripped");
+    }
+    const replyText = guarded.text;
+    noteGuard(trace, "bookkeeping_reconcile");
+    // Side effects from here on are OUTSIDE the fall-through try (defect 6):
+    // if any of them throws, the error surfaces from the turn itself — it is
+    // never answered a second time by the ordinary path.
+    await sql`
+      INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content)
+      VALUES (${userId}, ${jobId}, ${turnSessionId}, 'user', ${message})
+    `;
+    if (turnSessionId) await touchSession(sql, turnSessionId, userId);
+    req.onText?.(replyText);
+    if (surface === "voice") req.speech?.onText?.(replyText);
+    // T-16: this quick path makes no reply-model call, so the read-aloud (voice
+    // lane only) is the row's ONLY usage source — its tokens land on the row when
+    // it ran and reported; unknown stays NULL, never 0-from-missing.
+    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText, voiceCompletion, req.voiceName) : null;
+    const readUsage = read?.usage ?? null;
+    const readCost = read ? await priceReadout(read) : null;
+    const spoke = read?.spoken ?? false;
+    await sql`
+      INSERT INTO buzzy_chat_messages
+        (user_id, job_id, session_id, role, content,
+         prompt_tokens, completion_tokens, total_tokens, latency_ms, model, cost_usd, attempt_id)
+      VALUES
+        (${userId}, ${jobId}, ${turnSessionId}, 'assistant', ${replyText},
+         ${readUsage?.promptTokens ?? null}, ${readUsage?.completionTokens ?? null},
+         ${readUsage?.totalTokens ?? null}, ${Date.now() - turnStart}, 'bookkeeping-reconcile', ${readCost}, ${req.attemptId ?? null})
+    `;
+    return {
+      ok: true,
+      reply: replyText,
+      ...(read && !read.spoken && !req.speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
+      sessionId: mintedSessionId ?? undefined,
+      context: contextState(estimateTokens([...history, { role: "user", content: message }]) + CONTEXT_TOOL_OVERHEAD_TOKENS, ctxLimit, compacted, droppedCount),
+      timings: {
+        extractMs: 0, artMs: 0, llmMs: 0, honchoMs: 0, totalMs: Date.now() - turnStart, ttftMs: null, ttfaMs: null,
+        model: "bookkeeping-reconcile", surface, lane: spoke ? "audio" : "text",
+      },
+    };
   }
   // Hydrate the project for a turn that names one. The component on a project page
   // passes jobId and nothing else, so "what is this project?" was answered with "I
@@ -7289,7 +7389,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       tables: tablePayloads,
       pastedTables,
       historyTables: historyUserMessages.flatMap((t) => parsePastedTables(t)),
-      calcTexts: calcResultTexts,
+      // #21097 item 3: the deterministic bookkeeping figures of THIS turn ride as
+      // calcTexts evidence too (defense in depth — the armed quick path normally
+      // returns before this site, but a fall-through must not strip its own figures).
+      calcTexts: [...calcResultTexts, ...bookkeepingEvidenceTexts],
       // Approved option 1 (#20861): the renderer-computed total of the sheet
       // THIS turn rendered is evidence — the model was handed the figure by the
       // tool result (#908), so echoing it is not invention. Per-turn variable,
@@ -7499,7 +7602,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
         tables: tablePayloads,
         pastedTables,
         historyTables: historyUserMessages.flatMap((t) => parsePastedTables(t)),
-        calcTexts: calcResultTexts,
+        // #21097 item 3: same evidence as the first pass — the deterministic
+        // bookkeeping figures ride as calcTexts (defense in depth, see above).
+        calcTexts: [...calcResultTexts, ...bookkeepingEvidenceTexts],
         // Same evidence as the first pass (#20861 option 1). The late retry is a
         // text-only regeneration — no tool loop runs inside it — so this reads
         // THIS turn's renderedSheetTotal (null when nothing rendered): a stale
