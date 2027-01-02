@@ -23,10 +23,16 @@
  *   node scripts/acceptance-matrix.mjs                 # write the doc, print counts
  *   node scripts/acceptance-matrix.mjs --stdout        # print the table only
  *   node scripts/acceptance-matrix.mjs --out <path>    # write somewhere else
+ *   node scripts/acceptance-matrix.mjs --base <sha>    # header commit (default:
+ *                                                      #   github/main if present, else HEAD)
+ *   node scripts/acceptance-matrix.mjs --gh            # re-validate the child set
+ *                                                      #   against live GitHub (network)
  *
- * Needs network + an authenticated `gh`. Deliberately NOT part of test:ci:
- * it is an evidence generator, not a gate, and it must never be able to green
- * a build by failing to reach GitHub (it exits non-zero instead).
+ * Offline by default: the child set of #165 is validated structurally against
+ * the closed range, and every src/ and scripts/ hit is a real local file scan.
+ * It is deliberately NOT part of test:ci as a gate: it is an evidence
+ * generator, and --gh (the only network path) exits non-zero instead of
+ * writing a partial doc.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, readdirSync, statSync, mkdirSync, existsSync } from "node:fs";
@@ -44,6 +50,8 @@ const argOf = (name, fallback) => {
 };
 const OUT = argOf("--out", join(ROOT, "docs/acceptance/BZ-P04-MATRIX.md"));
 const STDOUT_ONLY = argv.includes("--stdout");
+const WITH_GH = argv.includes("--gh");
+const BASE_ARG = argOf("--base", null);
 
 // ── 1. the criteria, as written ────────────────────────────────────────────
 // `src` = the regex that must hit a file under src/ (glob narrows the search).
@@ -65,7 +73,7 @@ const MATRIX = [
     src: /ensureExecutionBoard/, glob: "execution.ts",
     test: null, anchor: null,
     cmd: "rg -n 'ensureExecutionBoard' src/lib/buzzy/execution.ts src/lib/buzzy/chat.nitro.ts",
-    note: "The approve path calls ensureExecutionBoard (chat.nitro.ts:4487) and the gate refuses without the approval audit, but no script in scripts/ asserts board+agent+ticket creation on Approve. test-sweep-files-docs-execution.ts asserts only acceptedDocumentForExecution.",
+    note: "The approve path calls ensureExecutionBoard (chat.nitro.ts:4767) and the gate refuses without the approval audit, but no script in scripts/ asserts board+agent+ticket creation on Approve. test-sweep-files-docs-execution.ts asserts only acceptedDocumentForExecution.",
   },
   {
     issue: 160, bz: "BZ-F025",
@@ -265,7 +273,7 @@ const MATRIX = [
     src: /export const STARTERS|starters/, glob: "starters.ts",
     test: "scripts/test-buzzy-resume.mjs", anchor: "BZ-F028 starting a journey creates a Not started job",
     cmd: "node scripts/test-buzzy-resume.mjs http://127.0.0.1:8090",
-    note: "Asserts a started journey is durable with its starter marker. The older 'exactly three starters' check is stale — starters.ts now ships seven.",
+    note: "Asserts a started journey is durable with its starter marker. The older 'exactly three starters' check is stale — starters.ts now ships eight.",
   },
   {
     issue: 187, bz: "BZ-F029",
@@ -453,46 +461,80 @@ const MATRIX = [
   },
 ];
 
-// ── 2. the children, from GitHub ───────────────────────────────────────────
+// ── 2. the children ────────────────────────────────────────────────────────
+// Offline by default: the child set is validated structurally (exactly 50
+// rows, unique issue numbers inside the closed range, none the umbrella).
+// With --gh the set is additionally re-validated against the live umbrella
+// body and issue search; that path needs network + an authenticated `gh` and
+// exits 1 rather than writing a partial doc.
 function gh(args) {
   try {
     return execFileSync("gh", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   } catch (err) {
     console.error(`gh ${args.join(" ")} failed:\n${err.stderr || err.message}`);
-    console.error("This generator needs network + an authenticated gh. It writes nothing and exits 1.");
+    console.error("The --gh path needs network + an authenticated gh. It writes nothing and exits 1.");
     process.exit(1);
   }
 }
 
-const umbrella = JSON.parse(gh(["issue", "view", String(UMBRELLA), "--repo", REPO, "--json", "body"]));
-const inventory = [];
-const inv = umbrella.body.split(/^## Delivery inventory$/m)[1] ?? "";
-for (const m of inv.matchAll(/^- \[ \] #(\d+) — (.+)$/gm)) inventory.push({ number: Number(m[1]), title: m[2].trim() });
+let ghChildren = null;
+if (WITH_GH) {
+  const umbrella = JSON.parse(gh(["issue", "view", String(UMBRELLA), "--repo", REPO, "--json", "body"]));
+  const inventory = [];
+  const inv = umbrella.body.split(/^## Delivery inventory$/m)[1] ?? "";
+  for (const m of inv.matchAll(/^- \[ \] #(\d+) — (.+)$/gm)) inventory.push({ number: Number(m[1]), title: m[2].trim() });
 
-const searched = JSON.parse(
-  gh(["issue", "list", "--repo", REPO, "--state", "all", "--limit", "200",
-      "--search", "#165 in:body", "--json", "number,title,state"]),
-);
+  const searched = JSON.parse(
+    gh(["issue", "list", "--repo", REPO, "--state", "all", "--limit", "200",
+        "--search", "#165 in:body", "--json", "number,title,state"]),
+  );
 
-const byNumber = new Map();
-for (const it of inventory) {
-  if (it.number >= RANGE[0] && it.number <= RANGE[1] && it.number !== UMBRELLA) {
-    byNumber.set(it.number, { ...it, via: "umbrella inventory" });
+  const byNumber = new Map();
+  for (const it of inventory) {
+    if (it.number >= RANGE[0] && it.number <= RANGE[1] && it.number !== UMBRELLA) {
+      byNumber.set(it.number, { ...it, via: "umbrella inventory" });
+    }
+  }
+  for (const s of searched) {
+    if (s.number >= RANGE[0] && s.number <= RANGE[1] && s.number !== UMBRELLA && byNumber.has(s.number)) {
+      byNumber.get(s.number).state = s.state;
+      byNumber.get(s.number).via = "gh search + umbrella inventory";
+    }
+  }
+  ghChildren = [...byNumber.values()].sort((a, b) => a.number - b.number);
+  const notClosed = ghChildren.filter((c) => c.state && c.state !== "CLOSED");
+  if (ghChildren.length !== 50 || notClosed.length) {
+    console.error(`expected 50 closed children in ${RANGE[0]}–${RANGE[1]}, got ${ghChildren.length}`
+      + (notClosed.length ? ` (not closed: ${notClosed.map((c) => `#${c.number}`).join(", ")})` : ""));
+    process.exit(1);
   }
 }
-for (const s of searched) {
-  if (s.number >= RANGE[0] && s.number <= RANGE[1] && s.number !== UMBRELLA && byNumber.has(s.number)) {
-    byNumber.get(s.number).state = s.state;
-    byNumber.get(s.number).via = "gh search + umbrella inventory";
+
+// Structural validation of the criterion set (always runs, offline-safe).
+{
+  const issues = MATRIX.map((r) => r.issue);
+  if (MATRIX.length !== 50) {
+    console.error(`expected 50 criteria rows, got ${MATRIX.length}`);
+    process.exit(1);
+  }
+  if (new Set(issues).size !== issues.length) {
+    console.error("duplicate issue numbers in MATRIX — every criterion needs exactly one row");
+    process.exit(1);
+  }
+  const bad = issues.filter((n) => n < RANGE[0] || n > RANGE[1] || n === UMBRELLA);
+  if (bad.length) {
+    console.error(`issue numbers outside the closed child range ${RANGE[0]}–${RANGE[1]}: ${bad.map((n) => `#${n}`).join(", ")}`);
+    process.exit(1);
+  }
+  if (ghChildren) {
+    const missing = issues.filter((n) => !ghChildren.some((c) => c.number === n));
+    if (missing.length) {
+      console.error(`row(s) not children of #${UMBRELLA} per GitHub: ${missing.map((n) => `#${n}`).join(", ")}`);
+      process.exit(1);
+    }
   }
 }
-const children = [...byNumber.values()].sort((a, b) => a.number - b.number);
-const notClosed = children.filter((c) => c.state && c.state !== "CLOSED");
-if (children.length !== 50 || notClosed.length) {
-  console.error(`expected 50 closed children in ${RANGE[0]}–${RANGE[1]}, got ${children.length}`
-    + (notClosed.length ? ` (not closed: ${notClosed.map((c) => `#${c.number}`).join(", ")})` : ""));
-  process.exit(1);
-}
+const children = ghChildren ?? MATRIX.map((r) => ({ number: r.issue, title: r.criterion, via: "offline structural validation" }));
 
 // ── 3. the two real searches ───────────────────────────────────────────────
 const walk = (dir) => {
@@ -552,14 +594,30 @@ if (rows.length !== children.length) {
 const counts = { total: rows.length, PASS: count("PASS"), PARTIAL: count("PARTIAL"), UNPROVEN: count("UNPROVEN") };
 
 // ── 4. render ──────────────────────────────────────────────────────────────
-// The header must name the product base, not whichever branch this happens to run on:
-// a rerun of this generator on a docs branch used to rewrite the header to that branch's
-// HEAD, so the doc claimed to describe a commit that is not main.
+// The header must name a real, resolvable base commit: --base <sha> when given
+// (so regeneration after a commit is deterministic), else the product base
+// github/main when this checkout has it, else HEAD. A rerun of this generator
+// on a docs branch used to rewrite the header to that branch's HEAD, so the
+// doc claimed to describe a commit that is not main.
 const revOf = (ref) => {
   try { return execFileSync("git", ["rev-parse", "--verify", "--quiet", ref], { cwd: ROOT, encoding: "utf8" }).trim() || null; }
   catch { return null; }
 };
-const baseRef = revOf("refs/remotes/github/main") ? "refs/remotes/github/main" : "HEAD";
+let baseRef, baseLabel;
+if (BASE_ARG) {
+  baseRef = BASE_ARG;
+  baseLabel = "pinned base";
+  if (!revOf(baseRef)) {
+    console.error(`--base ${BASE_ARG} does not resolve to a commit in this repository — refusing to write a header that names a commit that is not here`);
+    process.exit(1);
+  }
+} else if (revOf("refs/remotes/github/main")) {
+  baseRef = "refs/remotes/github/main";
+  baseLabel = "github/main";
+} else {
+  baseRef = "HEAD";
+  baseLabel = "HEAD";
+}
 const sha = revOf(baseRef);
 const tree = execFileSync("git", ["rev-parse", `${baseRef}^{tree}`], { cwd: ROOT, encoding: "utf8" }).trim();
 const cell = (s) => String(s).replace(/\|/g, "\\|");
@@ -582,7 +640,7 @@ const unproven = rows.filter((r) => r.verdict === "UNPROVEN");
 
 const doc = `# BZ-P04 acceptance matrix — the 50 criteria of #165, mapped to main
 
-Generated by \`scripts/acceptance-matrix.mjs\` from \`github/main\` at
+Generated by \`scripts/acceptance-matrix.mjs\` from \`${baseLabel}\` at
 \`${sha}\` (tree \`${tree}\`). Reference gate: #210
 (independent live acceptance, umbrella #165).
 
@@ -594,13 +652,16 @@ this and the symbol exists", never "the business journey was watched working by 
 ## How to regenerate
 
 \`\`\`
-node scripts/acceptance-matrix.mjs            # rewrites this file, prints the counts
-node scripts/acceptance-matrix.mjs --stdout   # prints the table, writes nothing
+node scripts/acceptance-matrix.mjs                 # rewrites this file, prints the counts
+node scripts/acceptance-matrix.mjs --stdout        # prints the table, writes nothing
+node scripts/acceptance-matrix.mjs --base <sha>    # names <sha> in the header (deterministic reruns)
+node scripts/acceptance-matrix.mjs --gh            # additionally re-validates the child set on GitHub
 \`\`\`
 
-Needs network and an authenticated \`gh\`. It is intentionally **not** in \`test:ci\`: it is an
-evidence generator, and a build must never go green because GitHub was unreachable (it exits 1
-instead of writing a partial doc).
+Runs offline by default: the 50-criterion set is validated structurally (unique issues inside
+the closed child range, one row each) and every src/ and scripts/ hit is a real local file
+scan. It is intentionally **not** in \`test:ci\`: it is an evidence generator. The \`--gh\` path
+is the only network use; if GitHub is unreachable it exits 1 instead of writing a partial doc.
 
 ## How the verdicts are assigned (no hand-editing)
 
