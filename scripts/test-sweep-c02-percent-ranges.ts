@@ -291,4 +291,43 @@ const OPTS = { ownerText: OWNER };
   check(o4 === "Keep food cost in check.", `#21264-4: clean sentence survives, offender dropped (got ${JSON.stringify(o4)})`);
 }
 
+// 10. #21289 item 1 (round 6): the clause-local boundary must anchor to the
+// TRUE end of the sentence — only whitespace, optional final punctuation and
+// optional closing quotes may remain after the removal span. Two reviewer
+// strings leave real words behind the span ("…of U.S." split from "transactions
+// and can hide fraud.", and "3%… and can hide fraud."), so the WHOLE sentence
+// — including its split-off lowercase tail piece — must go.
+{
+  const u1 =
+    "Keep receipts and track costs, while failures are 2% to 3% of U.S. transactions and can hide fraud.";
+  const o1 = settleUnsourcedPercentages(u1, OPTS);
+  check(o1 === "", `#21289-1: abbreviation-period tail drops the whole sentence (got ${JSON.stringify(o1)})`);
+  check(!o1.includes("S. transactions"), `#21289-1: no "S. transactions" fragment survives (got ${JSON.stringify(o1)})`);
+  check(!o1.includes("Keep receipts and track costs.S."), `#21289-1: no "costs.S." reattachment (got ${JSON.stringify(o1)})`);
+
+  const u2 = "Keep receipts, while failures are 2% to 3%... and can hide fraud.";
+  const o2 = settleUnsourcedPercentages(u2, OPTS);
+  check(o2 === "", `#21289-1: ellipsis tail drops the whole sentence (got ${JSON.stringify(o2)})`);
+  check(o2 !== "Keep receipts... and can hide fraud.", `#21289-1: no ellipsis reattachment (got ${JSON.stringify(o2)})`);
+
+  // Positive boundary control: the removed clause ends right at the sentence
+  // period, so clause-local removal stays and the advice survives.
+  const p1 = settleUnsourcedPercentages("Keep receipts and track costs, while failures are 2% to 3%.", OPTS);
+  check(p1 === "Keep receipts and track costs.", `#21289-1: clean sentence-end boundary stays clause-local (got ${JSON.stringify(p1)})`);
+
+  // Multi-sentence neighbor survival for BOTH bad strings.
+  for (const bad of [u1, u2]) {
+    const pre = settleUnsourcedPercentages(`Save every receipt. ${bad}`, OPTS);
+    check(pre === "Save every receipt.", `#21289-1: leading neighbor survives (got ${JSON.stringify(pre)})`);
+    const post = settleUnsourcedPercentages(`${bad} Keep a log of mileage.`, OPTS);
+    check(post === "Keep a log of mileage.", `#21289-1: trailing neighbor survives (got ${JSON.stringify(post)})`);
+    const both = settleUnsourcedPercentages(`Save every receipt. ${bad} Keep a log of mileage.`, OPTS);
+    check(both === "Save every receipt. Keep a log of mileage.", `#21289-1: both neighbors survive (got ${JSON.stringify(both)})`);
+    check(
+      !both.includes("S. transactions") && !both.includes("... and can hide fraud"),
+      `#21289-1: no dropped-sentence fragments in neighbor output (got ${JSON.stringify(both)})`,
+    );
+  }
+}
+
 console.log(`test-sweep-c02-percent-ranges: ${checks} checks passed`);

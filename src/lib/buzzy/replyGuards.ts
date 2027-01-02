@@ -3489,7 +3489,12 @@ function collectPercentCandidates(sentence: string): PercentCandidate[] {
         // changing the meaning — so any leftover non-boundary text after the
         // removal span drops the WHOLE sentence instead.
         const rest = sentence.slice(tail.end);
-        if (/^\s*(?:[.!?]|$)/.test(rest)) {
+        // #21289 item 1 (round 6): the boundary anchors to the TRUE end of the
+        // sentence — only whitespace, final punctuation and closing quotes may
+        // remain after the span. A bare ellipsis is rejected (the piece splitter
+        // cut "2% to 3%... and can hide fraud." mid-sentence), and any leftover
+        // words (".S. transactions…") drop the whole sentence instead.
+        if (/^\s*(?!\.\.)(?:[.!?]+["'’”)\]]*\s*)?$/.test(rest)) {
           out.push({ start: clauseStart, end: tail.end, replacement: "", phrase: clausePhrase });
           continue;
         }
@@ -3702,6 +3707,27 @@ export function settleUnsourcedPercentages(text: string, opts: UnsourcedPercentO
         }
         return out;
       });
+      // #21289 item 1 (round 6): a dropped sentence takes its split-off tail
+      // with it. The piece splitter cuts mid-sentence at abbreviation periods
+      // ("…of U.S." / "transactions and can hide fraud.") and ellipses
+      // ("2% to 3%…" / "and can hide fraud."), so the remainder of a dropped
+      // sentence sits in the NEXT piece starting lower-case. A lower-case-start
+      // piece right after a dropped sentence is a fragment, not a sentence —
+      // drop it too, or it reattaches to the next kept sentence and changes
+      // its meaning. (Same philosophy as dropTail in the live-figures pass.)
+      let afterDrop = false;
+      for (let i = 0; i < settled.length; i++) {
+        const piece = settled[i];
+        if (piece === null) {
+          afterDrop = true;
+          continue;
+        }
+        if (afterDrop && piece.trim() && DANGLING_START.test(piece)) {
+          settled[i] = null;
+          continue;
+        }
+        afterDrop = false;
+      }
       let lastKept = -1;
       for (let i = settled.length - 1; i >= 0; i--) {
         if (settled[i] !== null) {
