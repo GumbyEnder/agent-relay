@@ -3482,8 +3482,17 @@ function collectPercentCandidates(sentence: string): PercentCandidate[] {
       }
       const tail = clauseStart === -1 ? null : analyzeOfTail(sentence, end);
       if (clauseStart !== -1 && tail && !tail.skip) {
-        out.push({ start: clauseStart, end: tail.end, replacement: "", phrase: clausePhrase });
-        continue;
+        // #21264 item 4 (round 5): clause-local removal is ONLY safe when the
+        // removed clause runs cleanly to a sentence/clause boundary. Trailing
+        // text inside the clause ("of transactions AND CAN HIDE FRAUD",
+        // "EACH MONTH") would survive and reattach to the main clause,
+        // changing the meaning — so any leftover non-boundary text after the
+        // removal span drops the WHOLE sentence instead.
+        const rest = sentence.slice(tail.end);
+        if (/^\s*(?:[.!?]|$)/.test(rest)) {
+          out.push({ start: clauseStart, end: tail.end, replacement: "", phrase: clausePhrase });
+          continue;
+        }
       }
       out.push({ start, end, replacement: "", phrase, dropSentence: true });
     }

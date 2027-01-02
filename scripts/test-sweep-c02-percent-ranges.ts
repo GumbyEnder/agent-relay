@@ -263,4 +263,32 @@ const OPTS = { ownerText: OWNER };
   check(settleUnsourcedPercentages(fromForm, OPTS) === fromForm, `#21241-3: "from" change narration untouched (got ${JSON.stringify(settleUnsourcedPercentages(fromForm, OPTS))})`);
 }
 
+// 9. #21264 item 4 (round 5): clause-local removal is ONLY safe when the
+// removed descriptive clause runs cleanly to a sentence boundary. Trailing
+// text inside the clause ("of transactions and can hide fraud", "each month")
+// must never survive and reattach to the main clause — the WHOLE sentence
+// goes instead.
+{
+  const r1 = "Save every receipt, because failures are 2% to 3% of transactions and can hide fraud.";
+  const o1 = settleUnsourcedPercentages(r1, OPTS);
+  check(o1 !== "Save every receipt and can hide fraud.", `#21264-4: trailing fragment never reattached (got ${JSON.stringify(o1)})`);
+  check(o1 === "", `#21264-4: leftover clause text drops the whole sentence (got ${JSON.stringify(o1)})`);
+  check(settleUnsourcedPercentages(o1, OPTS) === o1, "#21264-4: whole-sentence drop idempotent");
+
+  const r2 = "Keep receipts and track costs, while failures are 2% to 3% each month.";
+  const o2 = settleUnsourcedPercentages(r2, OPTS);
+  check(o2 !== "Keep receipts and track costs each month.", `#21264-4: trailing adverbial never reattached (got ${JSON.stringify(o2)})`);
+  check(o2 === "", `#21264-4: mid-clause leftover drops the whole sentence (got ${JSON.stringify(o2)})`);
+  check(settleUnsourcedPercentages(o2, OPTS) === o2, "#21264-4: whole-sentence drop idempotent");
+
+  // Positive control: the removed clause ends right at the sentence period,
+  // so clause-local removal stays safe and the advice survives.
+  const o3 = settleUnsourcedPercentages("Keep receipts and track costs, while failures are 2% to 3%.", OPTS);
+  check(o3 === "Keep receipts and track costs.", `#21264-4: clean clause boundary keeps the advice (got ${JSON.stringify(o3)})`);
+
+  // Multi-sentence neighbor survival: only the offending sentence is dropped.
+  const o4 = settleUnsourcedPercentages("Keep food cost in check. Failures are generally between 2% and 3%.", OPTS);
+  check(o4 === "Keep food cost in check.", `#21264-4: clean sentence survives, offender dropped (got ${JSON.stringify(o4)})`);
+}
+
 console.log(`test-sweep-c02-percent-ranges: ${checks} checks passed`);
