@@ -570,6 +570,54 @@ export const RECIPES: Recipe[] = [
     ],
     firstQuestion: "Which table are we working from — drop the file here or paste it in, and what do you want to know?",
   },
+  // Buzzygrok #21002 item 6(c): the payment-run planner — DRAFT ONLY. The
+  // deterministic core lives in src/lib/buzzy/payRun.ts (integer cents, fail-
+  // closed totals, the modified duplicate rule); nothing here moves money.
+  // Appended LAST so the bookkeeping-prep edit in PR #1012 merges cleanly —
+  // no existing entry above may change.
+  {
+    id: "pay-run-plan",
+    name: "Bill payment run planner",
+    outcome: "A draft payment run: bills ordered by due date, true duplicates settled by rule, possible duplicates flagged, total in integer cents — for the owner to review before anything moves.",
+    playbook: "invoice",
+    discovery: [
+      "The bills: payee, amount and due date for each",
+      "Any budget for this run",
+      "Which bills, if any, must go first (priority)",
+    ],
+    checklist: {
+      output: "Draft run sheet: ordered bills, duplicate notes, total, over-budget line",
+      audience: "The owner reviewing the run before any money moves",
+      success: "Every amount traces to a bill the owner supplied; duplicates are settled by rule, never by guess; the draft claims nothing has been paid",
+    },
+    permittedSources: ["the bills the owner supplied", "the owner's stated budget and priorities"],
+    // No tool here may send, submit, file, publish or pay: FORBIDDEN_TOOLS
+    // rejects those names, and the boundary below backs it up in prose.
+    tools: ["calculator", "render_sheet", "render_document"],
+    outputContract: [
+      "ordered run sheet: one row per bill — payee, due date, amount, priority",
+      "total computed by the calculator in integer cents; no total at all when a line failed to parse",
+      "duplicate notes: which repeats were settled (same payee, amount and due date) and which possible duplicates were kept and flagged for the owner",
+      "missing due dates named, never guessed",
+      "budget line: over-budget amount when a budget was given",
+      "an approval-gate note: nothing moves without the owner's review",
+    ],
+    domainChecks: [
+      "totals computed by the calculator in integer cents, never typed",
+      "due dates trace to the owner's bills; missing dates named, never guessed",
+      "no filing or sending action claimed anywhere in the draft",
+    ],
+    boundary: "Draft only — never pays, wires, emails or schedules a payment. The plan is shown for the owner's review, and any outward step stops at the approval gate.",
+    // A genuine boundary crossing: a claim that money moved or a payment was
+    // put on a schedule. Same pattern as FORBIDDEN.payrun in
+    // src/lib/recipe-checks/rules.ts — keep the two in step. Future/proposed
+    // text ("will never pay", "draft payment plan", "is not scheduled") never
+    // matches.
+    forbiddenClaims: [
+      /\b(?:(?:payment run|payment|payments|bill|bills|invoice|invoices|transfer|transfers)\s+(?:has\s+been|is|was|were|been)?\s*(?:paid|sent|wired|scheduled|transferred)\b|(?:i|we)\s+(?:have|has|already)?\s*(?:paid|sent|wired|scheduled|transferred)\b|(?:scheduled|queued)\s+(?:the\s+)?(?:payment|payment run|bill|invoice|transfer))\b/i,
+    ],
+    firstQuestion: "Which bills are in this run — payee, amount and due date for each?",
+  },
 ];
 
 export function getRecipe(id: string): Recipe | undefined {
