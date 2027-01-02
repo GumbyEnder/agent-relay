@@ -102,9 +102,10 @@ check(
 );
 // Five: the "which picture?" answer for a 3D model returns early too (BZ044), and so does a count out loud (onBeat.ts).
 // A job passed down to its own board (passDown.ts) answers here and returns too.
+// Seven: the deterministic bookkeeping-reconcile quick path (#21097 item 3) also touches turnSessionId.
 check(
-  (body.match(/touchSession\(sql, turnSessionId, userId\)/g) || []).length === 6,
-  "all six touchSession sites bind the local",
+  (body.match(/touchSession\(sql, turnSessionId, userId\)/g) || []).length === 7,
+  "all seven touchSession sites bind the local",
 );
 check(
   body.includes("maybeSummarizeSession(sql, turnSessionId, userId)"),
@@ -132,9 +133,11 @@ check(
 // person's typed text and carries the id too: 16. The h01b citation-only
 // backstop adds the 17th honest exit: a turn that gathered sources but could
 // only return a citation fails here, and the minted id rides along.
+// The deterministic bookkeeping-reconcile pass (#21097 item 3) is the 18th:
+// it answers without the model and still carries the minted session id.
 check(
-  (body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length === 17,
-  "all 17 early returns after the mint carry the sessionId",
+  (body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length === 18,
+  "all 18 early returns after the mint carry the sessionId",
   String((body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length),
 );
 check(

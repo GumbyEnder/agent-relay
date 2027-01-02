@@ -729,20 +729,29 @@ async function main() {
   // once per turn, so a stale total from another sheet or turn cannot leak.
   const serverSrc = readFileSync(new URL("../src/lib/buzzy/server.ts", import.meta.url), "utf8");
   const callParts = serverSrc.split("stripUnverifiedTableFigures(").slice(1);
-  check("WIRING: server.ts calls stripUnverifiedTableFigures exactly twice (first pass + late retry)", callParts.length === 2, String(callParts.length));
+  // #21097 item 3 added a THIRD call site — the deterministic bookkeeping quick
+  // path — which vouches for its exact worksheet figures through
+  // bookkeepingFigureEvidence() instead of a sheet total. The two settle sites
+  // keep the original #20861 contract below.
   check(
-    "WIRING: the first pass passes sheetTotalText: renderedSheetTotal",
-    callParts[0] !== undefined && callParts[0].slice(0, 700).includes("sheetTotalText: renderedSheetTotal"),
-    callParts[0]?.slice(0, 200),
+    "WIRING: server.ts calls stripUnverifiedTableFigures three times (bookkeeping quick path + first pass + late retry)",
+    callParts.length === 3,
+    String(callParts.length),
+  );
+  const settleParts = callParts.filter((p) => p.slice(0, 900).includes("sheetTotalText: renderedSheetTotal"));
+  check(
+    "WIRING: BOTH settle passes (first pass + late retry) pass sheetTotalText: renderedSheetTotal",
+    settleParts.length === 2,
+    String(settleParts.length),
   );
   check(
-    "WIRING: the late retry passes sheetTotalText: renderedSheetTotal",
-    callParts[1] !== undefined && callParts[1].slice(0, 700).includes("sheetTotalText: renderedSheetTotal"),
-    callParts[1]?.slice(0, 200),
+    "WIRING: the bookkeeping quick path passes its figures via bookkeepingFigureEvidence — never a sheet total",
+    callParts[0]?.startsWith("bookkeepingPass.reply, bookkeepingFigureEvidence(") === true,
+    callParts[0]?.slice(0, 120),
   );
   const retryStart = serverSrc.indexOf("const guardLateRetryReply = async (");
-  const secondCall = serverSrc.indexOf("stripUnverifiedTableFigures(", serverSrc.indexOf("stripUnverifiedTableFigures(") + 1);
-  check("WIRING: the second call site lives inside the late-retry guard pass", retryStart > -1 && secondCall > retryStart, `retry=${retryStart} call=${secondCall}`);
+  const lastCall = serverSrc.lastIndexOf("stripUnverifiedTableFigures(");
+  check("WIRING: the late-retry call site lives inside the late-retry guard pass", retryStart > -1 && lastCall > retryStart, `retry=${retryStart} call=${lastCall}`);
   check(
     "WIRING: renderedSheetTotal is declared once per turn and assigned only from the render_sheet result",
     (serverSrc.match(/let renderedSheetTotal: string \| null = null;/g) ?? []).length === 1 &&
