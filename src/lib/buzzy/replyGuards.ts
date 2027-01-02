@@ -16,19 +16,35 @@
  */
 
 /**
- * Remove a mangled citation path fragment such as
+ * Remove mangled citation path fragments such as
  *   Source)/07:_Accounting_Applications/7.04:_Invoicing_-_Terms_of_Payment_and_Cash_Discounts
- * (H-47 Daily E2E #20887). A half-remembered link from the model has no `Source:`
- * colon and no `https://` URL left in it, so neither `SOURCE_LINE` nor `URL_IN_LINE`
- * (nor `urlsIn`) recognises it and both citation strippers pass it as prose.
- * Only the literal `Source)` / `Source]` (+ optional `(` / `[` wrapper) glued to a
- * space-free URL path is removed, and never inside code blocks or inline code.
+ * (H-47 Daily E2E #20887, extended for #21141 H-47). A half-remembered link from
+ * the model has no `Source:` colon and no `https://` URL left in it, so neither
+ * `SOURCE_LINE` nor `URL_IN_LINE` (nor `urlsIn`) recognises it and both citation
+ * strippers pass it as prose. Shapes removed — never inside code blocks or inline
+ * code:
+ *   1. `Source)` / `Source]` glued to a space-free path, with an optional `(` /
+ *      `[` wrapper and `**` emphasis on either side (the bold `**Source)** / …`
+ *      shape once slipped past the old gate, which was stricter than the match);
+ *   2. a markdown citation link whose target is NOT a URL —
+ *      `[Source](07:_…/page.md)`, targets may hold one level of nested parens
+ *      (`wiki/(2024)/…`); a real `https://` target is a well-formed citation and
+ *      is KEPT;
+ *   3. a wiki double-bracket link into the vault — `[[07:_…/7.04]]`;
+ *   4. a bare Obsidian vault path — `07:_Accounting_Applications/…` (the
+ *      colon-underscore space encoding is machine-generated: never natural prose,
+ *      never a well-formed citation on its own);
+ *   5. a dangling `Source)` / `Source]` with no path after it — the half-stripped
+ *      leftover. A balanced prose parenthetical (`(source)`) is NOT matched: the
+ *      lookbehind refuses a `(` right before the marker.
  */
 export function stripMangledCitationPaths(text: string): string {
   const body = String(text || "");
-  if (!/sources?\s*[)\]]\s*\//i.test(body)) return body;
+  // Cheap superset gate: every shape below carries a "source" marker, a
+  // `07:_`-style vault encoding, or a `[[` wiki opener.
+  if (!/sources?/i.test(body) && !/\b\d{1,3}(?:\.\d+)*:_[A-Za-z0-9]/.test(body) && !/\[\[/.test(body)) return body;
   const code = codeRanges(body);
-  const re = /[ \t]*(?:\(\s*|\[\s*)?\bSources?(?:\*\*)?\s*[)\]][ \t]*\/[^\s<>"'`)\]]+/gi;
+  const re = /[ \t]*(?:\**[ \t]*)?(?:\(\s*|\[\s*)?\bSources?(?:\*\*)?\s*[)\]]\**[ \t]*\/[^\s<>"'`)\]]+|[ \t]*\[\s*sources?(?:\s*\*\*)?\s*\]\((?:[^()\n]|\([^()\n]*\))*\)|\[\[[^\]\n]*(?:_:|\.md\b|\/)[^\]\n]*\]\]|\b\d{1,3}(?:\.\d+)*:_[A-Za-z0-9][A-Za-z0-9_.-]*(?:\/[^\s<>"'`)\]]*)*|(?<![\w(])(?:\[\s*|\*\*)?Sources?(?:\*\*)?\s*[)\]]\*\*(?![A-Za-z0-9])|(?<![\w(])(?:\[\s*|\*\*)?Sources?(?:\*\*)?\s*[)\]](?![A-Za-z0-9])/gi;
   let out = "";
   let last = 0;
   for (const m of body.matchAll(re)) {
@@ -36,13 +52,20 @@ export function stripMangledCitationPaths(text: string): string {
     const token = m[0];
     const end = start + token.length;
     if (code.some(([a, b]) => start >= a && end <= b)) continue;
+    // A markdown link whose target IS a URL is a well-formed citation — keep it.
+    if (/:\/\//.test(token)) continue;
     // Keep sentence punctuation that closed the fragment ("$500." keeps its dot).
     const tailPunct = (token.match(/[.,;:]+$/)?.[0]) ?? "";
     out += body.slice(last, start) + tailPunct;
     last = end;
   }
   if (!last) return body;
-  return (out + body.slice(last)).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n");
+  return (out + body.slice(last))
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    // A dangling marker left "sentence. ." debris when it closed a sentence that
+    // already had its dot ("$500. Source)") — collapse it back to one mark.
+    .replace(/([.!?])[ \t]+([.,;:])/g, "$1");
 }
 
 /**

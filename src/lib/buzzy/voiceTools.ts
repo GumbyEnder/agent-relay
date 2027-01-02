@@ -140,7 +140,13 @@ const STATED_PRICE =
  *  and are not in this list (17272). The end-up arm is first-person only: "what did
  *  the average buyer end up paying" is a market ask and stays out (the COMPARES_OR_
  *  JUDGES guard below also yields it the search). */
-const COMPUTES_FROM = /\b(?:margin|markup|total|profit|loss)\b|\b(?:i|we)\s+end\s+up\s+(?:paying|costing|spending)\b/i;
+// #21141 H-47 adds the owe family: "how much do they still owe" after "paid
+// $400" on "invoice R-220 was $1,250" computes from the person's OWN figures —
+// the STATED_PRICE arm ("paid $400") makes the handed-over price an operand, so
+// the exclusion runs and the pure-math turn gets no citation context at all.
+// The guard arms (named product, explicit search, compare/judge, outside data)
+// still yield every market ask above this gate.
+const COMPUTES_FROM = /\b(?:margin|markup|total|profit|loss)\b|\b(?:i|we)\s+end\s+up\s+(?:paying|costing|spending)\b|\b(?:owe|owes|owing|owed|outstanding)\b/i;
 
 /** The 17280 re-review (rule 2): an explicit search request beats the exclusion. "search
  *  the web for the total if the ticket costs 40 and parking costs 15" and "...at 70 cents
@@ -173,7 +179,10 @@ const EXTERNAL_DATA =
  *  sizes, counts and changes — so they moved to STATED_RATE/STATED_PRICE below: there
  *  the figure must be given as an input to compute from (a stated rate, or a handed-
  *  over price inside an ask that computes). */
-const FULLY_SPECIFIED_MATH = /\b(?:margin|markup|percent|times|plus|minus|divide|each)\b|per mile|%/i;
+// #21141 H-47 adds "math"/"maths": "just do the math here in chat" is a math
+// word in EVERY reading — unlike "average"/"total"/"cents", which are price-lookup
+// words too and stay out of this list.
+const FULLY_SPECIFIED_MATH = /\b(?:margin|markup|percent|times|plus|minus|divide|each|math|maths)\b|per mile|%/i;
 
 /** With only a capitalised word (Honda, not Sarah): facts about a product, not a person's
  *  diary ("Is Sarah available on Friday?" is not a search). */
