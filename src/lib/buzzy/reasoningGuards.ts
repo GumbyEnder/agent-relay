@@ -349,7 +349,7 @@ function checkDiscountedJobCosts(reply: string, ownerMessages: string[], current
       costs.push({ label: msg.replace(rateHrs[0], "").trim(), cents: Math.round(Number(rateHrs[1]) * Number(rateHrs[2]) * 100) });
       continue;
     }
-    const labelled = msg.match(/^([a-z][a-z +\/&-]{1,45}?)\s+\$?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)\s*\.?$/i);
+    const labelled = msg.match(/^([a-z][a-z +/&-]{1,45}?)\s+\$?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)\s*\.?$/i);
     if (labelled) {
       const label = labelled[1]!.trim();
       if (/^(?:it|this|that|and|but|so|total|they|we|i)\b/i.test(label)) continue;
