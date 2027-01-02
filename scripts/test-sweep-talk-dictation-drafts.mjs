@@ -39,7 +39,7 @@ function sandbox(sessionId = "old") {
   });
   vm.runInContext(section("    var dict =", "    function toggleMic()"), c);
   vm.runInContext(section("    let openSeq = 0;", "    function renameSession("), c);
-  for (const name of ["clearVoiceNote", "advanceChatEpoch", "newChatNow", "sendForTranscription", "applyChatCompany"]) vm.runInContext(fn(name), c);
+  for (const name of ["clearVoiceNote", "advanceChatEpoch", "newChatNow", "sendForTranscription", "applyChatCompany", "dictationAccepted"]) vm.runInContext(fn(name), c);
   const finish = async (text) => {
     requests.shift().resolve({ ok: true, json: async () => ({ ok: true, text }) });
     await new Promise((resolve) => setImmediate(resolve));

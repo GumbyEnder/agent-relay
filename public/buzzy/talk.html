@@ -2001,6 +2001,7 @@
 
   <script src="/buzzy/companies.js"></script>
   <script src="/buzzy/money-check.js"></script>
+  <script src="/buzzy/dictation-guard.js"></script>
   <script src="/buzzy/promise-check.js"></script>
   <script src="/buzzy/reply-markdown.js"></script>
   <script src="/buzzy/avatar.js"></script>
@@ -6222,7 +6223,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var pol = polishSamples(flat, c.rate, voice.lastPreRollSamples);
       setLastTurn(pol, c.rate);
       if (!pol.samples.length) return null;
-      return encodeWav(downsampleTo16k(pol.samples, c.rate));
+      var clip = downsampleTo16k(pol.samples, c.rate);
+      // M-11 (#21141): measure the clip once, here — the transcriber's answer
+      // is only allowed into the box when the room's own energy agrees that
+      // speech was there (dictation-guard.js).
+      lastClipStats = typeof dictationClipStats === "function" ? dictationClipStats(clip, 16000) : null;
+      return encodeWav(clip);
     }
 
     function dropCapture() {
@@ -6251,6 +6257,24 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (chatState.jobContext && chatState.jobContext.title) names.push(chatState.jobContext.title);
       if (names.length) q.push("vocab=" + encodeURIComponent(names.join(",")));
       return q.length ? "?" + q.join("&") : "";
+    }
+
+    // M-11 (#21141): the transcriber's answer is only somebody's words when the
+    // clip's own energy agrees. A stock noise-hallucination ("I'm going to be a
+    // little bit late.") on a flat noise clip is invented — dropped here so the
+    // box stays empty and nothing auto-sends. Real words always pass: the check
+    // needs BOTH a stock phrase AND noise-like stats (dictation-guard.js), and
+    // with no clip measured there is nothing to check against (fail open).
+    function dictationAccepted(text) {
+      if (!text || !lastClipStats) return true;
+      if (typeof shouldAcceptDictationTranscript !== "function") return true;
+      return shouldAcceptDictationTranscript({
+        text: text,
+        rms: lastClipStats.rms,
+        peakRms: lastClipStats.peakRms,
+        durationMs: lastClipStats.durationMs,
+        envelope: lastClipStats.envelope,
+      });
     }
 
     // A recognised turn: the clip is the evidence, the recogniser's text is the
@@ -6284,6 +6308,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         .then(function (res) { return res.ok ? res.json() : null; })
         .then(function (d) {
           var text = d && d.ok && d.text ? jobNameFix(brandName(d.text), owner.state).trim() : "";
+          // M-11 (#21141): a noise-hallucination is dropped WITH the recogniser's
+          // guess — the clip held no speech, so neither is somebody's words.
+          if (text && !dictationAccepted(text)) { text = ""; fallback = ""; }
           submitHeard(text || fallback, id);
         })
         .catch(function () { submitHeard(fallback, id); });
@@ -6346,6 +6373,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           // adds the job the page is in, for the cold ?job= open the server
           // cannot see the title of.
           var text = data && data.ok ? jobNameFix(brandName(data.text), owner.state).trim() : "";
+          // M-11 (#21141): same check as the sr-clip lane — invented words never
+          // reach the box, and the live guess for the same noise clip is dropped
+          // with them (the box stays empty, nothing auto-sends).
+          if (text && !dictationAccepted(text)) { text = ""; fallback = ""; }
           if (!text && fallback) text = fallback;
           if (owner === dict && !text && (!data || !data.ok)) {
             // CR-53: nothing was heard and no guess was kept, so there is
@@ -6432,6 +6463,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     var dict = newChatDraft();
     var dictOwners = new Map();
     var chatDrafts = [];
+    // M-11 (#21141): the energy stats of the clip behind the last transcription
+    // request, measured in finishCapture. null = no clip (the recogniser's words
+    // alone) — there is nothing to check an answer against.
+    var lastClipStats = null;
     function newChatDraft() {
       return { base: null, segs: [], sendWhenDone: false, closed: {}, text: "", state: null, agent: null };
     }

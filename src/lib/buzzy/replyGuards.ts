@@ -16,19 +16,80 @@
  */
 
 /**
- * Remove a mangled citation path fragment such as
+ * Remove mangled citation path fragments such as
  *   Source)/07:_Accounting_Applications/7.04:_Invoicing_-_Terms_of_Payment_and_Cash_Discounts
- * (H-47 Daily E2E #20887). A half-remembered link from the model has no `Source:`
- * colon and no `https://` URL left in it, so neither `SOURCE_LINE` nor `URL_IN_LINE`
- * (nor `urlsIn`) recognises it and both citation strippers pass it as prose.
- * Only the literal `Source)` / `Source]` (+ optional `(` / `[` wrapper) glued to a
- * space-free URL path is removed, and never inside code blocks or inline code.
+ * (H-47 Daily E2E #20887, extended for #21141 H-47; round 2 after room #21337
+ * item 5). A half-remembered link from the model has no `Source:` colon and no
+ * `https://` URL left in it, so neither `SOURCE_LINE` nor `URL_IN_LINE` (nor
+ * `urlsIn`) recognises it and both citation strippers pass it as prose. Shapes
+ * removed — never inside code blocks or inline code:
+ *   1. `Source)` / `Source]` glued to a space-free path, with an optional `(` /
+ *      `[` wrapper and `**` emphasis on either side (the bold `**Source)** / …`
+ *      shape once slipped past the old gate, which was stricter than the match);
+ *   2. a markdown citation link whose target is NOT a URL —
+ *      `[Source](07:_…/page.md)`, targets may hold one level of nested parens
+ *      (`wiki/(2024)/…`); a real `https://` target is a well-formed citation and
+ *      is KEPT;
+ *   3. a wiki double-bracket link into the vault — `[[07:_…/7.04]]`;
+ *   4. a bare Obsidian vault path — `07:_Accounting_Applications/…` (the
+ *      colon-underscore space encoding is machine-generated: never natural prose,
+ *      never a well-formed citation on its own);
+ *   5. a dangling `Source)` / `Source]` with no path after it — the half-stripped
+ *      leftover. A balanced prose parenthetical (`(source)`) is NOT matched: the
+ *      lookbehind refuses a `(` right before the marker.
+ *
+ * Round 2 (room #21337 item 5): the cleanup may only ever remove fragments,
+ * never protect-worthy text —
+ *   - every real http(s) URL, and every markdown link whose target is one, is a
+ *     protected span that no cleanup match may overlap: a vault-looking PATH
+ *     inside a real URL (`[Guide](https://…/07:_Accounting/page)`, bare
+ *     `https://…/07:_…`) can no longer be cut out from under the link;
+ *   - a dangling `Source)` / `Source]` goes only when it is genuinely an
+ *     unmatched leftover: when no `(` / `[` earlier on its line is still waiting
+ *     for that closer. "(see Source)." and "(according to the invoice Source)."
+ *     close real prose and come back byte-identical.
  */
+/** A markdown link or image whose target is a real http(s) URL — a well-formed
+ *  citation, protected whole (label included). Targets may hold one level of
+ *  balanced parens, matching shape 2 below. */
+const MD_LINK_URL_TARGET = /!?\[[^\]\n]*\]\(\s*https?:\/\/(?:[^()\s]|\([^()\s]*\))*\s*\)/g;
+/** A bare http(s) URL in prose — the same character class URL_IN_LINE uses. */
+const BARE_HTTP_URL = /https?:\/\/[^\s<>"')\]]+/g;
+/** A token that is only a dangling marker — optional `[` / `**` wrapper, the
+ *  word, a closer, optional `**`. Tokens carrying a path or a `](target)` are
+ *  not this shape; they are shapes 1–4 and get no leftover check. */
+const DANGLING_MARKER = /^(?:\[\s*|\*\*)?sources?(?:\*\*)?\s*[)\]]\*{0,2}$/i;
+
+/** True when the closer inside a dangling marker (`Source)` / `Source]`)
+ *  completes a `(` / `[` opened earlier on the SAME line — the marker is
+ *  closing real prose ("(see Source)."), not an unmatched leftover. */
+function closesOpenOnLine(body: string, start: number, token: string): boolean {
+  const closer = token.match(/[)\]]/)?.[0];
+  if (!closer) return false;
+  const opener = closer === ")" ? "(" : "[";
+  const lineStart = start === 0 ? 0 : body.lastIndexOf("\n", start - 1) + 1;
+  let depth = 0;
+  for (let i = lineStart; i < start; i += 1) {
+    const ch = body[i]!;
+    if (ch === opener) depth += 1;
+    else if (ch === closer) depth -= 1;
+  }
+  return depth > 0;
+}
+
 export function stripMangledCitationPaths(text: string): string {
   const body = String(text || "");
-  if (!/sources?\s*[)\]]\s*\//i.test(body)) return body;
+  // Cheap superset gate: every shape below carries a "source" marker, a
+  // `07:_`-style vault encoding, or a `[[` wiki opener.
+  if (!/sources?/i.test(body) && !/\b\d{1,3}(?:\.\d+)*:_[A-Za-z0-9]/.test(body) && !/\[\[/.test(body)) return body;
   const code = codeRanges(body);
-  const re = /[ \t]*(?:\(\s*|\[\s*)?\bSources?(?:\*\*)?\s*[)\]][ \t]*\/[^\s<>"'`)\]]+/gi;
+  // Real links are never mangled (room #21337 item 5): whole markdown links
+  // with a URL target, plus every bare http(s) URL. A cleanup match overlapping
+  // one is left exactly as written.
+  const links: Array<[number, number]> = [];
+  for (const m of body.matchAll(MD_LINK_URL_TARGET)) links.push([m.index ?? 0, (m.index ?? 0) + m[0].length]);
+  for (const m of body.matchAll(BARE_HTTP_URL)) links.push([m.index ?? 0, (m.index ?? 0) + m[0].length]);
+  const re = /[ \t]*(?:\**[ \t]*)?(?:\(\s*|\[\s*)?\bSources?(?:\*\*)?\s*[)\]]\**[ \t]*\/[^\s<>"'`)\]]+|[ \t]*\[\s*sources?(?:\s*\*\*)?\s*\]\((?:[^()\n]|\([^()\n]*\))*\)|\[\[[^\]\n]*(?:_:|\.md\b|\/)[^\]\n]*\]\]|\b\d{1,3}(?:\.\d+)*:_[A-Za-z0-9][A-Za-z0-9_.-]*(?:\/[^\s<>"'`)\]]*)*|(?<![\w(])(?:\[\s*|\*\*)?Sources?(?:\*\*)?\s*[)\]]\*\*(?![A-Za-z0-9])|(?<![\w(])(?:\[\s*|\*\*)?Sources?(?:\*\*)?\s*[)\]](?![A-Za-z0-9])/gi;
   let out = "";
   let last = 0;
   for (const m of body.matchAll(re)) {
@@ -36,13 +97,24 @@ export function stripMangledCitationPaths(text: string): string {
     const token = m[0];
     const end = start + token.length;
     if (code.some(([a, b]) => start >= a && end <= b)) continue;
+    if (links.some(([a, b]) => start < b && end > a)) continue;
+    // A markdown link whose target IS a URL is a well-formed citation — keep it.
+    if (/:\/\//.test(token)) continue;
+    // A dangling marker is a leftover only when its closer closes nothing on
+    // its line — "(see Source)." keeps its "Source)" because the "(" waits.
+    if (DANGLING_MARKER.test(token) && closesOpenOnLine(body, start, token)) continue;
     // Keep sentence punctuation that closed the fragment ("$500." keeps its dot).
     const tailPunct = (token.match(/[.,;:]+$/)?.[0]) ?? "";
     out += body.slice(last, start) + tailPunct;
     last = end;
   }
   if (!last) return body;
-  return (out + body.slice(last)).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n");
+  return (out + body.slice(last))
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    // A dangling marker left "sentence. ." debris when it closed a sentence that
+    // already had its dot ("$500. Source)") — collapse it back to one mark.
+    .replace(/([.!?])[ \t]+([.,;:])/g, "$1");
 }
 
 /**
