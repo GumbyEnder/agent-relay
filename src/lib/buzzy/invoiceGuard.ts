@@ -944,7 +944,23 @@ function invoiceDepositWasPaid(turn: string, token: InvoiceAmountToken): boolean
   if (INVOICE_DEPOSIT_UNPAID_RE.test(before)) return false;
   if (INVOICE_DEPOSIT_REQUESTED_RE.test(before)) return false;
   if (INVOICE_DEPOSIT_FUTURE_RE.test(before)) return false;
-  return INVOICE_DEPOSIT_PAID_RE.test(before);
+  if (INVOICE_DEPOSIT_PAID_RE.test(before)) return true;
+  // #21320 (PR #1035 round 6): the LABEL form — "Deposit: $200 paid.",
+  // "The $200 deposit was paid." — states the paid verb AFTER the figure.
+  // Scan the bounded clause tail for it; the unpaid/future vetoes still
+  // apply to the tail first, so "The $200 deposit remains unpaid" never
+  // counts as paid.
+  let clauseEnd = turn.length;
+  for (let i = token.end; i < turn.length; i++) {
+    if (".!?;\n".includes(turn[i])) {
+      clauseEnd = i;
+      break;
+    }
+  }
+  const after = turn.slice(token.end, Math.min(clauseEnd, token.end + 60));
+  if (INVOICE_DEPOSIT_UNPAID_RE.test(after)) return false;
+  if (INVOICE_DEPOSIT_FUTURE_RE.test(after)) return false;
+  return INVOICE_DEPOSIT_PAID_RE.test(after);
 }
 
 interface InvoiceAmountToken {
@@ -1008,6 +1024,78 @@ function lastCueIndex(turn: string, cue: RegExp): number | null {
 const INVOICE_UNMODELED_ADJUSTMENT_RE =
   /\b(?:credits?(?!\s+cards?)|discounts?|coupons?|gift\s+cards?|vouchers?|rebates?|refunds?|write[\s-]?offs?|allowances?)\b|\b(?:deduct|deducts|deducted|deduction)(?![^.;]{0,30}\bdeposits?\b)\b/i;
 
+/**
+ * #21320 (PR #1035 round 6): a DETERMINISTIC invoice is single-currency and
+ * bills THIS customer only. A non-USD currency symbol or code anywhere in the
+ * turn ("They paid a €200 deposit", "The total is £300", "200 EUR as a
+ * deposit") means the figures cannot be reconciled into one currency — the
+ * builder must stand down (NO deterministic draft) rather than emit a
+ * `$0.00`/wrong-currency invoice. Checked turn-wide so a mixed-currency turn
+ * is rejected even when the foreign figure sits in its own clause.
+ */
+const INVOICE_NON_USD_CURRENCY_RE = /[€£¥]|(?:^|[^A-Za-z])(?:EUR|GBP|JPY|CAD|AUD)(?:[^A-Za-z]|$)|\b(?:euros?|pounds?|yen|francs?)\b/i;
+/** A monetary clause paid by ANOTHER customer is not this invoice's money —
+ *  "another customer paid a $300 deposit" must never be summed into THIS
+ *  customer's deposit (#21320). */
+const INVOICE_OTHER_CUSTOMER_RE = /\b(?:another|other|different)\s+(?:customer|client|party|person|company|account)\b|\bsomeone\s+else\b/i;
+/**
+ * #21320: a monetary clause that states DEBT, a FEE, or a COST the builder
+ * cannot model ("They also owe $300 for materials", "Take off $100", "There
+ * is a $50 delivery fee", "Add $40 tax", "The parts cost $400") is an
+ * UNRECOGNIZED invoice clause — the whole turn resolves to NO deterministic
+ * draft so the ordinary reply / clean ask / correct model invoice stands.
+ * (`credit`/`discount`/`deduct` are already caught by the adjustment guard.)
+ */
+const INVOICE_DEBT_FEE_MONEY_RE =
+  /\b(?:owe|owes|owing|owed|take\s+off|takeoff|fee|fees|tax|taxes|materials?|cost|costs|shipping|surcharge|charge|charges|charged)\b/i;
+/**
+ * #21320: a deposit RETRACTION — a correction that negates payment of the
+ * deposit ("Correction, they did not pay the $200 deposit", "Correction, they
+ * haven't paid the deposit") clears the paid flag, so the deposit is NOT
+ * deducted and the FULL total is due with no "Deposit paid:" line.
+ */
+const INVOICE_DEPOSIT_RETRACTION_RE =
+  /\b(?:did\s+not|didn'?t|has\s+not|hasn'?t|have\s+not|haven'?t|never|was\s+not|were\s+not|is\s+not|are\s+not)\s+(?:yet\s+|ever\s+)?(?:pay|paid|received|remitted|made)\b/i;
+
+/** Split a turn into clauses on `. ! ? ;` and newlines. A `.` followed by a
+ *  digit is a DECIMAL POINT inside an amount ("$1,200.50"), not a clause
+ *  break; a `.` ending a sentence ("Acme Corp. I did") IS. #21320. */
+function segmentInvoiceClauses(turn: string): string[] {
+  const parts: string[] = [];
+  let cur = "";
+  for (let i = 0; i < turn.length; i++) {
+    const ch = turn[i];
+    if (ch === "." && !/\d/.test(turn[i + 1] ?? "")) {
+      parts.push(cur);
+      cur = "";
+    } else if (ch === ";" || ch === "!" || ch === "?" || ch === "\n") {
+      parts.push(cur);
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  parts.push(cur);
+  return parts.map((p) => p.trim()).filter(Boolean);
+}
+
+/**
+ * #21320 clause-level allowlist: EVERY clause that mentions money must be a
+ * recognized invoice clause (a clear total, or a deposit clearly paid/unpaid
+ * for THIS customer). A clause that states another customer's money, a
+ * foreign currency, or debt/fee/cost the builder cannot model makes the whole
+ * turn unrecognized → NO deterministic draft. Non-monetary clauses (client
+ * name, work description, framing) are ignored.
+ */
+function invoiceMonetaryClausesRecognized(turn: string): boolean {
+  for (const clause of segmentInvoiceClauses(turn)) {
+    if (scanInvoiceAmountTokens(clause).length === 0) continue; // non-monetary
+    if (INVOICE_OTHER_CUSTOMER_RE.test(clause)) return false;
+    if (INVOICE_DEBT_FEE_MONEY_RE.test(clause)) return false;
+  }
+  return true;
+}
+
 /** Clause (sentence/`;`-delimited segment) bounds around `idx`. */
 function clauseBounds(turn: string, idx: number): [number, number] {
   let start = 0;
@@ -1061,9 +1149,12 @@ type InvoiceAmountResolution =
 
 interface CorrectionPlan {
   cueIdx: number;
-  figure: InvoiceAmountToken;
+  figure: InvoiceAmountToken | null;
   target: "deposit" | "total";
   explicitPaid: boolean;
+  /** #21320: the correction RETRACTS payment ("Correction, they did not pay
+   *  the $200 deposit") — the deposit is cleared to unpaid, never deducted. */
+  retraction: boolean;
 }
 
 function resolveInvoiceAmount(turn: string): InvoiceAmountResolution {
@@ -1071,6 +1162,14 @@ function resolveInvoiceAmount(turn: string): InvoiceAmountResolution {
   if (tokens.length === 0) return null;
   // #21299 item 3: an unmodeled credit/discount/... adjustment is never guessed.
   if (INVOICE_UNMODELED_ADJUSTMENT_RE.test(turn)) return "ambiguous";
+  // #21320 (PR #1035 round 6): a deterministic invoice is single-currency —
+  // any non-USD symbol/code ("€200", "£300", "200 EUR") stands the builder
+  // down rather than emitting a $0.00/wrong-currency invoice.
+  if (INVOICE_NON_USD_CURRENCY_RE.test(turn)) return "ambiguous";
+  // #21320: clause-level allowlist — every monetary clause must be a
+  // recognized invoice clause; another customer's money or debt/fee/cost
+  // money makes the whole turn unrecognized → NO deterministic draft.
+  if (!invoiceMonetaryClausesRecognized(turn)) return "ambiguous";
   if (tokens.length === 1) return { amount: cleanInvoiceAmount(tokens[0].raw) };
 
   // ── correction cues, in text order, each claiming the figure after it ──
@@ -1083,10 +1182,23 @@ function resolveInvoiceAmount(turn: string): InvoiceAmountResolution {
   const correctionPlans: CorrectionPlan[] = [];
   const correctionFigures = new Set<InvoiceAmountToken>();
   for (const cueIdx of correctionCues) {
-    const figure = tokens.find((t) => t.start >= cueIdx);
-    if (!figure) return "ambiguous"; // a correction with no figure: do not guess
+    const cueClauseEnd = clauseBounds(turn, cueIdx)[1];
+    const clauseText = turn.slice(cueIdx, cueClauseEnd);
+    // #21320: a correction that NEGATES payment of the deposit retracts it.
+    const retraction =
+      INVOICE_DEPOSIT_RETRACTION_RE.test(clauseText) && INVOICE_DEPOSIT_CUE_RE.test(clauseText);
+    const figure = tokens.find((t) => t.start >= cueIdx && t.start < cueClauseEnd) ?? null;
+    if (!figure) {
+      // A figure-less correction is only recognized when it retracts payment
+      // ("Correction, they haven't paid the deposit") — otherwise do not guess.
+      if (retraction) {
+        correctionPlans.push({ cueIdx, figure: null, target: "deposit", explicitPaid: false, retraction: true });
+        continue;
+      }
+      return "ambiguous";
+    }
     correctionFigures.add(figure);
-    const [cs, ce] = clauseBounds(turn, figure.start);
+    const [, ce] = clauseBounds(turn, figure.start);
     const between = turn.slice(cueIdx, figure.start);
     const clauseTail = turn.slice(figure.end, ce);
     const window = `${between} ${clauseTail}`;
@@ -1098,7 +1210,8 @@ function resolveInvoiceAmount(turn: string): InvoiceAmountResolution {
       cueIdx,
       figure,
       target,
-      explicitPaid: target === "deposit" && invoiceDepositWasPaid(turn, figure),
+      explicitPaid: target === "deposit" && !retraction && invoiceDepositWasPaid(turn, figure),
+      retraction: target === "deposit" && retraction,
     });
   }
 
@@ -1117,13 +1230,20 @@ function resolveInvoiceAmount(turn: string): InvoiceAmountResolution {
     nearestCueDistance(turn, t, INVOICE_TOTAL_CUE_RE);
   const cmpIdx = lastCueIndex(turn, INVOICE_COMPARISON_CUE_RE);
   if (cmpIdx !== null) {
+    const cmpClauseEnd = clauseBounds(turn, cmpIdx)[1];
     const before = tokens.filter((t) => t.end <= cmpIdx && !correctionFigures.has(t));
-    const after = tokens.filter(
-      (t) =>
-        t.start >= cmpIdx &&
-        !correctionFigures.has(t) &&
-        !(isDepositClassified(t) && invoiceDepositWasPaid(turn, t)),
-    );
+    // #21320 (PR #1035 round 6): a figure AFTER the comparison cue inside the
+    // SAME clause is a rejected alternate — never a payment ("They paid $200,
+    // not $300, as a deposit" counts ONLY the affirmed $200). A figure in a
+    // FOLLOWING clause keeps the round-4/5 cross-clause exemption: an
+    // already-PAID deposit-classified figure there is THIS customer's deposit,
+    // not a rejected alternate ("... rather than $1,200; they paid a $200
+    // deposit").
+    const after = tokens.filter((t) => {
+      if (t.start < cmpIdx || correctionFigures.has(t)) return false;
+      if (t.start < cmpClauseEnd) return true; // same clause → rejected alternate
+      return !(isDepositClassified(t) && invoiceDepositWasPaid(turn, t));
+    });
     const beforeSettle = before.filter((t) => !isDepositClassified(t));
     if ((beforeSettle.length || before.length) && after.length) {
       totalTok = (beforeSettle.length ? beforeSettle : before)[
@@ -1144,13 +1264,22 @@ function resolveInvoiceAmount(turn: string): InvoiceAmountResolution {
   const baseTotalStated = baseTokens.filter((t) => isTotalStatedInClause(turn, t));
 
   // ── apply corrections IN ORDER: deposit corrections set the deposit, total
-  //    corrections supersede the running total (#21299 item 3) ──
+  //    corrections supersede the running total (#21299 item 3). A deposit
+  //    RETRACTION (#21320) clears the paid flag — the deposit is never
+  //    deducted, full total due. ──
   let depositTok: InvoiceAmountToken | null = null;
   let depositPaidExplicit = false;
+  let depositRetracted = false;
   let priorTotal = totalTok;
   for (const plan of correctionPlans) {
     if (plan.target === "deposit") {
+      if (plan.retraction) {
+        depositRetracted = true;
+        depositTok = null; // the retracted deposit is not deducted
+        continue;
+      }
       depositTok = plan.figure;
+      depositRetracted = false; // a later affirmative deposit correction wins
       if (plan.explicitPaid) depositPaidExplicit = true;
     } else {
       if (priorTotal) rejected.add(priorTotal); // superseded old total
@@ -1166,28 +1295,29 @@ function resolveInvoiceAmount(turn: string): InvoiceAmountResolution {
     totalTok = baseTotalStated[0];
   }
 
-  // ── resolve the deposit: a correction replaces it; otherwise the PAID base
-  //    deposits SUM (distinct amounts) (#21299 item 3) ──
+  // ── resolve the deposit. A retraction (#21320) forces NO deduction.
+  //    Otherwise a correction replaces the deposit; failing that the PAID
+  //    base deposits SUM THEIR PAYMENT EVENTS (#21320 — "$100 yesterday and
+  //    another $100 today" = $200 paid; distinct amounts no longer dedupe
+  //    into one event), skipping any deposit a later retraction cleared. ──
   let depositPaidCents: number | null = null;
-  if (depositTok) {
+  if (depositRetracted) {
+    depositPaidCents = null;
+  } else if (depositTok) {
     const inheritedPaid = baseDeposits.some((t) => invoiceDepositWasPaid(turn, t));
     const depositPaid = depositPaidExplicit || inheritedPaid;
     const paidC = parseAmountToCents(cleanInvoiceAmount(depositTok.raw));
     if (depositPaid && paidC !== null) depositPaidCents = paidC;
   } else if (baseDeposits.length) {
-    const paidCents = new Set<number>();
+    let sum = 0;
     let anyPaid = false;
     for (const t of baseDeposits) {
       if (!invoiceDepositWasPaid(turn, t)) continue;
       anyPaid = true;
       const c = parseAmountToCents(cleanInvoiceAmount(t.raw));
-      if (c !== null) paidCents.add(c);
+      if (c !== null) sum += c;
     }
-    if (anyPaid) {
-      let sum = 0;
-      for (const c of paidCents) sum += c;
-      depositPaidCents = sum;
-    }
+    if (anyPaid) depositPaidCents = sum;
   }
 
   const totalC = parseAmountToCents(cleanInvoiceAmount(totalTok.raw));
