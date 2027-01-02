@@ -116,6 +116,31 @@ for (const [name, msg] of staysTrue) {
   check(`real lookup pin kept: ${name}`, needsWebLookup(msg) === true, msg);
 }
 
+// ── (e) real links and normal prose are never damaged (room #21337 item 5) ────
+// The round-1 stripper cut inside real http(s) URLs and markdown links whose
+// path merely LOOKED like a vault encoding (`…/07:_Accounting/page`), and ate a
+// dangling "Source)" that was really the closing paren of balanced prose
+// ("(see Source)."). Every string below must come back BYTE-IDENTICAL: the
+// cleanup may only remove fragments, never protect-worthy links or prose.
+// (No round-1 pin pinned the destructive behavior, so none is relaxed here —
+// these are strictly new pins.)
+const PROTECTED: [string, string][] = [
+  ["markdown link with a vault-looking URL (reported case 1)", "They still owe $500. [Guide](https://example.com/07:_Accounting/page)"],
+  ["bare URL with a vault-looking path (reported case 2)", "They still owe $500. https://example.com/07:_Accounting/page"],
+  ["'(see Source).' closes real prose (reported case 3)", "Check the source (see Source)."],
+  ["'(according to the invoice Source).' closes real prose (reported case 4)", "They still owe $500 (according to the invoice Source)."],
+  ["markdown link, 'Invoice notes' label", "[Invoice notes](https://example.com/07:_Accounting/page)"],
+  ["markdown link labelled Source with a real URL", "[Source](https://other.com/a/b)"],
+  ["bare URL with a query string", "See https://example.com/07:_Accounting/page?a=1&b=2 for the terms."],
+  ["two real links in one reply", "The terms are in [the guide](https://example.com/07:_Accounting/page) and the FAQ is at https://example.com/faq."],
+  ["Source: line whose URL contains a vault-looking path", "Your balance is $500.\n\nSource: https://example.com/07:_Accounting/page"],
+  ["balanced prose parenthetical ending in Source)", "Note (the total Source)"],
+];
+for (const [name, reply] of PROTECTED) {
+  const out = stripCitationMarkers(reply);
+  check(`protected: ${name} — byte-identical`, out === reply, JSON.stringify(out));
+}
+
 if (failures) {
   console.error(`\n${failures} check(s) failed`);
   process.exit(1);
