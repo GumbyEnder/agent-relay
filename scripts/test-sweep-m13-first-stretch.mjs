@@ -215,7 +215,7 @@ class FakeAudioContext {
       fn("probeTick"), fn("preRollStop"), fn("preRollStart"), fn("preRollTake"),
       fn("preRollPending"), fn("ensureMic"), fn("aecSettings"), fn("bargeDisarm"),
       fn("srAvailable"), fn("liveWords"), fn("startRecording"), fn("finishRecording"),
-      fn("sendForTranscription"), fn("asrQueryString"), fn("micErrorText"), dictBlock,
+      fn("sendForTranscription"), fn("asrQueryString"), fn("micErrorText"), fn("dictationAccepted"), dictBlock,
       "function startListening(){ startRecording(); }",
     ].join("\n"),
     ctx,
@@ -330,7 +330,7 @@ class FakeAudioContext {
     [
       "var REC_RATE = 16000, LIVE_EVERY_MS = 1200, LIVE_MIN_MS = 700;",
       fn("clearVoiceNote"), fn("brandName"), fn("jobNameFix"), fn("srAvailable"),
-      fn("startListening"), fn("sendHeardTurn"), fn("submitHeard"), dictBlock,
+      fn("startListening"), fn("sendHeardTurn"), fn("submitHeard"), fn("dictationAccepted"), dictBlock,
     ].join("\n"),
     ctx,
   );
@@ -542,7 +542,7 @@ class FakeAudioContext {
       fn("probeTick"), fn("preRollStop"), fn("preRollStart"), fn("preRollTake"),
       fn("preRollPending"), fn("ensureMic"), fn("aecSettings"), fn("bargeDisarm"),
       fn("srAvailable"), fn("liveWords"), fn("startRecording"), fn("finishRecording"),
-      fn("sendForTranscription"), fn("asrQueryString"), fn("micErrorText"), dictBlock,
+      fn("sendForTranscription"), fn("asrQueryString"), fn("micErrorText"), fn("dictationAccepted"), dictBlock,
       fn("dictBusy"),
       "function startListening(){ startRecording(); }",
     ].join("\n"),

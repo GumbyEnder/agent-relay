@@ -198,6 +198,159 @@ export function isStationaryNoiseWav(audio: Uint8Array): boolean {
   }
 }
 
+// ── #21141 M-11: noise-hallucination rejection ───────────────────────────────
+// The stationary gate above catches sustained noise beds BEFORE the model. This
+// is the other half: a clip that slips past the gate (under its 1.5 s floor, or
+// mildly modulated) can still draw a stock noise hallucination — "I'm going to
+// be a little bit late." on a loud noise bed. The clip's own frame-RMS stats
+// decide whether the room could have produced the words; a rejection needs BOTH
+// a stock phrase AND noise-like energy, because real speech is never flat
+// (measured: speech crest 2.14-2.57 / cv 0.63-0.95, white noise crest 1.06,
+// pink noise 1.64, modulated noise 1.90). The page applies the same rule before
+// words reach the composer (public/buzzy/dictation-guard.js) — keep the two
+// phrase lists in sync.
+
+export interface DictationClipStats {
+  rms: number;
+  peakRms: number;
+  durationMs: number;
+  envelope: { cv: number; p90p10: number };
+}
+
+export interface DictationTranscriptCheck {
+  text: string;
+  /** Mean frame RMS of the clip; < 0 = unmeasurable (non-WAV, or too short). */
+  rms: number;
+  peakRms: number;
+  durationMs: number;
+  envelope?: { cv: number; p90p10: number };
+}
+
+const NOISE_HALLUCINATION_PHRASES = [
+  "i'm going to be a little bit late",
+  "i'm going to be a star",
+  "thank you",
+  "thanks for watching",
+  "thank you for watching",
+];
+// Machine artifacts, never dictation: rejected on ANY clip, stats or not.
+const MACHINE_ARTIFACT_STARTS = [
+  /^(?:subtitles?|captions?)\s+by\b/i,
+  /^(?:www\.)?amara\.org\b/i,
+  /^(?:please\s+)?like\s+(?:and|&)\s+subscribe\b/i,
+];
+const MACHINE_ARTIFACT_EXACT = ["[music]", "[applause]", "please subscribe"];
+const SPEECH_CREST = 2.0;
+const SILENCE_RMS = 0.003; // the same digital-silence floor the noise gate uses
+const MIN_MS_PER_WORD = 120; // faster than this nobody speaks: the words are invented
+
+function normaliseDictationText(text: string): string {
+  const s = String(text ?? "").replace(/[\u2018\u2019\u02bc]/g, "'").trim().toLowerCase();
+  return s
+    .replace(/^["'\u201c\u201d\u2018\u2019\u00ab\u00bb]+/, "")
+    .replace(/["'\u201c\u201d\u2018\u2019\u00ab\u00bb]+$/, "")
+    .replace(/[.!?]+$/, "")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+/**
+ * The clip's own energy, measured the way the noise gate above measures it
+ * (20 ms frames, loudest channel RMS) — but WITHOUT the gate's 1.5 s floor and
+ * zero-crossing vote, so a SHORT or mildly modulated noise bed that slips past
+ * the gate still gets measured here. null = not a readable PCM16 WAV (or too
+ * short to measure): the caller must not reject a clip it cannot measure.
+ */
+export function wavClipStats(audio: Uint8Array): DictationClipStats | null {
+  try {
+    if (audio.byteLength < 100) return null;
+    const dv = new DataView(audio.buffer, audio.byteOffset, audio.byteLength);
+    const str4 = (off: number) => String.fromCharCode(audio[off]!, audio[off + 1]!, audio[off + 2]!, audio[off + 3]!);
+    if (str4(0) !== "RIFF" || str4(8) !== "WAVE") return null;
+    let pcmFormat = false;
+    let channels = 0;
+    let sampleRate = 0;
+    let bits = 0;
+    let dataOff = -1;
+    let dataLen = 0;
+    let off = 12;
+    while (off + 8 <= audio.byteLength) {
+      const id = str4(off);
+      const size = dv.getUint32(off + 4, true);
+      const body = off + 8;
+      if (id === "fmt " && body + 16 <= audio.byteLength) {
+        pcmFormat = dv.getUint16(body, true) === 1;
+        channels = dv.getUint16(body + 2, true);
+        sampleRate = dv.getUint32(body + 4, true);
+        bits = dv.getUint16(body + 14, true);
+      } else if (id === "data") {
+        dataOff = body;
+        dataLen = Math.min(size, audio.byteLength - body);
+        break;
+      }
+      off = body + size + (size % 2);
+    }
+    if (!pcmFormat || bits !== 16 || (channels !== 1 && channels !== 2)) return null;
+    if (dataOff < 0 || sampleRate < 8000 || sampleRate > 48000) return null;
+    const bytesPerSample = 2 * channels;
+    const totalSamples = Math.floor(dataLen / bytesPerSample);
+    const frameLen = Math.max(1, Math.round(sampleRate * 0.02)); // 20 ms
+    const frameCount = Math.floor(totalSamples / frameLen);
+    if (frameCount < 8) return null;
+    const rms: number[] = [];
+    for (let f = 0; f < frameCount; f++) {
+      let best = 0;
+      for (let c = 0; c < channels; c++) {
+        let sumSq = 0;
+        const base = dataOff + f * frameLen * bytesPerSample + c * 2;
+        for (let i = 0; i < frameLen; i++) {
+          const s = dv.getInt16(base + i * bytesPerSample, true) / 32768;
+          sumSq += s * s;
+        }
+        best = Math.max(best, Math.sqrt(sumSq / frameLen));
+      }
+      rms.push(best);
+    }
+    const mean = rms.reduce((a, b) => a + b, 0) / rms.length;
+    const peak = rms.reduce((a, b) => Math.max(a, b), 0);
+    const sorted = [...rms].sort((a, b) => a - b);
+    const p10 = sorted[Math.floor(rms.length * 0.1)]!;
+    const p90 = sorted[Math.floor(rms.length * 0.9)]!;
+    const sd = Math.sqrt(rms.reduce((s, v) => s + (v - mean) * (v - mean), 0) / rms.length);
+    return {
+      rms: mean,
+      peakRms: peak,
+      durationMs: Math.round((totalSamples / sampleRate) * 1000),
+      envelope: { cv: mean > 0 ? sd / mean : 0, p90p10: p90 / Math.max(p10, 1e-4) },
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True when the transcript is allowed to be a turn: real words always pass; a
+ * stock noise hallucination passes only when the clip's own energy says speech
+ * (or the clip cannot be measured); machine artifacts (subtitle credits,
+ * [music]) never pass. Mirrors shouldAcceptDictationTranscript in
+ * public/buzzy/dictation-guard.js — keep the two in sync.
+ */
+export function shouldAcceptDictationTranscript(check: DictationTranscriptCheck): boolean {
+  const text = normaliseDictationText(check.text);
+  if (!text) return true; // nothing heard — not a rejection
+  if (MACHINE_ARTIFACT_EXACT.includes(text)) return false;
+  if (MACHINE_ARTIFACT_STARTS.some((re) => re.test(text))) return false;
+  if (!NOISE_HALLUCINATION_PHRASES.includes(text)) return true; // real words pass
+  const words = text.split(" ").length;
+  if (check.durationMs > 0 && check.durationMs < words * MIN_MS_PER_WORD) return false;
+  const { rms, peakRms } = check;
+  if (!(rms >= 0) || !(peakRms >= 0)) return true; // unmeasurable: never "noise"
+  if (rms < SILENCE_RMS) return false; // digital silence: nothing was heard
+  const env = check.envelope;
+  if (env && env.cv <= 0.3 && env.p90p10 <= 2.2) return false; // flat envelope
+  return peakRms / Math.max(rms, 1e-6) >= SPEECH_CREST;
+}
+
 /**
  * Correct ASR text only, after silence filtering. Keep in sync with Talk's
  * brandName: require a Be/Bee prefix (not bare "Zil" or "Zilla"), allow the
@@ -414,8 +567,20 @@ export async function transcribeAudio(
     /(provide|send|share) (the|some|your) (audio|speech|recording)/i.test(text) ||
     /you would like (me )?to transcribe/i.test(text) ||
     /^understood[.,]?\s+please\s+(provide|send|share)/i.test(text);
+  // #21141 M-11: saidNothing catches the model ADMITTING silence; this catches
+  // the model INVENTING words on noise — the stock sentence it falls back to
+  // when a clip holds no speech. The clip's own energy decides; real speech
+  // always passes (the check needs BOTH a stock phrase AND noise-like stats).
+  // The page applies the same check before words reach the composer
+  // (public/buzzy/dictation-guard.js).
+  const clip = format === "wav" ? wavClipStats(audio) : null;
+  const accepted = shouldAcceptDictationTranscript(
+    clip
+      ? { text, rms: clip.rms, peakRms: clip.peakRms, durationMs: clip.durationMs, envelope: clip.envelope }
+      : { text, rms: -1, peakRms: -1, durationMs: 0 },
+  );
   return {
-    text: saidNothing ? "" : brandFix(applyVocab(text, vocab)).slice(0, 4000),
+    text: saidNothing || !accepted ? "" : brandFix(applyVocab(text, vocab)).slice(0, 4000),
     ms,
     model: ASR_MODEL,
   };
