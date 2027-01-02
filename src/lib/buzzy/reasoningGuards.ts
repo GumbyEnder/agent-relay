@@ -182,7 +182,24 @@ function checkBusyWindowSlot(reply: string, ownerMessages: string[], currentMess
 function checkTimezoneOverlap(reply: string, ownerMessages: string[], currentMessage: string): string | null {
   if (!/overlap|can\s+i\s+take|conflict/i.test(currentMessage)) return null;
   const all = ownerMessages.join("\n");
-  const evMatches = [...all.matchAll(/at\s+(\d{1,2}(?::\d{2})?)\s*(am|pm)\s+([a-z]+(?:\s+[a-z]+)?)\s+time\s*,?\s*(?:lasting\s+)?(\d+(?:\.\d+)?)\s*(?:minutes?|mins?)\b/gi)];
+
+  // #21337 item 4: a call that was cancelled / called off / moved / rescheduled
+  // invalidates any overlap computed from the schedule as originally stated —
+  // fail closed and leave the reply alone.
+  if (/\bcancel\w*\b|\bcall(?:ed|s)?\s+off\b|\bmoves?\b|\bmoved\b|\bmoving\b|\breschedul\w*\b|\bpostpon\w*\b|\bpush(?:ed|ping)?\b|\bknock(?:ed|ing)?\s+off\b|\bno\s+longer\b|\bcan(?:no)t\s+make\b|\bfalls?\s+through\b|\bfell\s+through\b|\boff\s+the\s+table\b/i.test(all)) return null;
+
+  const evRe = /at\s+(\d{1,2}(?::\d{2})?)\s*(am|pm)\s+([a-z]+(?:\s+[a-z]+)?)\s+time\s*,?\s*(?:lasting\s+)?(\d+(?:\.\d+)?)\s*(?:minutes?|mins?)\b/gi;
+  const cmRe = /from\s+(\d{1,2}(?::\d{2})?)\s*(?:to|-|–)\s+(\d{1,2}(?::\d{2})?)\s*(am|pm)\s+([a-z ]+?)\s+time/gi;
+
+  // #21337 item 4: any clock time that is NOT part of a cleanly matched event
+  // or supplier-window statement means the schedule moved in a way this guard
+  // cannot model (e.g. "the client call is now at 4:00 PM") — fail closed.
+  for (const msg of ownerMessages) {
+    const rest = msg.replace(evRe, " ").replace(cmRe, " ");
+    if (/\d{1,2}(?::\d{2})?\s*(?:am|pm)\b|\b\d{1,2}:\d{2}\b/i.test(rest)) return null;
+  }
+
+  const evMatches = [...all.matchAll(evRe)];
   if (!evMatches.length) return null;
   const ev = evMatches[evMatches.length - 1]!;
 
@@ -193,7 +210,7 @@ function checkTimezoneOverlap(reply: string, ownerMessages: string[], currentMes
   const toZone = off[3]!.toLowerCase().trim();
   if (!ev[3]!.toLowerCase().trim().startsWith(fromZone.split(" ")[0]!)) return null;
 
-  const cmMatches = [...all.matchAll(/from\s+(\d{1,2}(?::\d{2})?)\s*(?:to|-|–)\s*(\d{1,2}(?::\d{2})?)\s*(am|pm)\s+([a-z ]+?)\s+time/gi)];
+  const cmMatches = [...all.matchAll(cmRe)];
   if (!cmMatches.length) return null;
   const cm = cmMatches[cmMatches.length - 1]!;
   const zoneMentioned = cm[4]!.toLowerCase().trim();
@@ -251,37 +268,59 @@ function checkOvertimePay(reply: string, ownerMessages: string[], currentMessage
   if (!multMatch) return null;
   const mult = Number(multMatch[1]);
 
-  const listMatches = [...all.matchAll(/\bworked\s+([\d.,\s]+?(?:\s+and\s+\d+(?:\.\d+)?)?)\s*(?:hours?|hrs?)\b/gi)];
-  if (!listMatches.length) return null;
-  const hours = (listMatches[listMatches.length - 1]![1]!.match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
-  if (hours.length < 3 || hours.some((h) => !Number.isFinite(h) || h < 0 || h > 24)) return null;
-
-  // Apply corrections chronologically; bail if ANY stated correction cannot be
-  // mapped cleanly to a slot (never pin a pre-correction total).
+  const listRe = /\bworked\s+([\d.,\s]+?(?:\s+and\s+\d+(?:\.\d+)?)?)\s*(?:hours?|hrs?)\b/gi;
+  // #21337 item 4: walk the thread IN ORDER. A fresh complete hours statement
+  // replaces the whole daily array (earlier per-day corrections must never be
+  // merged onto a newer list), and corrections only apply to the list that was
+  // current when they were stated. A correction that cannot be placed cleanly
+  // bails the whole guard (never pin a pre-correction total).
   const corrRe = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\b\s+(?:was|were)\s+(?:only\s+)?(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)?\s*,?\s*(?:not\s+(\d+(?:\.\d+)?))?/gi;
+  // "correction: thursday 11 hours" style single-day restatements (no was/were).
+  const corrDayRe = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\b\s*:?\s+(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b/gi;
   const prefix = WEEKDAYS.slice(0, 5);
+  let hours: number[] | null = null;
   let appliedAny = false;
-  for (const msg of ownerMessages) {
-    for (const m of msg.matchAll(corrRe)) {
-      const dayRaw = m[1]!.toLowerCase();
-      const fullDay = WEEKDAYS.find((d) => d.startsWith(dayRaw.slice(0, 3)));
-      const newH = Number(m[2]);
-      const oldH = m[3] !== undefined ? Number(m[3]) : null;
-      let idx = -1;
-      if (oldH !== null) {
-        const hits = hours.map((h, i) => (h === oldH ? i : -1)).filter((i) => i >= 0);
-        if (hits.length === 1) idx = hits[0]!;
-      }
-      if (idx < 0 && fullDay) {
+
+  const applyCorrection = (dayRaw: string, newH: number, oldH: number | null): boolean => {
+    if (!hours) return false;
+    let idx = -1;
+    if (oldH !== null) {
+      const hits = hours.map((h, i) => (h === oldH ? i : -1)).filter((i) => i >= 0);
+      if (hits.length === 1) idx = hits[0]!;
+    }
+    if (idx < 0) {
+      const fullDay = WEEKDAYS.find((d) => d.startsWith(dayRaw.toLowerCase().slice(0, 3)));
+      if (fullDay) {
         const viaSeq = prefix.indexOf(fullDay);
         if (viaSeq >= 0 && hours.length === 5 && /\bmon\s+to\s+fri\b/i.test(all)) idx = viaSeq;
         else if (hours.length === 7) idx = WEEKDAYS.indexOf(fullDay);
       }
-      if (idx < 0) return null;
-      hours[idx] = newH;
-      appliedAny = true;
+    }
+    if (idx < 0) return false;
+    hours[idx] = newH;
+    appliedAny = true;
+    return true;
+  };
+
+  // A bare "thursday 11 hours" outside any correction context is ambiguous (it
+  // may restate a list in reversed word order) — only apply it with a cue.
+  const CORR_CUE = /\b(correction|correct|actually|oops|fix(?:ed)?|updat(?:e|ed)|instead|rather|make\s+it|revis(?:e|ed)|chang(?:e|ed)|heads\s+up|fyi)\b/i;
+  for (const msg of ownerMessages) {
+    const lm = [...msg.matchAll(listRe)];
+    if (lm.length) {
+      const nums = (lm[lm.length - 1]![1]!.match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
+      if (nums.length < 3 || nums.some((h) => !Number.isFinite(h) || h < 0 || h > 24)) return null;
+      hours = nums;
+    }
+    for (const m of msg.matchAll(corrRe)) {
+      if (!applyCorrection(m[1]!, Number(m[2]), m[3] !== undefined ? Number(m[3]) : null)) return null;
+    }
+    for (const m of msg.matchAll(corrDayRe)) {
+      if (!CORR_CUE.test(msg)) return null;
+      if (!applyCorrection(m[1]!, Number(m[2]), null)) return null;
     }
   }
+  if (!hours || hours.length < 3 || hours.some((h) => !Number.isFinite(h) || h < 0 || h > 24)) return null;
   if (!appliedAny) return null;
 
   const totalHours = Math.round(hours.reduce((a, b) => a + b, 0) * 100) / 100;
@@ -323,14 +362,38 @@ function checkOvertimePay(reply: string, ownerMessages: string[], currentMessage
 
 // ── H-22: job profit — a discount reduces revenue, it is never a cost ───────
 
+// Modifiers that may precede a job/project noun without naming a NEW subject
+// ("the deck job", "this estimate") — a topic-switch bail ignores them.
+const TOPIC_STOP_WORDS = new Set([
+  "the", "this", "that", "these", "those", "same", "other", "another", "quoted", "quote",
+  "actual", "real", "whole", "entire", "original", "first", "last", "next", "previous",
+  "my", "our", "your", "his", "her", "their", "its", "a", "an", "what", "which", "any",
+  "some", "both", "such", "new", "old", "main", "right", "left", "good", "bad", "big",
+  "small", "final", "latest", "correct", "changed", "updated", "revised", "total",
+  "profit", "cost", "costs", "money", "cash", "dollar", "dollars", "us", "we", "you",
+  "they", "them", "i", "me",
+]);
+
 function checkDiscountedJobCosts(reply: string, ownerMessages: string[], currentMessage: string): string | null {
   const all = ownerMessages.join("\n");
-  const qMatch = all.match(/\bquoted\s+\$?\s*([\d,]+(?:\.\d{2})?)/i);
-  const dMatch = all.match(/(\d+(?:\.\d+)?)\s*%\s*off\b/i);
-  if (!qMatch || !dMatch) return null;
-  const quotedCents = Math.round(parseMoneyNumber(qMatch[1]!) * 100);
-  const pct = Number(dMatch[1]);
+  // #21337 item 4: the LATEST stated quote and discount win — a later
+  // "correction, quoted 5,000" / "gave them 20% off" supersedes earlier figures.
+  const qMatches = [...all.matchAll(/\bquoted\s+\$?\s*([\d,]+(?:\.\d{2})?)/gi)];
+  const dMatches = [...all.matchAll(/(\d+(?:\.\d+)?)\s*%\s*off\b/gi)];
+  if (!qMatches.length || !dMatches.length) return null;
+  const quotedCents = Math.round(parseMoneyNumber(qMatches[qMatches.length - 1]![1]!) * 100);
+  const pct = Number(dMatches[dMatches.length - 1]![1]);
   if (quotedCents <= 0 || !(pct > 0 && pct < 100)) return null;
+
+  // #21337 item 4: a turn about a DIFFERENT named job/project is a topic
+  // switch — this thread's quote/discount/costs say nothing about it. Bail
+  // byte-identical instead of overwriting with stale figures.
+  const threadText = ownerMessages.filter((m) => m !== currentMessage).join(" ").toLowerCase();
+  for (const m of currentMessage.matchAll(/\b([a-z]+)\s+(?:job|project|deck|roof|floor|estimate|bid)\b/gi)) {
+    const mod = m[1]!.toLowerCase();
+    if (TOPIC_STOP_WORDS.has(mod)) continue;
+    if (!new RegExp(`\\b${mod.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(threadText)) return null;
+  }
 
   const discountCents = Math.round((quotedCents * pct) / 100);
   const revenueCents = quotedCents - discountCents;
@@ -392,11 +455,17 @@ function checkDiscountedJobCosts(reply: string, ownerMessages: string[], current
     },
   );
 
-  // Pin a wrong stated dollar profit figure (never a percentage).
+  // Pin a wrong stated dollar profit figure (never a percentage). When the
+  // stated figure already matches the latest recomputation, the reply is
+  // verified-correct — no revenue append may then bolt stale context onto it.
+  let profitVerified = false;
   out = out.replace(
     new RegExp(String.raw`\bprofit\b\s*(?:is|was|:)\s*\$(${NUM_SRC})(?!\s*%)`, "gi"),
     (whole, num: string) => {
-      if (Math.round(parseMoneyNumber(num) * 100) === profitCents) return whole;
+      if (Math.round(parseMoneyNumber(num) * 100) === profitCents) {
+        profitVerified = true;
+        return whole;
+      }
       changed = true;
       return whole.replace(new RegExp(NUM_SRC), moneyCents(profitCents).slice(1));
     },
@@ -412,7 +481,11 @@ function checkDiscountedJobCosts(reply: string, ownerMessages: string[], current
   const revPlain = moneyCents(revenueCents).slice(1);
   const hasRevenue = out.includes(revPlain) || out.includes(String(revenueCents / 100));
   const statesDollarProfit = /\bprofit\b[^.!?]*\$\s*\d|\$\s*[\d,]+[^.!?]*\bprofit\b/i.test(reply);
-  if (!hasRevenue && curIsCostInput && (statesDollarProfit || (changed && /\bprofit\b/i.test(reply)))) {
+  // #21337 item 4: when the reply's stated profit already matches the latest
+  // recomputation and nothing else needed pinning, the reply is complete and
+  // correct — never bolt a revenue paragraph onto it.
+  const replyComplete = profitVerified && !changed;
+  if (!hasRevenue && !replyComplete && curIsCostInput && (statesDollarProfit || (changed && /\bprofit\b/i.test(reply)))) {
     const base = out.trimEnd();
     out = `${base}\n\nRevenue after the ${pct}% discount is ${moneyCents(revenueCents)} (${moneyCents(quotedCents)} minus ${moneyCents(discountCents)} off — the discount reduces revenue, not costs); total costs are ${moneyCents(totalCostsCents)}, leaving ${moneyCents(profitCents)} profit.`;
     changed = true;

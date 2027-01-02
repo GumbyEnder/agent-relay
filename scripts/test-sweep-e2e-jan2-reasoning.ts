@@ -175,4 +175,126 @@ for (const ok of [
 assert.match(run("The earliest slot is 3:00–3:45 PM.", bwHist, bwCur).text, /1:30 PM–2:15 PM/);
 console.log("round-2 window-context probes passed");
 
+// ── #21337 item 4 (PR #1036 round 2): stale-fact overwrites on later
+// corrections / new topics. The guards must never write figures derived from
+// superseded earlier turns; correct replies stay byte-identical. ──────────────
+let round2Failures = 0;
+const round2 = (name: string, fn: () => void) => {
+  try {
+    fn();
+  } catch (e) {
+    round2Failures++;
+    console.error(`ROUND2 FAIL: ${name}: ${(e as Error).message}`);
+  }
+};
+
+// H-22a: a 20%-off correction supersedes the earlier 10% off.
+const h22corr = [...h22hist, h22m7];
+const h22aMsg = "correction, gave them 20% off. what is the profit?";
+round2("h22a correct profit byte-identical", () => {
+  const r = run("Profit: $615.", h22corr, h22aMsg);
+  assert.equal(r.text, "Profit: $615.");
+  assert.deepEqual(r.fired, []);
+});
+round2("h22a wrong profit corrected with latest 20% figures only", () => {
+  const r = run("Profit: $1,095.", h22corr, h22aMsg);
+  assert.match(r.text, /\$615\b/);
+  assert.doesNotMatch(r.text, /1,095|4,320/);
+  assert.ok(r.fired.includes("job_discount_costs"), r.fired.join(","));
+});
+round2("h22a correct itemised 20% reply untouched", () => {
+  const ok = "You made a profit of $615: revenue after discount $3,840 minus total costs of $3,225.";
+  const r = run(ok, h22corr, h22aMsg);
+  assert.equal(r.text, ok);
+  assert.deepEqual(r.fired, []);
+});
+
+// H-22b: correcting the quote supersedes 4,800.
+const h22bMsg = "correction, quoted 5,000";
+round2("h22b correct 1,275 byte-identical", () => {
+  const r = run("Profit: $1,275.", h22corr, h22bMsg);
+  assert.equal(r.text, "Profit: $1,275.");
+  assert.deepEqual(r.fired, []);
+});
+round2("h22b wrong profit corrected to 1,275, stale never written", () => {
+  const r = run("Profit: $1,095.", h22corr, h22bMsg);
+  assert.match(r.text, /1,275/);
+  assert.doesNotMatch(r.text, /1,095|4,320/);
+});
+
+// H-22c: a different named job is a topic switch — bail byte-identical.
+for (const offTopic of ["what about the smith roof job?", "how much profit on the garage floor job?"]) {
+  round2(`h22c topic switch: ${offTopic}`, () => {
+    const r = run("Profit: $2,000.", h22corr, offTopic);
+    assert.equal(r.text, "Profit: $2,000.");
+    assert.deepEqual(r.fired, []);
+  });
+}
+
+// H-56a: a fresh complete weekly statement replaces the whole daily hours
+// array; the earlier Friday correction must NOT merge onto it.
+const h56weekMsg = "this week i worked 8, 8, 8, 8 and 8 hours mon to fri. what's my gross pay?";
+const h56weekHist = [h56m1, h56m2];
+round2("h56a fresh week 880 byte-identical", () => {
+  const r = run("Your gross pay is $880.", h56weekHist, h56weekMsg);
+  assert.equal(r.text, "Your gross pay is $880.");
+  assert.deepEqual(r.fired, []);
+});
+round2("h56a fresh week wrong figure corrected to 880, stale never written", () => {
+  const r = run("Your gross pay is $825.", h56weekHist, h56weekMsg);
+  assert.match(r.text, /\$880/);
+  assert.doesNotMatch(r.text, /825|913/);
+});
+
+// H-56b: a sequential single-day correction composes onto the current state
+// ([8, 9, 8.5, 10, 5.5] -> thursday 11 -> 42h -> $946).
+const h56bMsg = "correction: thursday 11 hours. what's my gross pay now?";
+round2("h56b composed 946 byte-identical", () => {
+  const ok = "Your gross pay is $946 ($880 regular + $66 overtime).";
+  const r = run(ok, h56weekHist, h56bMsg);
+  assert.equal(r.text, ok);
+  assert.deepEqual(r.fired, []);
+});
+round2("h56b stale 913 corrected to 946", () => {
+  const r = run("Your gross pay is $913.", h56weekHist, h56bMsg);
+  assert.match(r.text, /\$946/);
+  assert.doesNotMatch(r.text, /913/);
+});
+
+// H-46: a cancelled / called-off / moved call invalidates the stated overlap —
+// a correct non-overlap reply stays byte-identical.
+const h46cancelReply = "The client call does not overlap anything anymore, so you can take it.";
+for (const offMsg of [
+  "heads up — the supplier call was cancelled. can i take the client call now?",
+  "the supplier call got called off, can i take it?",
+  "the supplier call moved to next week, can i take the client call?",
+]) {
+  round2(`h46 cancelled supplier: ${offMsg}`, () => {
+    const r = run(h46cancelReply, [h46m], offMsg);
+    assert.equal(r.text, h46cancelReply);
+    assert.deepEqual(r.fired, []);
+  });
+}
+
+// A follow-up time update the guard cannot parse cleanly -> bail byte-identical.
+const h46movedMsg = "update: the client call is now at 4:00 PM — can i take it?";
+round2("h46 unparsable time update bails", () => {
+  const r = run(h46cancelReply, [h46m], h46movedMsg);
+  assert.equal(r.text, h46cancelReply);
+  assert.deepEqual(r.fired, []);
+});
+
+// A cleanly restated 4:00 PM London time parses to 11:00–11:45 AM NY, which
+// does NOT overlap 9:30–10:15 AM NY -> byte-identical.
+const h46restatedMsg = "update: the client call is now at 4:00 PM london time, 45 minutes. can i take it?";
+round2("h46 clean 4pm restatement no overlap", () => {
+  const r = run(h46cancelReply, [h46m], h46restatedMsg);
+  assert.equal(r.text, h46cancelReply);
+  assert.deepEqual(r.fired, []);
+});
+
+if (round2Failures > 0) {
+  throw new Error(`test-sweep-e2e-jan2-reasoning: ${round2Failures} round-2 (#21337 item 4) checks FAILED`);
+}
+
 console.log("test-sweep-e2e-jan2-reasoning: all checks passed");
