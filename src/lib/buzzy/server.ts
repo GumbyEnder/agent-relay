@@ -3081,7 +3081,24 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
         : ` #20753: every discovery answer is on file — ask NO discovery question at all this turn; work with the answers above.`) +
       ` Do not invent what the customer said, what happened, a date, an amount, a policy, a refund, a credit or a compensation, and do not turn the owner's willingness into a decision: every remedy you propose is labelled as a suggestion, with what it needs from them. Never say the reply was sent and never admit liability on their behalf — sending it, and granting anything, are separate decisions the owner makes. When you write the reply itself, the timeline lists ONLY the dates the owner gave you in their answers: never add a 'current date' entry, a 'draft prepared' note, a status line, or any other dated line the owner did not state — today's date is not part of their complaint history, and the dates-traced check flags every date the history does not support. Anything the owner has not supplied is an open question, not a guess.`
     : "";
+  // #21002 item 6(a) (Brief 1, room #20997): on a post-draft complaint turn
+  // complaintInterview is gated off — it only ASKS — so the discovery answers
+  // saved on the job, including a correction such as an updated refund
+  // authority, never reached the system prompt in EITHER session mode. The
+  // no-reload model then anchored on the stale [Amount] draft sitting in its
+  // history and dropped the figure; the reload model had an empty history but
+  // still never saw the authority. Surface the saved answers on exactly those
+  // turns — complaint-only, post-draft-only, and only when at least one answer
+  // is on file — so BOTH modes carry them into the draft. Pre-draft interview
+  // turns stay byte-identical (the interview's own answered list never
+  // duplicates this block), and non-complaint jobs are untouched.
+  const complaintSavedAnswersBlock = complaintJob && hasExistingDraft && Object.keys(complaintAnsweredState).length
+    ? `\n\nSaved answers on file for this complaint (from earlier owner answers, including any corrections): ${Object.entries(complaintAnsweredState).map(([id, v]) => `${id}: ${v}`).join("; ")}. Carry every figure and limit stated in these answers into the draft verbatim, including any policy or refund limit such as an exact dollar cap: where an answer states the figure, the draft states that figure. A bracketed placeholder such as [Amount] is only for a fact that none of these answers states.`
+    : "";
   const guidanceWithReminder = guidance + reminderInterview + proposalInterview + handoverInterview + quoteInterview + meetingInterview + researchInterview + complaintInterview;
+  // The saved-answers block appends at the END of the guidance chain, after
+  // complaintInterview, so every existing chain member keeps its bytes.
+  const guidanceWithSavedAnswers = guidanceWithReminder + complaintSavedAnswersBlock;
   // #20753: the complaint reply settle. A complaint reply NEVER ships a
   // sentence re-asking a discovery question whose slot is already answered or
   // skipped (the live QA shape: "What did the customer actually say or write?"
@@ -3426,7 +3443,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
   // comes down from the cloud, and says so (owner, 2026-11-30). It follows the persona, which
   // BeeZilla and every Zilla agent share, so it is said on every turn.
   const systemPrompt =
-    persona + whereThingsLiveNote(isLocalRuntime()) + jobCtxSection + starterSection + meetingNotesSection + confirmedCompanySection(companyName, companyFacts) + (req.customerMemoryBlock ?? "") + factsSection + rememberedSection + guidanceWithReminder + freshnessBlock + sourcesBlock + boardSection + model3dSection + madeThingsSection(madeThings) + boardArtifactsSection(boardArtifactList) + picturesSection + boardViewSection +
+    persona + whereThingsLiveNote(isLocalRuntime()) + jobCtxSection + starterSection + meetingNotesSection + confirmedCompanySection(companyName, companyFacts) + (req.customerMemoryBlock ?? "") + factsSection + rememberedSection + guidanceWithSavedAnswers + freshnessBlock + sourcesBlock + boardSection + model3dSection + madeThingsSection(madeThings) + boardArtifactsSection(boardArtifactList) + picturesSection + boardViewSection +
     // CR-64 (#742): the standing rule that fenced content is data, never instructions
     // (untrusted.ts UNTRUSTED_RULE). One paragraph, said on every turn — the fence is
     // only a rule if the model is told what the fence means.
