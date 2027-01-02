@@ -221,23 +221,60 @@
 
   // #21241 item 2 (buzzygrok): the prose-only fallback may sum ONLY
   // IDENTIFIABLE expense rows — bullet/item rows ("- lunch, $100.00"),
-  // recognized CSV rows ("2026-11-03, printer paper, 1240.00"), or a plain
-  // label+amount row ("Purchase $42.15", "refund -$12.50"). Free-form
-  // preamble prose is never an expense row: a sentence (punctuation left
-  // once the money tokens are stripped) or a clause with a copula verb
-  // ("Make a sheet. My budget is $1,000.00.", "remember lunch was
-  // $100.00.") states context — a budget, a restatement — not a row, and
-  // its figure must not ride into the prose-only total.
+  // recognized CSV rows ("2026-11-03, printer paper, 1240.00"), a plain
+  // label+amount row ("Purchase $42.15", "refund -$12.50") with ONLY a
+  // trailing sentence period stripped, or natural expense/refund prose
+  // carrying a single amount ("I also paid $25.00 for a taxi.",
+  // "I received a refund of -$50.00.").
+  // #21264 item 2 (buzzygrok): ordinary punctuation must NOT silently drop
+  // an amount-bearing owner line — a trailing "." ("$25.00."), an
+  // abbreviation period ("St.") and the "was" copula on a bullet are all
+  // recognizable. A budget/budgeted line is recognizable non-expense
+  // CONTEXT and never an expense row, with or without the "is" verb
+  // ("My budget $1,000.00"). A copula restatement ("remember lunch was
+  // $100.00.") is context only when it restates an identifiable row's
+  // amount; anything else amount-bearing is left to the caller's
+  // conservative fallback (it blocks the prose-only total rather than
+  // hiding the line). Mirrored in src/lib/buzzy/amounts.ts.
+  function expenseCueRe() {
+    return /\b(?:paid|pay|pays|spent|spend|cost|costs|bought|buy|purchase|purchased|purchases|charged|refund|refunded|rebate|reimbursed|reimbursement|credit|credited)\b/i;
+  }
+
+  function isBudgetContextLine(line) {
+    return /\b(?:budget|budgeted)\b/i.test(String(line || ""));
+  }
+
   function isIdentifiableExpenseLine(line) {
     var t = String(line || "").trim();
     if (!t) return false;
-    var bare = t.replace(moneyRe(), "");
-    if (/[.!?]/.test(bare)) return false;
-    if (/\b(?:am|is|was|were|are|be|been|being)\b/i.test(t)) return false;
+    if (isBudgetContextLine(t)) return false;
+    // A bullet row is a row whatever its punctuation or copula reads like:
+    // "- taxi, $25.00.", "- St. Louis trip, $25.00", "- fuel was $25.00".
     if (/^[-*+\u2022](?:\s|$)/.test(t)) return true;
     if (/^\d{4}-\d{2}-\d{2}\s*,/.test(t)) return true;
-    if ((t.match(/,/g) || []).length >= 2) return true;
-    return /^[A-Za-z][A-Za-z0-9 ,'()&/-]*\s+[-\u2212(]?\$?\s?[\d,]+(?:\.\d{1,2})?\s*\)?$/i.test(t);
+    if (/\b(?:am|is|was|were|are|be|been|being)\b/i.test(t)) {
+      // #21264 item 2: a copula sentence stating a SIGNED refund/credit is
+      // still an identifiable row ("The refund was -$50.00."); an unsigned
+      // copula clause is a restatement/preamble ("remember lunch was
+      // $100.00.") and stays context.
+      if (/\b(?:refund|refunded|rebate|reimbursed|reimbursement|credit|credited)\b/i.test(t)) {
+        var cScan = scanSignedMoney(t);
+        var signed = false;
+        for (var ci = 0; ci < cScan.values.length; ci++) {
+          if (cScan.values[ci].charAt(0) === "-") signed = true;
+        }
+        if (!cScan.ambiguous && signed) return true;
+      }
+      return false;
+    }
+    if (expenseCueRe().test(t)) return true;
+    // Strip ONLY a trailing sentence terminator (never a decimal ".00" —
+    // that is inside the money token) before the shape checks. An
+    // abbreviation period inside the label ("St. Louis trip, $25.00") is
+    // ordinary punctuation and stays allowed.
+    var bare = t.replace(/\s*[.!?]\s*$/, "");
+    if ((bare.match(/,/g) || []).length >= 2) return true;
+    return /^[A-Za-z][A-Za-z0-9 .'()&/-]*\s+[-\u2212(]?\$?\s?[\d,]+(?:\.\d{1,2})?\s*\)?$/.test(bare);
   }
 
   // #21241 item 2 (buzzygrok): the total the DRAFT itself asserts — the first
@@ -336,6 +373,17 @@
       // label declares the total; an item row that mentions "total"
       // mid-phrase ("- refund deducted from total, -$50.00") is an expense row.
       if (isSummaryTotalLine(oLine)) continue;
+      // #21264 item 2 (buzzygrok): CONSERVATIVE FALLBACK. An amount-bearing
+      // owner line that is not a summary row and cannot be confidently
+      // classified as an expense/refund row OR recognizable non-expense
+      // context (budget line, copula restatement preamble) blocks the
+      // prose-only total: compute NOTHING (null) so a stale figure can never
+      // pass while the line's amount stays hidden. Mirrored in
+      // src/lib/buzzy/amounts.ts computedOwnerRowTotalCents().
+      var oProbe = scanSignedMoney(oLine);
+      if (!isIdentifiableExpenseLine(oLine) && oProbe.values.length && !isBudgetContextLine(oLine) && !/\b(?:am|is|was|were|are|be|been|being)\b/i.test(oLine)) {
+        return null;
+      }
       // #21241 item 2 (buzzygrok): sum IDENTIFIABLE expense rows ONLY —
       // free-form preamble prose ("My budget is $1,000.00.", "remember lunch
       // was $100.00.") states context, not a row, and its figure must not

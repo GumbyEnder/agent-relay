@@ -124,6 +124,20 @@ function ownerRowsAmbiguous(ownerText: string): boolean {
 // identifiable-expense-row helpers — the prose-only fallback sums ONLY
 // identifiable expense rows and never skips a refund row merely because its
 // label mentions "total" mid-phrase.
+// #21264 item 2 (buzzygrok): ordinary punctuation must NOT silently drop an
+// amount-bearing owner line — a trailing "." ("$25.00."), an abbreviation
+// period ("St.") and the "was" copula on a bullet are all recognizable.
+// Budget/budgeted lines are recognizable non-expense CONTEXT (with or
+// without the "is" verb: "My budget $1,000.00"). Mirror of money-check.js
+// expenseCueRe()/isBudgetContextLine()/isIdentifiableExpenseLine().
+function expenseCueRe(): RegExp {
+  return /\b(?:paid|pay|pays|spent|spend|cost|costs|bought|buy|purchase|purchased|purchases|charged|refund|refunded|rebate|reimbursed|reimbursement|credit|credited)\b/i;
+}
+
+function isBudgetContextLine(line: string): boolean {
+  return /\b(?:budget|budgeted)\b/i.test(String(line ?? ""));
+}
+
 function rowLabel(line: string): string {
   return String(line ?? "").trim().replace(/^[\s|*+\u2022-]+/, "");
 }
@@ -135,13 +149,31 @@ function isSummaryTotalLine(line: string): boolean {
 function isIdentifiableExpenseLine(line: string): boolean {
   const t = String(line ?? "").trim();
   if (!t) return false;
-  const bare = t.replace(MONEY_RE, "");
-  if (/[.!?]/.test(bare)) return false;
-  if (/\b(?:am|is|was|were|are|be|been|being)\b/i.test(t)) return false;
+  if (isBudgetContextLine(t)) return false;
+  // A bullet row is a row whatever its punctuation or copula reads like:
+  // "- taxi, $25.00.", "- St. Louis trip, $25.00", "- fuel was $25.00".
   if (/^[-*+\u2022](?:\s|$)/.test(t)) return true;
   if (/^\d{4}-\d{2}-\d{2}\s*,/.test(t)) return true;
-  if ((t.match(/,/g) ?? []).length >= 2) return true;
-  return /^[A-Za-z][A-Za-z0-9 ,'()&/-]*\s+[-\u2212(]?\$?\s?[\d,]+(?:\.\d{1,2})?\s*\)?$/i.test(t);
+  if (/\b(?:am|is|was|were|are|be|been|being)\b/i.test(t)) {
+    // A copula sentence stating a SIGNED refund/credit is still an
+    // identifiable row ("The refund was -$50.00."); an unsigned copula
+    // clause is a restatement/preamble ("remember lunch was $100.00.")
+    // and stays context.
+    if (/\b(?:refund|refunded|rebate|reimbursed|reimbursement|credit|credited)\b/i.test(t)) {
+      const cScan = scanSignedMoney(t);
+      const signed = cScan.values.some((v) => v.startsWith("-"));
+      if (!cScan.ambiguous && signed) return true;
+    }
+    return false;
+  }
+  if (expenseCueRe().test(t)) return true;
+  // Strip ONLY a trailing sentence terminator (never a decimal ".00" —
+  // that is inside the money token) before the shape checks. An
+  // abbreviation period inside the label ("St. Louis trip, $25.00") is
+  // ordinary punctuation and stays allowed.
+  const bare = t.replace(/\s*[.!?]\s*$/, "");
+  if ((bare.match(/,/g) ?? []).length >= 2) return true;
+  return /^[A-Za-z][A-Za-z0-9 .'()&/-]*\s+[-\u2212(]?\$?\s?[\d,]+(?:\.\d{1,2})?\s*\)?$/.test(bare);
 }
 
 // #21241 item 2 (buzzygrok): the total the DRAFT itself asserts — the first
@@ -215,6 +247,22 @@ function computedOwnerRowTotalCents(draft: string, ownerText: string): number | 
   let oCount = 0;
   for (const oLine of ownerText.split(/[\n;]+/)) {
     if (!oLine.trim() || isSummaryTotalLine(oLine)) continue;
+    // #21264 item 2 (buzzygrok): CONSERVATIVE FALLBACK — mirror of
+    // money-check.js computedOwnerRowTotalCents(). An amount-bearing owner
+    // line that is not a summary row and cannot be confidently classified as
+    // an expense/refund row OR recognizable non-expense context (budget
+    // line, copula restatement preamble) blocks the prose-only total:
+    // compute NOTHING (null) so a stale figure can never pass while the
+    // line's amount stays hidden.
+    const oProbe = scanSignedMoney(oLine);
+    if (
+      !isIdentifiableExpenseLine(oLine) &&
+      oProbe.values.length &&
+      !isBudgetContextLine(oLine) &&
+      !/\b(?:am|is|was|were|are|be|been|being)\b/i.test(oLine)
+    ) {
+      return null;
+    }
     if (!isIdentifiableExpenseLine(oLine)) continue;
     const oScan = scanSignedMoney(oLine);
     if (oScan.ambiguous) return null;

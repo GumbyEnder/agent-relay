@@ -729,5 +729,105 @@ for (const wrong of ["Total: $2,500.50", "Total: $2,499.99"]) {
   }
 }
 
+// ── 15. #21264 item 2 (buzzygrok): isIdentifiableExpenseLine() must NOT
+// silently skip owner lines that carry money amounts. Ordinary punctuation
+// (a trailing sentence period, an abbreviation period like "St."), the "was"
+// copula and natural expense/refund prose ("I also paid $25.00 for a taxi.",
+// "I received a refund of -$50.00.") are all recognizable, and a budget line
+// WITHOUT the "is" verb ("My budget $1,000.00") is recognizable context that
+// must never ride into the prose-only total. An amount-bearing owner line
+// that cannot be classified blocks the prose-only total instead of approving
+// a stale figure. All three layers must agree.
+{
+  const base = "- lunch, $100.00\n- parking, $200.00";
+  const cases: Array<[string, string, string]> = [
+    ["trailing-period bullet", "- taxi, $25.00.", "$325.00"],
+    ["abbreviation period (St.)", "- St. Louis trip, $25.00", "$325.00"],
+    ["copula bullet (was)", "- fuel was $25.00", "$325.00"],
+    ["prose expense sentence", "I also paid $25.00 for a taxi.", "$325.00"],
+  ];
+  for (const [label, extra, right] of cases) {
+    const owner = `${base}\n${extra}`;
+    for (const draft of [`Total: ${right}`, "Total: $300.00"]) {
+      const expectPass = draft === `Total: ${right}`;
+      const verdict = expectPass ? "passes" : "blocks";
+      const c = pageCheck(owner, draft);
+      check(`15 ${label}: page ${draft} ${verdict}`, c?.blocksApproval === !expectPass, JSON.stringify(c?.items));
+      check(
+        `15 ${label}: server checkMoney ${draft} ${verdict}`,
+        checkMoney({ draft, facts: [], brief: [], kind: "", ownerWords: owner }).blocksApproval === !expectPass
+      );
+      check(`15 ${label}: server mentionsInventedAmount ${draft} agrees`, mentionsInventedAmount(draft, owner) === !expectPass);
+    }
+  }
+
+  // Case 5: a refund sentence with an explicit negative sign. The correct
+  // signed total $250.00 must pass and the stale $300.00 must block — it
+  // must never silently pass while hiding the -$50.00.
+  {
+    const owner = `${base}\nI received a refund of -$50.00.`;
+    const cRight = pageCheck(owner, "Total: $250.00");
+    check("15 refund sentence: page Total: $250.00 passes", cRight?.blocksApproval === false, JSON.stringify(cRight?.items));
+    check(
+      "15 refund sentence: server checkMoney Total: $250.00 agrees FALSE",
+      checkMoney({ draft: "Total: $250.00", facts: [], brief: [], kind: "", ownerWords: owner }).blocksApproval === false
+    );
+    check("15 refund sentence: server mentionsInventedAmount Total: $250.00 agrees FALSE", mentionsInventedAmount("Total: $250.00", owner) === false);
+    const cWrong = pageCheck(owner, "Total: $300.00");
+    check("15 refund sentence: page Total: $300.00 blocks", cWrong?.blocksApproval === true, JSON.stringify(cWrong?.items));
+    check(
+      "15 refund sentence: server checkMoney Total: $300.00 agrees TRUE",
+      checkMoney({ draft: "Total: $300.00", facts: [], brief: [], kind: "", ownerWords: owner }).blocksApproval === true
+    );
+    check("15 refund sentence: server mentionsInventedAmount Total: $300.00 agrees TRUE", mentionsInventedAmount("Total: $300.00", owner) === true);
+  }
+
+  // Sixth bug: the budget preamble WITHOUT the "is" verb. The budget line is
+  // recognizable context, not an expense row: $300.00 passes, the budget-
+  // inflated $1,300.00 blocks, and the asserted-total pin still blocks the
+  // budget figure asserted AS the sheet total.
+  {
+    const owner = "My budget $1,000.00\n- lunch, $100.00\n- parking, $200.00";
+    const cRight = pageCheck(owner, "Total: $300.00");
+    check("15 budget-no-is: page Total: $300.00 passes", cRight?.blocksApproval === false, JSON.stringify(cRight?.items));
+    check(
+      "15 budget-no-is: server checkMoney Total: $300.00 agrees FALSE",
+      checkMoney({ draft: "Total: $300.00", facts: [], brief: [], kind: "", ownerWords: owner }).blocksApproval === false
+    );
+    check("15 budget-no-is: server mentionsInventedAmount Total: $300.00 agrees FALSE", mentionsInventedAmount("Total: $300.00", owner) === false);
+    for (const wrong of ["Total: $1,300.00", "Total: $1,000.00"]) {
+      check(`15 budget-no-is: page ${wrong} blocks`, pageCheck(owner, wrong)?.blocksApproval === true);
+      check(
+        `15 budget-no-is: server checkMoney ${wrong} agrees TRUE`,
+        checkMoney({ draft: wrong, facts: [], brief: [], kind: "", ownerWords: owner }).blocksApproval === true
+      );
+      check(`15 budget-no-is: server mentionsInventedAmount ${wrong} agrees TRUE`, mentionsInventedAmount(wrong, owner) === true);
+    }
+  }
+
+  // Non-regression controls from #21241 stay green next to the new cases.
+  {
+    const refundOwner = "- item A, $100.00\n- item B, $200.00\n- refund deducted from total, -$50.00";
+    check("15 control: signed refund row Total: $250.00 passes", pageCheck(refundOwner, "Total: $250.00")?.blocksApproval === false);
+    check("15 control: signed refund row Total: $300.00 blocks", pageCheck(refundOwner, "Total: $300.00")?.blocksApproval === true);
+
+    const budgetIsOwner = "Make a sheet. My budget is $1,000.00.\n- lunch, $100.00\n- parking, $200.00";
+    check("15 control: budget-with-is Total: $300.00 passes", pageCheck(budgetIsOwner, "Total: $300.00")?.blocksApproval === false);
+    check("15 control: budget-with-is Total: $1,300.00 blocks", pageCheck(budgetIsOwner, "Total: $1,300.00")?.blocksApproval === true);
+
+    const restatedOwner = "Make a sheet, and remember lunch was $100.00.\n- lunch, $100.00\n- parking, $200.00";
+    check("15 control: lunch restatement Total: $300.00 passes", pageCheck(restatedOwner, "Total: $300.00")?.blocksApproval === false);
+    check("15 control: lunch restatement Total: $400.00 blocks", pageCheck(restatedOwner, "Total: $400.00")?.blocksApproval === true);
+
+    const unsignedOwner = "- item A, $100.00\n- item B, $200.00\n- refund, $50.00";
+    check("15 control: unsigned ambiguous refund Total: $350.00 blocks", pageCheck(unsignedOwner, "Total: $350.00")?.blocksApproval === true);
+
+    check(
+      "15 control: live $2,500.49 prose total passes",
+      pageCheck(PROSE_OWNER, "Total: **$2,500.49** (verified by calculator: 1,240.00 + 860.50 + 399.99).")?.blocksApproval === false
+    );
+  }
+}
+
 console.log(failures ? `\nFAIL: ${failures} check(s) failed` : "\nall money-check sheet-total sweep checks passed");
 if (failures) process.exit(1);
