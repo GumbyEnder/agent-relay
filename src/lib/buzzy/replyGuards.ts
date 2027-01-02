@@ -3283,6 +3283,50 @@ const DESCRIPTIVE_BENCHMARK =
 /** The prescriptive heads, for the range pass's verb-led read (#21027 item 4). */
 const PRESCRIPTIVE_VERB_RE = /\b(?:keep|maintain|stay|stays|aim\s+for)\b/i;
 
+/**
+ * #21241 item 3 (round 4): a preposition that can sit just before a
+ * prescriptive range ("Keep food cost AT 28% to 35%", "… around …", "… to …").
+ * The prescriptive "in check" rewrite consumes it with the range so the result
+ * is "Keep food cost in check" and never "… at in check". "for" is absent for
+ * the same reason as in TRAILING_PREP: it is the tail of "aim for".
+ */
+const RANGE_LEAD_PREP = /\s+(?:at|around|about|near|to|of|in|on|by|with)\s*$/i;
+
+/**
+ * #21241 item 3: a conjunction that can open the range's own clause right
+ * after a comma ("… costs, WHILE failures are 2% to 3%.") — stripped from the
+ * grounding phrase of a clause-level removal so the subject stems stay scoped.
+ */
+const RANGE_CLAUSE_JOINER = /^\s*(?:while|whereas|when|whenever|although|though|since|unless|until|once|because)\b/i;
+
+/**
+ * #21241 item 3: a copula — its presence in the clause AFTER the last comma
+ * marks that clause as descriptive ("failures ARE 2% to 3%"), so an earlier
+ * prescriptive verb ("KEEP receipts and track costs, …") governing a different
+ * subject must not make the range prescriptive.
+ */
+const RANGE_CLAUSE_COPULA = /\b(?:is|are|was|were|be|been)\b/i;
+
+/**
+ * #21241 item 3: the prescriptive read of a range is LOCAL to the range's own
+ * clause. The clause after the last comma in `before` must carry the
+ * prescriptive verb itself: an earlier "keep" governing a DIFFERENT subject
+ * ("KEEP receipts and track costs, WHILE FAILURES ARE 2% to 3%.") does not
+ * make the range prescriptive when the range's own clause has its own subject
+ * + copula ("failures ARE …"). With no comma, the whole clause-local text is
+ * the range's clause, so a prescriptive verb anywhere in it governs the range
+ * ("KEEP FOOD COST at 28% to 35%" — "food cost" is the direct object).
+ */
+function rangeIsPrescriptive(before: string): boolean {
+  const comma = before.lastIndexOf(",");
+  if (comma === -1) return PRESCRIPTIVE_VERB_RE.test(before);
+  const local = before.slice(comma + 1);
+  // A copula in the local clause with no prescriptive verb marks it
+  // descriptive on its own, whatever verb governs an earlier clause.
+  if (RANGE_CLAUSE_COPULA.test(local) && !PRESCRIPTIVE_VERB_RE.test(local)) return false;
+  return PRESCRIPTIVE_VERB_RE.test(before);
+}
+
 /** The clause-local text before `start` — after the last sentence/clause mark. */
 function clauseBefore(sentence: string, start: number): string {
   const head = sentence.slice(0, start);
@@ -3385,11 +3429,15 @@ function collectPercentCandidates(sentence: string): PercentCandidate[] {
   // a prescriptive range ("Keep prime cost between 55% and 65%.") rewrites to
   // "in check" like the threshold path (consuming a trailing " of <object>",
   // and skipping the whole candidate when that tail cannot be consumed
-  // cleanly), while a descriptive range ("…is generally between 55% and 65%
-  // of total sales.") replaces the WHOLE span with "a substantial share" so
-  // neither endpoint survives and no "between a share and a share" or
-  // "55% and a share" fragment is ever emitted. A range led by "from"
-  // ("rose from 40% to 50%") narrates a change, not a benchmark: left alone.
+  // cleanly), while a descriptive range is an UNSOURCED CLAIM and must never
+  // be reworded into "a substantial share" (#21241 item 3: that replaces one
+  // unsupported claim with another). A descriptive range whose own clause is
+  // introduced by a comma + conjunction ("… costs, WHILE failures are 2% TO
+  // 3%.") loses just that clause and keeps the advice before it; any other
+  // descriptive range loses its whole sentence through the same dropSentence
+  // pipeline as the single-figure copula read (#21083 item 6). A range led by
+  // "from" ("rose from 40% to 50%") narrates a change, not a benchmark: left
+  // alone.
   for (const m of sentence.matchAll(RANGE_BENCHMARK)) {
     const start = m.index!;
     const end = start + m[0].length;
@@ -3397,12 +3445,47 @@ function collectPercentCandidates(sentence: string): PercentCandidate[] {
     if (/\bfrom\s*$/i.test(before)) continue;
     if (hasDiscountContext(sentence, start, end, m[0])) continue;
     const phrase = contextPhrase(sentence, start, m[0]);
-    if (PRESCRIPTIVE_VERB_RE.test(before)) {
+    if (rangeIsPrescriptive(before)) {
       const tail = analyzeOfTail(sentence, end);
       if (tail.skip) continue;
-      out.push({ start, end: tail.end, replacement: "in check", phrase });
+      // #21241 item 3: a preposition stranded before the range ("Keep food
+      // cost AT 28% to 35%") is consumed with the range, so the rewrite is
+      // "… in check" and never "… at in check" / "… to in check". The prep
+      // match swallows the whitespace around it, so the replacement carries
+      // its own leading space in that case.
+      let spanStart = start;
+      let replacement = "in check";
+      const prep = RANGE_LEAD_PREP.exec(before);
+      if (prep) {
+        spanStart = start - prep[0].length;
+        replacement = " in check";
+      }
+      out.push({ start: spanStart, end: tail.end, replacement, phrase });
     } else {
-      out.push({ start, end, replacement: "a substantial share", phrase });
+      // #21241 item 3: clause-local removal first — when the range's own
+      // clause opens with a comma + conjunction, the span runs from that
+      // comma to the end of the range (and its consumable of-tail), so
+      // "Keep receipts and track costs, WHILE failures are 2% to 3%." leaves
+      // "Keep receipts and track costs." with no dangling ", while". Without
+      // such a clause boundary the whole sentence goes.
+      const comma = before.lastIndexOf(",");
+      let clauseStart = -1;
+      let clausePhrase = phrase;
+      if (comma !== -1) {
+        const after = before.slice(comma + 1);
+        const joiner = RANGE_CLAUSE_JOINER.exec(after);
+        if (joiner) {
+          clauseStart = start - before.length + comma;
+          const body = after.slice(joiner[0].length).trim();
+          clausePhrase = body ? `${body} ${m[0]}` : phrase;
+        }
+      }
+      const tail = clauseStart === -1 ? null : analyzeOfTail(sentence, end);
+      if (clauseStart !== -1 && tail && !tail.skip) {
+        out.push({ start: clauseStart, end: tail.end, replacement: "", phrase: clausePhrase });
+        continue;
+      }
+      out.push({ start, end, replacement: "", phrase, dropSentence: true });
     }
   }
   // #21027 item 4 (C-02 follow-up): a descriptive benchmark predicated by a

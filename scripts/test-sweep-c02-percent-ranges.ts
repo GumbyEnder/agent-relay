@@ -32,7 +32,11 @@ const OPTS = { ownerText: OWNER };
   const out1 = settleUnsourcedPercentages(s1, OPTS);
   check(!out1.includes("55%") && !out1.includes("65%"), `#21027-1: range endpoints gone (got ${JSON.stringify(out1)})`);
   check(!/between a share and a share/.test(out1) && !/55% and a share/.test(out1), `#21027-1: no half-removed range gibberish (got ${JSON.stringify(out1)})`);
-  check(out1.includes("a substantial share"), `#21027-1: natural honest wording (got ${JSON.stringify(out1)})`);
+  // #21241 item 3 (round 4): "a substantial share" replaced one unsupported
+  // claim with another — the whole descriptive sentence is removed instead,
+  // through the same dropSentence pipeline as the single-figure copula read
+  // (ef4158fd / #21083 item 6).
+  check(out1 === "", `#21027-1 / #21241-3: descriptive range sentence removed whole, no substitution (got ${JSON.stringify(out1)})`);
 
   const s2 = "Keep prime cost between 55% and 65%.";
   const out2 = settleUnsourcedPercentages(s2, OPTS);
@@ -187,6 +191,76 @@ const OPTS = { ownerText: OWNER };
   check(!out.includes("60%") && !out.includes("55%") && !out.includes("65%") && !out.includes("50%"), `all benchmark figures gone in one pass (got ${JSON.stringify(out)})`);
   check(!/(?:approximately|about|roughly|around|nearly|almost|typically|generally|usually|commonly|often|normally) a share/.test(out), `no stranded hedge in combined sentence (got ${JSON.stringify(out)})`);
   check(settleUnsourcedPercentages(out, OPTS) === out, "combined sentence idempotent");
+}
+
+// 8. #21241 item 3 (round 4): the four reviewer inputs, byte-exact.
+// Descriptive ranges are removed whole (ef4158fd pipeline) — never rewritten
+// into "a substantial share", never stranding "is generally" / "is".
+{
+  for (const input of [
+    "Failures are generally between 2% and 3% of the total.",
+    "Prime cost is generally between 55% and 65% of total sales.",
+    "Prime cost is between 55% and 65% of total sales.",
+  ]) {
+    const out = settleUnsourcedPercentages(input, OPTS);
+    check(out === "", `#21241-3: descriptive range removed whole, no stranded words (got ${JSON.stringify(out)})`);
+    check(!out.toLowerCase().includes("substantial"), `#21241-3: no substitution claim introduced (got ${JSON.stringify(out)})`);
+    check(settleUnsourcedPercentages(out, OPTS) === out, `#21241-3: removal idempotent (${JSON.stringify(input)})`);
+  }
+
+  // Multi-sentence reply: the middle sentence goes, separators stay clean.
+  const multi =
+    "Here is your summary. Failures are generally between 2% and 3% of the total. Next steps follow.";
+  const mOut = settleUnsourcedPercentages(multi, OPTS);
+  check(
+    mOut === "Here is your summary. Next steps follow.",
+    `#21241-3: mid-reply descriptive range removed cleanly (got ${JSON.stringify(mOut)})`,
+  );
+
+  // A reply that is ONLY the unsourced claim yields "" — no invented claim.
+  check(settleUnsourcedPercentages("Failures are generally between 2% and 3% of the total.", OPTS) === "", "#21241-3: lone-claim reply empties, never substitutes");
+
+  // Prescriptive ranges: natural rewrite; the preceding preposition ("at",
+  // "around", "to") is consumed — NEVER "at/around/to/in/between in check".
+  const p1 = "Keep food cost at 28% to 35% of sales, and record every receipt.";
+  const p1Out = settleUnsourcedPercentages(p1, OPTS);
+  check(p1Out === "Keep food cost in check, and record every receipt.", `#21241-3: prescriptive "at" range rewrites naturally (got ${JSON.stringify(p1Out)})`);
+  const p2Out = settleUnsourcedPercentages("Keep food cost around 28% to 35% of sales.", OPTS);
+  check(p2Out === "Keep food cost in check.", `#21241-3: prescriptive "around" range rewrites naturally (got ${JSON.stringify(p2Out)})`);
+  const p3Out = settleUnsourcedPercentages("Keep waste to 5% to 8% of sales.", OPTS);
+  check(p3Out === "Keep waste in check.", `#21241-3: prescriptive "to" range rewrites naturally (got ${JSON.stringify(p3Out)})`);
+  for (const out of [p1Out, p2Out, p3Out]) {
+    check(!/at in check|around in check|to in check|in in check|between in check/.test(out), `#21241-3: no stranded preposition before "in check" (got ${JSON.stringify(out)})`);
+  }
+
+  // Prescriptive classification is LOCAL to the range's own clause: an earlier
+  // "keep" governing a different subject must not make "failures are ..."
+  // prescriptive. The unsupported clause goes, the advice stays.
+  for (const input of [
+    "Keep receipts and track costs, while failures are 2% to 3%.",
+    "Keep receipts and track costs, while failures are between 2% and 3%.",
+  ]) {
+    const out = settleUnsourcedPercentages(input, OPTS);
+    check(out === "Keep receipts and track costs.", `#21241-3: clause-local read keeps advice, drops unsupported clause (got ${JSON.stringify(out)})`);
+    check(!out.includes("in check") && !out.includes("failures are"), `#21241-3: never "failures are in check", no dangling joiner (got ${JSON.stringify(out)})`);
+    check(settleUnsourcedPercentages(out, OPTS) === out, `#21241-3: clause removal idempotent (${JSON.stringify(input)})`);
+  }
+
+  // Grounded counterparts: the owner message explicitly supplies the range.
+  const g1 = "Prime cost is generally between 55% and 65% of total sales.";
+  check(
+    settleUnsourcedPercentages(g1, { ownerText: "Prime cost is generally between 55% and 65% of total sales." }) === g1,
+    "#21241-3: owner-stated descriptive range preserved",
+  );
+  const g2 = "Keep receipts, while failures are 2% to 3%.";
+  check(
+    settleUnsourcedPercentages(g2, { ownerText: "Keep receipts, while failures are 2% to 3%." }) === g2,
+    "#21241-3: owner-stated range clause preserved",
+  );
+
+  // "from N% to M%" change narration stays untouched (existing convention).
+  const fromForm = "Prime cost ranges from 55% to 65% of total sales.";
+  check(settleUnsourcedPercentages(fromForm, OPTS) === fromForm, `#21241-3: "from" change narration untouched (got ${JSON.stringify(settleUnsourcedPercentages(fromForm, OPTS))})`);
 }
 
 console.log(`test-sweep-c02-percent-ranges: ${checks} checks passed`);
