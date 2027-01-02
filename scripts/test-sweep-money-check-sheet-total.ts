@@ -829,5 +829,125 @@ for (const wrong of ["Total: $2,500.50", "Total: $2,499.99"]) {
   }
 }
 
+// ── 16. #21289 item 2 (buzzygrok): standalone copula expense statements and
+// budget-MERCHANT rows must COUNT, not be silently ignored. With the base rows
+// "- lunch, $100.00" / "- parking, $200.00", each of "The taxi was $25.00.",
+// "There were airport tolls of $25.00." and "- Budget rental car, $25.00" is a
+// $25 expense row: the computed total is $325.00, so "Total: $325.00" passes
+// and the stale "Total: $300.00" blocks — in ALL THREE layers (page checkMoney,
+// server checkMoney VM, mentionsInventedAmount). Budget PREAMBLES ("My budget
+// $1,000.00") and restatement preambles ("remember lunch was $100.00.") stay
+// context, and every #21264/#21241 pin stays green. The same vectors are run
+// through both mirrored implementations (money-check.js page layer and the
+// amounts.ts server layer) so a divergence between the copies fails here.
+{
+  const base = "- lunch, $100.00\n- parking, $200.00";
+
+  // A) The three held strings — each must COUNT as a $25 expense row.
+  for (const extra of [
+    "The taxi was $25.00.",
+    "There were airport tolls of $25.00.",
+    "- Budget rental car, $25.00",
+  ]) {
+    const owner = `${base}\n${extra}`;
+    const vectors: Array<[string, boolean]> = [
+      ["Total: $325.00", true],
+      ["Total: $300.00", false],
+    ];
+    for (const [draft, expectPass] of vectors) {
+      const c = pageCheck(owner, draft);
+      check(`16A page: "${extra}" → ${draft} ${expectPass ? "passes" : "blocks"}`, c?.blocksApproval === !expectPass, JSON.stringify(c?.items));
+      check(
+        `16A server checkMoney: "${extra}" → ${draft} agrees`,
+        checkMoney({ draft, facts: [], brief: [], kind: "", ownerWords: owner }).blocksApproval === !expectPass
+      );
+      // mentionsInventedAmount returns true when the draft's amount is INVENTED
+      // (i.e. the stale total that must block), false when it is vouched.
+      check(`16A mentionsInventedAmount: "${extra}" → ${draft} agrees`, mentionsInventedAmount(draft, owner) === !expectPass);
+    }
+  }
+
+  // B) Regression spot-pins — the #21264/#21241 behavior must stay green.
+  {
+    // B1: the four #21264 item-2 strings still count → $325 passes / $300 blocks.
+    for (const extra of [
+      "- taxi, $25.00.",
+      "- St. Louis trip, $25.00",
+      "- fuel was $25.00",
+      "I also paid $25.00 for a taxi.",
+    ]) {
+      const owner = `${base}\n${extra}`;
+      check(`16B page: "${extra}" → Total: $325.00 passes`, pageCheck(owner, "Total: $325.00")?.blocksApproval === false);
+      check(`16B page: "${extra}" → Total: $300.00 blocks`, pageCheck(owner, "Total: $300.00")?.blocksApproval === true);
+      check(`16B mentions: "${extra}" → $325 vouched / $300 invented`, mentionsInventedAmount("Total: $325.00", owner) === false && mentionsInventedAmount("Total: $300.00", owner) === true);
+    }
+
+    // B2: signed refund sentence → -$50 counts → $250 passes / $300 blocks.
+    {
+      const owner = `${base}\nI received a refund of -$50.00.`;
+      check("16B page: refund sentence → Total: $250.00 passes", pageCheck(owner, "Total: $250.00")?.blocksApproval === false);
+      check("16B page: refund sentence → Total: $300.00 blocks", pageCheck(owner, "Total: $300.00")?.blocksApproval === true);
+      check("16B mentions: refund sentence → $250 vouched / $300 invented", mentionsInventedAmount("Total: $250.00", owner) === false && mentionsInventedAmount("Total: $300.00", owner) === true);
+    }
+
+    // B3: budget PREAMBLES (with and without "is") are never expense rows.
+    for (const preamble of ["My budget $1,000.00", "My budget is $1,000.00."]) {
+      const owner = `${preamble}\n${base}`;
+      check(`16B page: preamble "${preamble}" → Total: $300.00 passes`, pageCheck(owner, "Total: $300.00")?.blocksApproval === false);
+      check(`16B page: preamble "${preamble}" → Total: $1,300.00 blocks`, pageCheck(owner, "Total: $1,300.00")?.blocksApproval === true);
+      check(`16B mentions: preamble "${preamble}" → $300 vouched / $1,300 invented`, mentionsInventedAmount("Total: $300.00", owner) === false && mentionsInventedAmount("Total: $1,300.00", owner) === true);
+    }
+
+    // B4: restatement preamble is NOT double-counted → $300 passes / $400 blocks.
+    {
+      const owner = `Make a sheet, and remember lunch was $100.00.\n${base}`;
+      check("16B page: restatement → Total: $300.00 passes", pageCheck(owner, "Total: $300.00")?.blocksApproval === false);
+      check("16B page: restatement → Total: $400.00 blocks", pageCheck(owner, "Total: $400.00")?.blocksApproval === true);
+      check("16B mentions: restatement → $300 vouched / $400 invented", mentionsInventedAmount("Total: $300.00", owner) === false && mentionsInventedAmount("Total: $400.00", owner) === true);
+    }
+
+    // B5: refund ROW keeps its sign; an unsigned ambiguous refund still blocks.
+    {
+      const owner = `- item A, $100.00\n- item B, $200.00\n- refund deducted from total, -$50.00`;
+      check("16B page: signed refund row → Total: $250.00 passes", pageCheck(owner, "Total: $250.00")?.blocksApproval === false);
+      check("16B page: signed refund row → Total: $300.00 blocks", pageCheck(owner, "Total: $300.00")?.blocksApproval === true);
+      const unsigned = `- item A, $100.00\n- item B, $200.00\n- refund, $50.00`;
+      check("16B page: unsigned refund → Total: $350.00 blocks", pageCheck(unsigned, "Total: $350.00")?.blocksApproval === true);
+      check("16B mentions: unsigned refund → $350 invented", mentionsInventedAmount("Total: $350.00", unsigned) === true);
+    }
+
+    // B6: asserted-total pin — a draft asserting $1,000.00 over rows computing
+    // $300.00 blocks unless $1,000.00 is independently supplied in the brief.
+    {
+      const owner = `My budget is $1,000.00.\n${base}`;
+      check("16B page: asserted $1,000.00 over $300.00 rows blocks", pageCheck(owner, "Total: $1,000.00")?.blocksApproval === true);
+      check("16B mentions: asserted $1,000.00 → invented (no brief)", mentionsInventedAmount("Total: $1,000.00", owner) === true);
+      const briefed = checkMoney({
+        draft: "Total: $1,000.00",
+        facts: [],
+        brief: [{ value: "My budget is $1,000.00.", status: "confirmed" }],
+        kind: "",
+        ownerWords: owner,
+      });
+      check("16B server checkMoney: asserted $1,000.00 passes when the brief supplies it", briefed.blocksApproval === false, JSON.stringify(briefed.items));
+    }
+
+    // B7: the live verified-by-calculator $2,500.49 draft still passes.
+    check(
+      "16B page: live $2,500.49 prose total passes",
+      pageCheck(PROSE_OWNER, "Total: **$2,500.49** (verified by calculator: 1,240.00 + 860.50 + 399.99).")?.blocksApproval === false
+    );
+  }
+
+  // C) Budget-MERCHANT variants beyond the bullet must count or block $300.00,
+  // never silently approve it when the rows total $380.00.
+  for (const extra of ["Budget hotel cost $80.00.", "- Budget hotel, $80.00"]) {
+    const owner = `${base}\n${extra}`;
+    check(`16C page: "${extra}" → Total: $380.00 passes`, pageCheck(owner, "Total: $380.00")?.blocksApproval === false);
+    check(`16C page: "${extra}" → Total: $300.00 blocks`, pageCheck(owner, "Total: $300.00")?.blocksApproval === true);
+    check(`16C mentions: "${extra}" → $380 vouched / $300 invented`, mentionsInventedAmount("Total: $380.00", owner) === false && mentionsInventedAmount("Total: $300.00", owner) === true);
+  }
+}
+
 console.log(failures ? `\nFAIL: ${failures} check(s) failed` : "\nall money-check sheet-total sweep checks passed");
 if (failures) process.exit(1);

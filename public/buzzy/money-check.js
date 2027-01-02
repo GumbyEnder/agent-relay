@@ -240,8 +240,40 @@
     return /\b(?:paid|pay|pays|spent|spend|cost|costs|bought|buy|purchase|purchased|purchases|charged|refund|refunded|rebate|reimbursed|reimbursement|credit|credited)\b/i;
   }
 
+  // #21289 item 2 (buzzygrok): the budget exclusion is for GENUINE budget
+  // PREAMBLES only — "budget"/"budgeted" acting as the allowance SUBJECT,
+  // followed by a copula, a colon, a preposition, the amount itself, or the
+  // end of the line ("My budget $1,000.00", "My budget is $1,000.00.",
+  // "the budget for the trip was $1,000"). A merchant/label modifier
+  // ("Budget rental car", "Budget hotel cost $80.00") has a NOUN after
+  // "budget", so it is NOT budget context and stays a candidate expense row.
+  // "budgeted" is always a budget statement, never a merchant name. Mirrored
+  // in src/lib/buzzy/amounts.ts isBudgetContextLine().
   function isBudgetContextLine(line) {
-    return /\b(?:budget|budgeted)\b/i.test(String(line || ""));
+    var t = String(line || "");
+    if (!/\b(?:budget|budgeted)\b/i.test(t)) return false;
+    if (/\bbudgeted\b/i.test(t)) return true;
+    return /\bbudget\b\s*(?:(?:is|was|were|are|will\s+be|should\s+be|of|for|about|around)\b|:|[-\u2212(]?\$?\s?[\d,]|$)/i.test(t);
+  }
+
+  // #21289 item 2 (buzzygrok): a STANDALONE expense statement is a short
+  // single-clause sentence whose ONE money amount is stated with a copula and
+  // sits at the END of the line ("The taxi was $25.00.", "There were airport
+  // tolls of $25.00.", "Fuel was $25.00"). Preamble/instruction framing
+  // ("Make a sheet, and remember lunch was $100.00."), summary-total
+  // restatements ("the total was $15"), multi-amount lines and multi-clause
+  // lines are NOT standalone statements. Mirrored in
+  // src/lib/buzzy/amounts.ts isStandaloneExpenseStatement().
+  function isStandaloneExpenseStatement(line) {
+    var t = String(line || "").trim();
+    if (!t) return false;
+    var scan = scanSignedMoney(t);
+    if (scan.ambiguous || scan.values.length !== 1) return false;
+    if (/\b(?:make|making|sheet|remember|remind|reminder|note|noted|listed|please|total|subtotal|summary)\b/i.test(t)) return false;
+    var bare = t.replace(/\s*[.!?]\s*$/, "");
+    if (/[,;]/.test(bare)) return false;
+    if (/\.\s+\S/.test(bare) && !/\b(?:St|Ave|Apt|No|etc|vs|Mr|Mrs|Ms|Dr|Jr|Sr)\.\s/i.test(bare)) return false;
+    return /^(?:there\s+)?(?:[A-Za-z][A-Za-z0-9 .'()&/-]*\s+)?(?:was|were|is|are)\s+(?:[A-Za-z][A-Za-z0-9 .'()&/-]*\s+)?(?:(?:of|for|at|in|on|only|just|about|around|nearly|approximately|exactly)\s+)?[-\u2212(]?\$?\s?[\d,]+(?:\.\d{1,2})?\s*\)?$/i.test(bare);
   }
 
   function isIdentifiableExpenseLine(line) {
@@ -265,6 +297,12 @@
         }
         if (!cScan.ambiguous && signed) return true;
       }
+      // #21289 item 2 (buzzygrok): a short STANDALONE expense statement — one
+      // unambiguous amount stated with a copula at the END of a single clause
+      // ("The taxi was $25.00.", "There were airport tolls of $25.00.") — IS
+      // an expense row, not harmless context. Preamble/instruction framing and
+      // multi-clause/multi-amount restatements are not.
+      if (isStandaloneExpenseStatement(t)) return true;
       return false;
     }
     if (expenseCueRe().test(t)) return true;
