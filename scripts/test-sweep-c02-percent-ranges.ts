@@ -330,4 +330,103 @@ const OPTS = { ownerText: OWNER };
   }
 }
 
+// 11. #21313 item 1 (round 7): sentence boundaries must be resolved across the
+// SPLITTER PIECES. The raw piece splitter cuts at EVERY ". " — including
+// abbreviation periods ("Acme Inc.", "U.S.") and ellipses ("2% to 3%...") — so
+// one logical sentence landed in several pieces: a clause-local removal left
+// its tail behind ("Keep receipts. sales.") and a dropped sentence orphaned
+// capitalized ("Bank transactions…") or digit ("3-month transactions…")
+// continuations the old lowercase-only DANGLING_START sweep could never catch.
+// Abbreviation/ellipsis boundaries must MERGE into one logical sentence before
+// range removal, so lowercase, uppercase and digit continuations are handled
+// uniformly and no partial sentence is ever emitted — while independent
+// following sentences and the clean-ending positive control stay intact.
+// ABBREVIATION SPELLINGS MUST BEHAVE IDENTICALLY TO THEIR NON-ABBREVIATION
+// ANALOGS (the #21313 invariant), pinned below per reviewer string.
+{
+  // --- The three exact reviewer strings (#21313 item 1) ---
+  const r1 = "Keep receipts, while failures are 2% to 3% of Acme Inc. sales.";
+  const o1 = settleUnsourcedPercentages(r1, OPTS);
+  check(o1 === "Keep receipts.", `#21313-1: Inc. tail joins the clause-local rewrite (got ${JSON.stringify(o1)})`);
+  check(!/sales\./.test(o1), `#21313-1: no orphaned "sales." fragment (got ${JSON.stringify(o1)})`);
+  const n1a = settleUnsourcedPercentages(`Save every receipt. ${r1}`, OPTS);
+  check(n1a === "Save every receipt. Keep receipts.", `#21313-1: leading neighbor survives the Inc. case (got ${JSON.stringify(n1a)})`);
+  const n1b = settleUnsourcedPercentages(`${r1} Keep good records.`, OPTS);
+  check(n1b === "Keep receipts. Keep good records.", `#21313-1: trailing independent sentence survives the Inc. case (got ${JSON.stringify(n1b)})`);
+  const n1c = settleUnsourcedPercentages(`Save every receipt. ${r1} Keep good records.`, OPTS);
+  check(n1c === "Save every receipt. Keep receipts. Keep good records.", `#21313-1: both neighbors survive the Inc. case (got ${JSON.stringify(n1c)})`);
+
+  // Invariant: the abbreviation spelling behaves IDENTICALLY to its
+  // non-abbreviation analog (brief #21313 item 1, case 1).
+  const e1 = "Keep receipts, while failures are 2% to 3% of Acme sales.";
+  check(o1 === settleUnsourcedPercentages(e1, OPTS), `#21313-1: Inc. spelling identical to non-abbreviation analog (got ${JSON.stringify(o1)})`);
+
+  const r2 = "Keep receipts, while failures are 2% to 3% of U.S. Bank transactions and can hide fraud.";
+  const o2 = settleUnsourcedPercentages(r2, OPTS);
+  check(o2 === "", `#21313-1: U.S. + capitalized continuation drops the whole sentence (got ${JSON.stringify(o2)})`);
+  check(!o2.includes("Bank transactions"), `#21313-1: no "Bank transactions" fragment (got ${JSON.stringify(o2)})`);
+  const n2a = settleUnsourcedPercentages(`Save every receipt. ${r2}`, OPTS);
+  check(n2a === "Save every receipt.", `#21313-1: leading neighbor survives the U.S. case (got ${JSON.stringify(n2a)})`);
+  const n2b = settleUnsourcedPercentages(`${r2} Keep a log of mileage.`, OPTS);
+  check(n2b === "Keep a log of mileage.", `#21313-1: trailing neighbor survives the U.S. case (got ${JSON.stringify(n2b)})`);
+  const n2c = settleUnsourcedPercentages(`Save every receipt. ${r2} Keep a log of mileage.`, OPTS);
+  check(n2c === "Save every receipt. Keep a log of mileage.", `#21313-1: both neighbors survive the U.S. case (got ${JSON.stringify(n2c)})`);
+
+  const e2 = "Keep receipts, while failures are 2% to 3% of US Bank transactions and can hide fraud.";
+  check(o2 === settleUnsourcedPercentages(e2, OPTS), `#21313-1: U.S. spelling identical to non-abbreviation analog (got ${JSON.stringify(o2)})`);
+
+  const r3 = "Keep receipts, while failures are 2% to 3% of U.S. 3-month transactions. Keep good records.";
+  const o3 = settleUnsourcedPercentages(r3, OPTS);
+  check(o3 === "Keep receipts. Keep good records.", `#21313-1: digit continuation joins the clause-local rewrite (got ${JSON.stringify(o3)})`);
+  check(o3.includes("Keep good records."), `#21313-1: independent following sentence intact (got ${JSON.stringify(o3)})`);
+  check(!o3.includes("3-month transactions."), `#21313-1: no "3-month transactions." fragment (got ${JSON.stringify(o3)})`);
+  const n3a = settleUnsourcedPercentages(`Save every receipt. ${r3}`, OPTS);
+  check(n3a === "Save every receipt. Keep receipts. Keep good records.", `#21313-1: leading neighbor survives the 3-month case (got ${JSON.stringify(n3a)})`);
+  const n3b = settleUnsourcedPercentages(`${r3} Keep track of receipts.`, OPTS);
+  check(n3b === "Keep receipts. Keep good records. Keep track of receipts.", `#21313-1: trailing independent sentence survives the 3-month case (got ${JSON.stringify(n3b)})`);
+
+  const e3 = "Keep receipts, while failures are 2% to 3% of US 3-month transactions. Keep good records.";
+  check(o3 === settleUnsourcedPercentages(e3, OPTS), `#21313-1: U.S. 3-month spelling identical to non-abbreviation analog (got ${JSON.stringify(o3)})`);
+
+  // --- Extra abbreviation variants: the merge must not be Inc./U.S.-specific ---
+  const ltd = settleUnsourcedPercentages("Keep receipts, while failures are 2% to 3% of Acme Ltd. sales.", OPTS);
+  check(ltd === "Keep receipts.", `#21313-1: Ltd. tail joins the clause-local rewrite (got ${JSON.stringify(ltd)})`);
+  const corp = settleUnsourcedPercentages("Keep receipts, while failures are 2% to 3% of Acme Corp. sales.", OPTS);
+  check(corp === "Keep receipts.", `#21313-1: Corp. tail joins the clause-local rewrite (got ${JSON.stringify(corp)})`);
+  const usa = settleUnsourcedPercentages("Keep receipts, while failures are 2% to 3% of U.S.A. transactions and can hide fraud.", OPTS);
+  check(usa === "", `#21313-1: multi-dot U.S.A. drops the whole sentence (got ${JSON.stringify(usa)})`);
+  const ukCap = settleUnsourcedPercentages("Keep receipts, while failures are 2% to 3% of U.K. Bank charges and can hide fraud.", OPTS);
+  check(ukCap === "", `#21313-1: U.K. + capitalized continuation drops the whole sentence (got ${JSON.stringify(ukCap)})`);
+  const ukLow = settleUnsourcedPercentages("Keep receipts, while failures are 2% to 3% of U.S. bank charges and can hide fraud.", OPTS);
+  check(ukLow === "", `#21313-1: U.S. + lowercase continuation drops the whole sentence (got ${JSON.stringify(ukLow)})`);
+  const egAb = settleUnsourcedPercentages("Keep receipts, while failures are 2% to 3% of e.g. wholesale prices.", OPTS);
+  check(egAb === "Keep receipts.", `#21313-1: e.g. tail joins the clause-local rewrite (got ${JSON.stringify(egAb)})`);
+  const jInit = settleUnsourcedPercentages("Keep receipts, while failures are 2% to 3% of J. Adams wholesale prices.", OPTS);
+  check(jInit === "Keep receipts.", `#21313-1: single capital initial joins the clause-local rewrite (got ${JSON.stringify(jInit)})`);
+  const digitAb = settleUnsourcedPercentages("Keep receipts, while failures are 2% to 3% of Acme Inc. 12-month sales review.", OPTS);
+  check(digitAb === "Keep receipts.", `#21313-1: digit continuation after Inc. joins the clause-local rewrite (got ${JSON.stringify(digitAb)})`);
+
+  // --- Ellipsis continuations join regardless of capitalization/digits ---
+  const ellCap = settleUnsourcedPercentages("Keep receipts, while failures are 2% to 3%... And can hide fraud.", OPTS);
+  check(ellCap === "", `#21313-1: ellipsis + capitalized continuation drops the whole sentence (got ${JSON.stringify(ellCap)})`);
+  const ellDig = settleUnsourcedPercentages("Keep receipts, while failures are 2% to 3%... 3-month data follows.", OPTS);
+  check(ellDig === "", `#21313-1: ellipsis + digit continuation drops the whole sentence (got ${JSON.stringify(ellDig)})`);
+  const ellInd = settleUnsourcedPercentages("Keep receipts, while failures are 2% to 3%... and can hide fraud. Keep track of receipts.", OPTS);
+  check(ellInd === "Keep track of receipts.", `#21313-1: ellipsis drop keeps the independent following sentence (got ${JSON.stringify(ellInd)})`);
+  const indep = settleUnsourcedPercentages("Keep receipts, while failures are 2% to 3% of Acme Inc. sales. Keep track of receipts.", OPTS);
+  check(indep === "Keep receipts. Keep track of receipts.", `#21313-1: independent following sentence after the Inc. rewrite (got ${JSON.stringify(indep)})`);
+
+  // --- Positive control + non-range abbreviation preservation controls ---
+  const p1 = settleUnsourcedPercentages("Keep receipts and track costs, while failures are 2% to 3%.", OPTS);
+  check(p1 === "Keep receipts and track costs.", `#21313-1: clean-ending positive control stays clause-local (got ${JSON.stringify(p1)})`);
+  const c1 = "Save every receipt in the U.S. Keep good records.";
+  check(settleUnsourcedPercentages(c1, OPTS) === c1, `#21313-1: non-range abbreviation sentence untouched (got ${JSON.stringify(settleUnsourcedPercentages(c1, OPTS))})`);
+  const c2 = "Save every receipt in the U.K. and e.g. track costs.";
+  check(settleUnsourcedPercentages(c2, OPTS) === c2, `#21313-1: non-range e.g. sentence untouched (got ${JSON.stringify(settleUnsourcedPercentages(c2, OPTS))})`);
+  // Abbreviation + GROUNDED prescriptive range: the owner text carries
+  // "food cost below 30%", so the line must stay byte-identical.
+  const c3 = "Keep food cost below 30% in the U.S. and record receipts.";
+  check(settleUnsourcedPercentages(c3, OPTS) === c3, `#21313-1: grounded range + abbreviation untouched (got ${JSON.stringify(settleUnsourcedPercentages(c3, OPTS))})`);
+}
+
 console.log(`test-sweep-c02-percent-ranges: ${checks} checks passed`);

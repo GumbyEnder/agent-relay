@@ -1060,6 +1060,41 @@ const ABBREVIATION = new Set([
 ]);
 
 /**
+ * #21313 item 1 (round 7): the abbreviation tokens whose period is NOT a
+ * sentence end for the logical-sentence grouping layer — the live-figures
+ * ABBREVIATION list plus U.A.E., LLC., Ave., Rd. Matched as the word token
+ * IMMEDIATELY BEFORE the final dot, so ordinary words ("sales.", "fraud.",
+ * "receipts.") are never treated as abbreviations.
+ */
+const ABBREV_BOUNDARY = new Set([...ABBREVIATION, "u.a.e", "llc", "ave", "rd"]);
+
+/**
+ * #21313 item 1 (round 7): does this piece end MID-SENTENCE — at an ellipsis
+ * ("...", "…") or at a known abbreviation period ("U.S.", "Inc.", "e.g.", a
+ * single capital initial "J.") — with optional closing quotes/brackets after
+ * the mark? The piece splitter cuts at EVERY ". ", so these boundaries shatter
+ * one logical sentence into pieces; settleUnsourcedPercentages merges them
+ * before range removal, or the guard emits partial sentences ("Keep receipts.
+ * sales.", "Bank transactions…", "3-month transactions…"). The abbreviation
+ * test is precise — the word before the final dot must be a known
+ * abbreviation, a multi-dot acronym (U.S / U.S.A / e.g) or a single initial;
+ * "sales." / "fraud." are ordinary sentence ends and never merge.
+ */
+function endsMidSentenceBoundary(piece: string): boolean {
+  const core = piece.replace(/["'’”)\]]+$/, "");
+  if (/(?:\.{3,}|…)$/.test(core)) return true;
+  // The token is the word BEFORE the final dot (the dot itself is the mark):
+  // "U.S." -> "u.s", "Inc." -> "inc", "J." -> "j". Stripping it keeps the
+  // lookup aligned with ABBREVIATION's dotless entries.
+  const token = (core.match(/[A-Za-z.]+$/)?.[0] ?? "").replace(/\.$/, "").toLowerCase();
+  return (
+    ABBREV_BOUNDARY.has(token) ||
+    /^[a-z](?:\.[a-z])+$/.test(token) ||
+    /^[a-z]$/.test(token)
+  );
+}
+
+/**
  * The line split into [sentence, separator, sentence, …] — the same alternating shape
  * `String.split` gave, so the caller's loop is unchanged, but a period inside an
  * abbreviation is not a boundary. A period followed by a lower-case word is not one
@@ -2903,8 +2938,25 @@ function hasTrackingClause(subjectPart: string): boolean {
  */
 const TRAILING_PREP = /\s+(?:to|of|at|in|on|with|by|from)$/i;
 
+/**
+ * One word of an " of <object>" tail. #21313 item 1 (round 7): an object word
+ * may carry abbreviation periods — internal dots ("U.S", "e.g", "U.S.A") and
+ * a trailing period when ANOTHER object word follows ("of Acme Inc. sales",
+ * "of U.S. Bank transactions"). The trailing period is consumed only when
+ * whitespace + a word follows it, so a sentence-final period is never eaten
+ * and the clause-local remainder stays clean. Without this the tail stopped
+ * at "Inc"/"U" and the clause-local removal left "sales." / ".S. …" behind.
+ */
+const OF_TAIL_WORD = String.raw`[a-z0-9][\w-]*(?:\.[a-z0-9][\w-]*)*(?:\.(?=\s+[a-z0-9]))?`;
 /** Matches a trailing " of <object>" (1-6 words, digits allowed) after a percentage. */
-const OF_TAIL_RE = /^\s+of\s+((?:[a-z0-9][\w-]*)(?:\s+[a-z0-9][\w-]*){0,5})/i;
+const OF_TAIL_RE = new RegExp(String.raw`^\s+of\s+(${OF_TAIL_WORD}(?:\s+${OF_TAIL_WORD}){0,5})`, "i");
+/**
+ * Same word pattern, global — #21313 item 1: analyzeOfTail's stop-word
+ * boundary scan must tokenize EXACTLY like the capture (one token per
+ * whitespace-separated word, abbreviation dots included) or the stop-word
+ * index lands on the wrong word.
+ */
+const OF_TAIL_WORD_GLOBAL = new RegExp(OF_TAIL_WORD, "gi");
 
 /**
  * Words that stop the "of" tail extension — conjunctions and relative words.
@@ -3207,7 +3259,9 @@ function analyzeOfTail(sentence: string, end: number): OfTailResult {
   if (stopIdx > 0) {
     // #20926 item 6: the tail runs into a boundary word. End the span before
     // it when it starts a new clause; noun coordination keeps the safe skip.
-    const boundary = [...m[1]!.matchAll(/[a-z0-9][\w-]*/gi)][stopIdx];
+    // #21313 item 1: tokenized with the SAME word pattern as the capture so
+    // abbreviation dots ("U.S.", "Inc.") keep the stop-word index aligned.
+    const boundary = [...m[1]!.matchAll(OF_TAIL_WORD_GLOBAL)][stopIdx];
     if (boundary) {
       const boundaryStart = end + (m[0].length - m[1].length) + boundary.index;
       const rest = sentence.slice(boundaryStart + boundary[0].length);
@@ -3684,9 +3738,31 @@ export function settleUnsourcedPercentages(text: string, opts: UnsourcedPercentO
       // original whitespace without double or trailing spaces. Line count is
       // always preserved.
       const parts = line.split(/(?<=[.!?])([ \t]+)/);
-      const nodes: Array<{ piece: string; sep: string }> = [];
+      const rawPieces: Array<{ piece: string; sep: string }> = [];
       for (let i = 0; i < parts.length; i += 2) {
-        nodes.push({ piece: parts[i] ?? "", sep: parts[i + 1] ?? "" });
+        rawPieces.push({ piece: parts[i] ?? "", sep: parts[i + 1] ?? "" });
+      }
+      // #21313 item 1 (round 7): LOGICAL-SENTENCE GROUPING before any
+      // classification. The raw splitter above cuts at EVERY ". " — including
+      // abbreviation periods ("Acme Inc.", "U.S.") and ellipses ("2% to 3%
+      // ...") — so one logical sentence landed in several pieces: a clause-
+      // local removal left its tail behind ("Keep receipts. sales.") and a
+      // dropped sentence orphaned capitalized ("Bank transactions…") or digit
+      // ("3-month transactions…") continuations the old lowercase-only
+      // DANGLING_START sweep could never catch. An abbreviation or ellipsis is
+      // not a sentence end: merge those pieces so the range pass classifies,
+      // rewrites or drops the WHOLE sentence once, uniformly for lowercase,
+      // uppercase and digit continuations. Independent sentences (a true end
+      // mark like "sales." / "records.") never merge, so they stay intact.
+      const nodes: Array<{ piece: string; sep: string }> = [];
+      for (const raw of rawPieces) {
+        const prev = nodes[nodes.length - 1];
+        if (prev && raw.piece && endsMidSentenceBoundary(prev.piece)) {
+          prev.piece = `${prev.piece}${prev.sep}${raw.piece}`;
+          prev.sep = raw.sep;
+        } else {
+          nodes.push({ piece: raw.piece, sep: raw.sep });
+        }
       }
       const settled = nodes.map((n): string | null => {
         if (!n.piece) return n.piece;
@@ -3707,27 +3783,12 @@ export function settleUnsourcedPercentages(text: string, opts: UnsourcedPercentO
         }
         return out;
       });
-      // #21289 item 1 (round 6): a dropped sentence takes its split-off tail
-      // with it. The piece splitter cuts mid-sentence at abbreviation periods
-      // ("…of U.S." / "transactions and can hide fraud.") and ellipses
-      // ("2% to 3%…" / "and can hide fraud."), so the remainder of a dropped
-      // sentence sits in the NEXT piece starting lower-case. A lower-case-start
-      // piece right after a dropped sentence is a fragment, not a sentence —
-      // drop it too, or it reattaches to the next kept sentence and changes
-      // its meaning. (Same philosophy as dropTail in the live-figures pass.)
-      let afterDrop = false;
-      for (let i = 0; i < settled.length; i++) {
-        const piece = settled[i];
-        if (piece === null) {
-          afterDrop = true;
-          continue;
-        }
-        if (afterDrop && piece.trim() && DANGLING_START.test(piece)) {
-          settled[i] = null;
-          continue;
-        }
-        afterDrop = false;
-      }
+      // #21313 item 1 (round 7): the round-6 afterDrop + DANGLING_START sweep
+      // (drop the NEXT piece when it starts lower-case) is REPLACED by the
+      // logical-sentence grouping above — abbreviation/ellipsis continuations
+      // join their piece BEFORE classification, so a dropped sentence can
+      // never orphan a tail regardless of capitalization or digits. Keeping
+      // both would double-handle the same fragments.
       let lastKept = -1;
       for (let i = settled.length - 1; i >= 0; i--) {
         if (settled[i] !== null) {
