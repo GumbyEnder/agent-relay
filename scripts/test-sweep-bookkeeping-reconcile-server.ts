@@ -587,6 +587,77 @@ console.log("\n(j) #21228 item 1 — additions preserve the worksheet and confir
   check(externalAttempts.length === 0, "still zero external network attempts after the #21228 (4) turns");
 }
 
+// ── (k) REVIEWER #21241 ITEM 1 — a reset instruction sharing a line with
+//        entry data STILL resets; a negated reset NEVER does, through the
+//        real turn + real session history ────────────────────────────────────
+console.log("\n(k) #21241 item 1 — same-line resets reset; negated resets never do (server)");
+{
+  // BUG A (both strings): "Start a new reconciliation for January." with the
+  // entry on the SAME line opens a NEW boundary — December's entries and the
+  // R1 ↔ S1 confirmation are gone; the fresh worksheet reports its 1
+  // statement line and asks for receipts.
+  for (const [userId, msg] of [
+    ["u_bkr_k1a", "Start a new reconciliation for January. Statement: S1 bank fee $25.00"],
+    ["u_bkr_k1b", "Start a new reconciliation for January. S1 bank fee $25.00"],
+  ] as const) {
+    const W =
+      "use the bookkeeping-prep recipe: Receipts: R1 Dec 2 lunch $25.00; R2 Dec 3 parking $25.00. " +
+      "Statement: S1 Dec 4 card $25.00.";
+    const t1 = await server.chatLoop({ userId, jobId: null, sessionId: null, message: W });
+    const sess = String((t1 as any).sessionId ?? "");
+    const c1 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "confirm R1 S1" });
+    check(String((c1 as any).reply ?? "").includes("Confirmed by the owner: R1 ↔ S1"), `#21241 BUG A (${userId}): fixture — R1 ↔ S1 is confirmed through chatLoop`);
+    const t2 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: msg });
+    const r2 = String((t2 as any).reply ?? "");
+    check(!r2.includes("Confirmed by the owner"), `#21241 BUG A (${userId}): December's R1 ↔ S1 confirmation is NOT replayed into the new boundary (got ${JSON.stringify(r2.slice(0, 160))})`);
+    check(!r2.includes("parking") && !r2.includes("R2"), `#21241 BUG A (${userId}): December's R2 parking $25.00 is NOT carried forward`);
+    check(r2.includes("no receipts") && r2.includes("1 statement line"), `#21241 BUG A (${userId}): the reply reports the FRESH worksheet's statement line and asks for receipts (got ${JSON.stringify(r2.slice(0, 160))})`);
+    check(externalAttempts.length === 0, `still zero external network attempts after the #21241 BUG A (${userId}) turns`);
+  }
+}
+{
+  // BUG B: the NEGATED reset instruction ("Don't start over" / "Do not start
+  // over") never opens a boundary — the worksheet, its entries and the
+  // R1 ↔ S1 confirmation survive and S3 bank fee $8.75 is ADDED.
+  for (const [userId, first] of [
+    ["u_bkr_k2a", "Don't start over, just add this entry."],
+    ["u_bkr_k2b", "Do not start over, just add this entry."],
+  ] as const) {
+    const W =
+      "use the bookkeeping-prep recipe: Receipts: R1 Dec 2 lunch $25.00; R2 Dec 3 parking $25.00. " +
+      "Statement: S1 Dec 4 card $25.00.";
+    const t1 = await server.chatLoop({ userId, jobId: null, sessionId: null, message: W });
+    const sess = String((t1 as any).sessionId ?? "");
+    const c1 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "confirm R1 S1" });
+    check(String((c1 as any).reply ?? "").includes("Confirmed by the owner: R1 ↔ S1"), `#21241 BUG B (${userId}): fixture — R1 ↔ S1 is confirmed through chatLoop`);
+    const t2 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: `${first}\nStatement:\nS3 bank fee $8.75` });
+    const r2 = String((t2 as any).reply ?? "");
+    check(r2.includes("Confirmed by the owner: R1 ↔ S1"), `#21241 BUG B (${userId}): the December confirmation is preserved — no worksheet reset (got ${JSON.stringify(r2.slice(0, 200))})`);
+    check(r2.includes("$8.75") && r2.includes("parking"), `#21241 BUG B (${userId}): S3 bank fee $8.75 is ADDED and December's R2 parking is kept (got ${JSON.stringify(r2.slice(0, 200))})`);
+    check(externalAttempts.length === 0, `still zero external network attempts after the #21241 BUG B (${userId}) turns`);
+  }
+}
+{
+  // Controls: the SAME instructions WITHOUT the negation ("Start over." /
+  // "Start a new reconciliation for January.") STILL open the boundary.
+  for (const [userId, msg] of [
+    ["u_bkr_k3a", "Start over.\nStatement: S1 bank fee $25.00"],
+    ["u_bkr_k3b", "Start a new reconciliation for January.\nStatement: S1 bank fee $25.00"],
+  ] as const) {
+    const W =
+      "use the bookkeeping-prep recipe: Receipts: R1 Dec 2 lunch $25.00; R2 Dec 3 parking $25.00. " +
+      "Statement: S1 Dec 4 card $25.00.";
+    const t1 = await server.chatLoop({ userId, jobId: null, sessionId: null, message: W });
+    const sess = String((t1 as any).sessionId ?? "");
+    const c1 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: "confirm R1 S1" });
+    check(String((c1 as any).reply ?? "").includes("Confirmed by the owner: R1 ↔ S1"), `#21241 control (${userId}): fixture — R1 ↔ S1 is confirmed through chatLoop`);
+    const t2 = await server.chatLoop({ userId, jobId: null, sessionId: sess, message: msg });
+    const r2 = String((t2 as any).reply ?? "");
+    check(!r2.includes("Confirmed by the owner") && !r2.includes("parking") && r2.includes("no receipts") && r2.includes("1 statement line"), `#21241 control (${userId}): the non-negated "${msg.split("\n")[0]}" STILL opens the boundary — December is dropped (got ${JSON.stringify(r2.slice(0, 160))})`);
+    check(externalAttempts.length === 0, `still zero external network attempts after the #21241 control (${userId}) turns`);
+  }
+}
+
 check(externalAttempts.length === 0, `FINAL: zero external (non-127.0.0.1) network attempts across all turns (got ${JSON.stringify(externalAttempts)})`);
 gateway.close();
 console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);

@@ -563,6 +563,71 @@ console.log("\nreviewer #21228 item 1 — additions preserve the worksheet and i
   check(wDec.armed && wDec.kind === "worksheet" && decReply.includes(HELD_HEADER_HOLDS) && !decReply.includes("Confirmed by the owner"), `#21228 (4): the explicit "Start a new reconciliation" worksheet IS a boundary — the prior confirmation is not replayed into it (got ${JSON.stringify(decReply.slice(0, 160))})`);
 }
 
+// ── 6g. REVIEWER #21241 ITEM 1 — an explicit reset instruction that SHARES
+//        its line with entry data STILL opens the new-worksheet boundary; a
+//        NEGATED reset instruction NEVER does ────────────────────────────────
+console.log("\nreviewer #21241 item 1 — same-line resets reset, negated resets never do (pure)");
+{
+  // Fixture: the full December worksheet — R1 lunch $25.00, R2 parking
+  // $25.00, S1 card $25.00 — with R1 ↔ S1 confirmed.
+  const W_DEC =
+    "use the bookkeeping-prep recipe: Receipts: R1 Dec 2 lunch $25.00; R2 Dec 3 parking $25.00. " +
+    "Statement: S1 Dec 4 card $25.00.";
+  const w0 = runBookkeepingReconcilePass({ message: W_DEC });
+  const c0 = runBookkeepingReconcilePass({
+    message: "confirm R1 S1",
+    historyUserTexts: [W_DEC],
+    historyAssistantTexts: [w0.reply ?? ""],
+  });
+  check((c0.reply ?? "").includes("Confirmed by the owner: R1 ↔ S1"), "#21241 fixture: R1 ↔ S1 is confirmed on the December worksheet");
+  const hist = { historyUserTexts: [W_DEC, "confirm R1 S1"], historyAssistantTexts: [w0.reply ?? "", c0.reply ?? ""] };
+
+  // BUG A (both strings): the reset instruction and the entry share ONE line.
+  // The instruction is an explicit reset in the PROSE portion of the line, so
+  // a NEW boundary opens: December's entries and the R1 ↔ S1 confirmation are
+  // NOT kept, and only the fresh worksheet's own statement line is recognised.
+  for (const msg of [
+    "Start a new reconciliation for January. Statement: S1 bank fee $25.00",
+    "Start a new reconciliation for January. S1 bank fee $25.00",
+  ]) {
+    const p = runBookkeepingReconcilePass({ message: msg, ...hist });
+    const reply = p.reply ?? "";
+    check(p.armed, `#21241 BUG A: ${JSON.stringify(msg)} still arms`);
+    check(p.kind === "ask-for-entries", `#21241 BUG A: ${JSON.stringify(msg)} opens a NEW boundary — the fresh worksheet holds only its 1 statement line and asks for receipts (got ${p.kind})`);
+    check(reply.includes("no receipts") && reply.includes("1 statement line"), `#21241 BUG A: the reply reports the FRESH worksheet's statement line (got ${JSON.stringify(reply.slice(0, 140))})`);
+    check(!reply.includes("Confirmed by the owner"), `#21241 BUG A: December's R1 ↔ S1 confirmation is NOT replayed into the new boundary (got ${JSON.stringify(reply.slice(0, 140))})`);
+    check(!reply.includes("parking") && !reply.includes("R2"), `#21241 BUG A: December's R2 parking $25.00 is NOT carried forward`);
+  }
+
+  // BUG B: a NEGATED reset instruction ("Don't start over" / "Do not start
+  // over") must NOT open a boundary — the worksheet, its entries and the
+  // R1 ↔ S1 confirmation survive and the new entry is ADDED.
+  for (const first of ["Don't start over, just add this entry.", "Do not start over, just add this entry."]) {
+    const p = runBookkeepingReconcilePass({ message: `${first}\nStatement:\nS3 bank fee $8.75`, ...hist });
+    const reply = p.reply ?? "";
+    check(p.armed && p.kind === "worksheet", `#21241 BUG B: "${first}" is NOT a boundary — the December worksheet is kept (got ${p.armed}/${p.kind})`);
+    check(reply.includes("Confirmed by the owner: R1 ↔ S1"), `#21241 BUG B: the December R1 ↔ S1 confirmation is preserved (got ${JSON.stringify(reply.slice(0, 160))})`);
+    check(reply.includes("$8.75") && reply.includes("parking"), `#21241 BUG B: S3 bank fee $8.75 is ADDED and December's R2 parking is kept (got ${JSON.stringify(reply.slice(0, 200))})`);
+  }
+
+  // Controls: the SAME instructions WITHOUT the negation still open the
+  // boundary, and a negated reset never blocks a LATER non-negated reset in
+  // the same message.
+  for (const msg of [
+    "Start over.\nStatement: S1 bank fee $25.00",
+    "Start a new reconciliation for January.\nStatement: S1 bank fee $25.00",
+  ]) {
+    const p = runBookkeepingReconcilePass({ message: msg, ...hist });
+    const reply = p.reply ?? "";
+    check(p.armed && p.kind === "ask-for-entries" && !reply.includes("Confirmed by the owner") && !reply.includes("parking"), `#21241 control: the non-negated "${msg.split("\n")[0]}" STILL opens the boundary — December is dropped (got ${p.kind})`);
+  }
+  const negThenReal = runBookkeepingReconcilePass({
+    message: "Don't start over. Actually, start a new reconciliation for January.\nStatement: S1 bank fee $25.00",
+    ...hist,
+  });
+  check(negThenReal.armed && negThenReal.kind === "ask-for-entries" && !(negThenReal.reply ?? "").includes("Confirmed by the owner"), `#21241: a negated reset does NOT block a LATER non-negated reset in the same message (got ${negThenReal.kind})`);
+}
+
 // ── 7. SOURCE PINS — server.ts wiring + module purity ───────────────────────
 console.log("\nsource pins — server.ts wires the pass, both guard sites, module purity");
 {

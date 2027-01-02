@@ -371,18 +371,52 @@ const RECONCILE_ASK_RE = /\breconcil\w*\b[^.!?]{0,200}\b(?:receipts?|statements?
 const NEW_WORKSHEET_ASK_RE =
   /\b(?:start|begin|restart|re-?start)\b[^.!?\n]{0,40}\b(?:new|fresh|another|clean)\b[^.!?\n]{0,60}\b(?:reconciliation|worksheet|bookkeeping|matching|match)\b|\b(?:new|fresh)\s+(?:reconciliation|worksheet|bookkeeping)\b|\bstart\s+over\b|\b(?:restart|re-?start)\b[^.!?\n]{0,40}\b(?:reconciliation|worksheet|bookkeeping)\b/i;
 /**
- * #21228 item 1: a line that CARRIES entry data — an R#/S# ref, a
+ * #21228 item 1: a SEGMENT that CARRIES entry data — an R#/S# ref, a
  * "Receipts:"/"Statement:" section header, a bullet or an amount — is entry
  * data, never an instruction, so the words inside it can never open a
  * new-worksheet boundary.
  */
 const ENTRY_LINE_RE = /\b[RS]\d+\b|\b(?:receipts?|statements?)\s*:|^\s*[-*•]\s|\$\s?-?\d/;
-/** The message with its ENTRY lines removed — the prose NEW_WORKSHEET_ASK_RE sees. */
+/**
+ * #21241 item 1: the message with its ENTRY PORTIONS removed — the prose
+ * NEW_WORKSHEET_ASK_RE sees. An entry-carrying line is no longer dropped
+ * WHOLE: each line is split into sentence/clause segments and only the
+ * segments that CARRY entry data are removed, so an explicit reset
+ * instruction sharing its line with an entry ("Start a new reconciliation
+ * for January. Statement: S1 bank fee $25.00") survives, while words inside
+ * pure entry segments ("S4 new matching fee $9.00") still never reach the
+ * regex.
+ */
 function entryFreeText(text: string): string {
   return String(text ?? "")
     .split(/\r?\n/)
-    .filter((line) => !ENTRY_LINE_RE.test(line))
+    .map((line) =>
+      line
+        .split(/(?<=[.!?])\s+/)
+        .filter((segment) => !ENTRY_LINE_RE.test(segment))
+        .join(" "),
+    )
     .join("\n");
+}
+/**
+ * #21241 item 1: a NEGATION immediately governing the start/reset verb —
+ * "Don't start over", "do not start a new reconciliation", "never restart",
+ * "no need to start over" — rejects THAT match: the owner is telling the
+ * assistant NOT to reset, so it must never open a new-worksheet boundary.
+ * Only the negated match is rejected; a non-negated reset later in the same
+ * message still counts.
+ */
+const NEGATED_RESET_RE = /\b(?:don[\u2019']?t|do\s+not|never|no\s+need\s+to|not)\b[^.!?]{0,24}$/i;
+/** TRUE when the prose carries a NEW_WORKSHEET_ASK_RE match that is not negated. */
+function proseAsksNewWorksheet(prose: string): boolean {
+  const askRe = new RegExp(NEW_WORKSHEET_ASK_RE.source, "gi");
+  let m: RegExpExecArray | null;
+  while ((m = askRe.exec(prose)) !== null) {
+    const before = prose.slice(Math.max(0, m.index - 40), m.index);
+    if (NEGATED_RESET_RE.test(before)) continue;
+    return true;
+  }
+  return false;
 }
 const SECTION_HEADER_RE = /\b(?:receipts?|statements?)\s*:/i;
 const CONFIRM_VERB_RE = /\b(?:confirm|confirmed|match|matched|pair|paired|accept|accepted|approve|approved|yes)\b/i;
@@ -775,8 +809,11 @@ function fullWorksheetTurnStarts(text: string): boolean {
     RECIPE_NAMED_RE.test(t) ||
     // #21228 item 1: only the PROSE of the message can ask for a new
     // worksheet — entry lines ("S4 new matching fee $9.00", "Statement:")
-    // never carry a start/reset instruction.
-    NEW_WORKSHEET_ASK_RE.test(entryFreeText(t));
+    // never carry a start/reset instruction. #21241 item 1: the prose is
+    // scanned segment-by-segment (an instruction sharing a line with an
+    // entry still counts) and a NEGATED reset ("Don't start over") never
+    // matches.
+    proseAsksNewWorksheet(entryFreeText(t));
   const bothSides =
     parse.entries.some((e) => e.side === "receipt") && parse.entries.some((e) => e.side === "statement");
   return asked || bothSides;
